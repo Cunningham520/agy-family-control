@@ -22,18 +22,18 @@
     <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
     <a href="#4-user-guide-step-by-step">User Guide</a> ·
     <a href="#5-faq--troubleshooting">FAQ</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.8.4</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.8.5</a>
   </p>
 </div>
 
 ---
 
-### What's New in [v0.8.4](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.4)
+### What's New in [v0.8.5](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.5)
 
-- **Zero False Hook Alarms, Exact 1× Metrics & Unstuck Calibration**: Eliminates false `events_without_hook_advance` / `hook_seq_stagnant_on_drop` alerts during legitimate multi-step agent turns or unmonitored-seat drops (while keeping immediate `hook_seq_rollback` and real bypass detection); deduplicates `5h`/`weekly` twin rollups across summary, 7d/30d trends, and cards (fixing 2× double counting); fixes detached hook `scan_incomplete = 1` stalls so `full_coverage_verified` pool calibration converges cleanly; canonicalizes CLI `transcript.jsonl → transcript_full.jsonl` dedup; self-heals stale Durable Object `policy_revision` caches (`0/N` sync receipt fix).
-- **Crystal-Clear Overall Quotas on Both Web & Plugin**: Preserves untouched 100%-full windows (`Unused (Full)` instead of blank `—`); adds an Overall Pool Split & Baseline summary strip, explicit dual-metric member stacks (`Pool X%` + `Self Y% / cap`), and an explicit reconciliation equation (`Reported + Gap = Official`) on the Web Console; adds a unified 4-window **Overall Quotas Matrix** on the plugin `Quota` tab plus 4-window pool overviews on active & read-only `Family` cards, with plain-language alert explanations on both surfaces.
-- **Full v0.8.3 / v0.8.2 Capabilities Included**: Antigravity `2.42.0` Linux `antigravity-app` support, strict semver guards, loopback proxy immunity, 4-state single-step 5h self-boost, 1-line Composer HUD, 5–6 seat exact integer `1,000,000 ppm` allocation previews (`0008` migration), durable Node/Docker 5-state remote refresh, and [optional isolated LAN HTTP](./docs/lan-http.md).
-- **Upgrade Note**: `v0.8.4` adds **no new database migrations** (reuses `v0.8.2` migration `0008`) and is 100% wire-compatible with `v0.8.2`/`v0.8.3`. Upgrading both the Hub and client plugins together is recommended. Always back up your main database and `do-state` family ledger together before upgrading a self-hosted Hub.
+- **Cross-OS HUD Lock Anti-PID-Reuse & Heartbeat TTL (`Windows` / `macOS` / `Linux`, [#3](https://github.com/Cunningham520/agy-family-control/issues/3))**: Hardened `composer-hud.lock` with a 20s chained-`setTimeout` heartbeat refresh (60s staleness TTL), process start timestamps/tokens, cross-OS owner identity verification (Windows `Win32_Process`/`.NET Process`, Linux zero-subprocess `/proc`, macOS `LC_ALL=C /bin/ps`), and automatic stale-lock cleanup in the detached account-switch relaunch worker — eliminating permanent `waiting_for_previous_sidecar` HUD lockouts after forced restarts or PID reuse (e.g., Windows `svchost.exe`).
+- **Transactional One-Click Updates, Complete Rollback & Zero False Tampering Alarms (`Windows` / `macOS` / `Linux`, [#3](https://github.com/Cunningham520/agy-family-control/issues/3))**: Fixed Windows in-place upgrades to commit payload files first and `integrity-manifest.json` / `plugin.json` **last** with file-lock retries, fault-isolated reverse rollback, detached installer execution, POSIX signal-shielded atomic swaps (`install.sh`), and automatic cleanup of `.agy-stage-*` / `.agy-previous-*` / `.agy-prev-*` remnants on both success and failure. Interrupted updates are cryptographically verified via an HMAC-sealed `update-state.json` against official release hashes, displaying a clear **"Update Incomplete"** notice with one-click **Retry Update** instead of triggering a false **"Local File Changes Detected"** alert visible to family members.
+- **Includes All v0.8.4 / v0.8.3 / v0.8.2 Capabilities**: Zero false Hook alarms (`A21`), exact `1×` deduplicated trends (`Q40`), unstuck `full_coverage_verified` pool calibration (`Q41`), self-healing `policy_revision` receipts (`Q42`), untouched `Unused (Full)` windows & Overall Quotas matrices (`U15`), Antigravity `2.42.0` Linux `antigravity-app` support, 4-state 5h self-boost, 5–6 seat exact integer `1,000,000 ppm` allocation previews (`0008` migration), durable Node/Docker remote refresh, and [optional isolated LAN HTTP](./docs/lan-http.md).
+- **Upgrade Note**: `v0.8.5` adds **no new database migrations** (reuses `v0.8.2` migration `0008`) and is 100% wire-compatible with `v0.8.2`–`v0.8.4` self-hosted Hubs. Existing users can upgrade directly via the plugin panel's **Check → Update now** button or release installers. Always back up your main database and `do-state` family ledger together when upgrading a self-hosted Hub.
 
 ---
 
@@ -520,8 +520,9 @@ When a new release arrives (the plugin checks GitHub Releases every 6 hours and 
   - By design, the HUD only attaches to verified conversation editor toolbars (never inside Settings, dialogs, or dropdowns). Open or start a chat (`Ctrl+N` / `Cmd+N`) and wait ~3 seconds; check `/fc doctor` if needed. Remember the percentage next to the ring icon (`34.8%`) is your **local conversation context window**, separate from your **account quota %**.
 - **Q: I got `HTTP 409` when clicking Enroll Device, or `Local state check failed` / `Hook anomaly` alerts.**
   - **`HTTP 409` on enroll**: Each `agy-join://v1/...` invitation is single-use. Refresh first to check if this PC actually enrolled; if not, ask your admin for a fresh invitation.
-  - **`Local state check failed`**: Check **Seats → Device details** for which device & version reported it. Reinstall the matching official ZIP (keep your data!), re-enable the plugin, then open **Sync & Safety → Verify & clear false-positive flag** and refresh quota. Never delete databases or keys to troubleshoot.
-  - **`Hook anomaly` spam or `Synced 0/N devices` stuck**: Both were fixed in **`v0.8.4`** (`A21` & `Q42`). Upgrade both the Hub and client plugins to `v0.8.4`.
+  - **`Local state check failed` / `Update Incomplete`**: If an in-app update was interrupted (`v0.8.5+`), the panel shows an amber **`Update Incomplete`** badge (never a false tampering alert to family members) — click **Retry Update** (or restart Antigravity and retry). For older versions or persistent mismatches, reinstall the official ZIP with `-Force` / `--force` (keeping your data!), re-enable the plugin, then open **Sync & Safety → Verify & clear false-positive flag** and refresh quota. Never delete databases or keys to troubleshoot.
+  - **Composer HUD missing after account-switch restart**: Fixed in **`v0.8.5`** (`U27`, [#3](https://github.com/Cunningham520/agy-family-control/issues/3)) via cross-OS process-identity checks, 60s lock heartbeat TTL, and automatic `composer-hud.lock` cleanup on relaunch.
+  - **`Hook anomaly` spam or `Synced 0/N devices` stuck**: Both were fixed in **`v0.8.4`** (`A21` & `Q42`). Upgrade both the Hub and client plugins to `v0.8.5`.
 - **Q: How do I uninstall cleanly or erase my cloud data?**
   - **Cloud self-erase**: In `Sync & Safety` (or via signed `DELETE /api/v1/agent/self-erase`), atomically delete your device's records from the Hub.
   - **Windows uninstall**: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"` *(add `-PurgeData -PurgeCredentials` to remove local state & scoped `agy-family-control:*` keyring entries; never touches Antigravity's own login)*.
@@ -634,7 +635,7 @@ pnpm install && pnpm build && pnpm typecheck && pnpm version:check && pnpm test 
 | [docs/guides/member-en.pdf](./docs/guides/member-en.pdf) · [member-zh-CN.pdf](./docs/guides/member-zh-CN.pdf) | Illustrated member onboarding guides (PDF · EN & ZH; full Admin Handbook is available after admin sign-in on your dashboard) |
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | Detailed operations manual, upgrade procedures & known limits (ZH) |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | Cross-OS account switching, multi-family read-only views & Node remote refresh (ZH) |
-| [docs/07-问题记录与排查.md](./docs/07-问题记录与排查.md) | Full troubleshooting index & incident verification history (`v0.7.6`–`v0.8.4`, ZH) |
+| [docs/07-问题记录与排查.md](./docs/07-问题记录与排查.md) | Full troubleshooting index & incident verification history (`v0.7.6`–`v0.8.5`, ZH) |
 | [docs/lan-http.md](./docs/lan-http.md) | Optional direct LAN HTTP deployment & revocation guide (isolated test networks only, EN + ZH) |
 | [docs/06-ui.md](./docs/06-ui.md) | Cloud & Tide UI specification & responsive build checks (ZH) |
 | [CHANGELOG.md](./CHANGELOG.md) | Full semantic version release history |

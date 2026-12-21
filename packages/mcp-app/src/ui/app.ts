@@ -1883,24 +1883,29 @@ class FamilyControlUiController {
   private updateReading = false;
   private updateNext = 0;
   private updateShown = false;
-  private async readUpdate(action: "status" | "check" | "install" = "status") {
+  private async readUpdate(action: "status" | "check" | "install" = "status", versionOverride?: string) {
     if (this.updateReading || !this.connected || !this.hostCaps?.serverTools) return;
     this.updateReading = true;
     const previous = this.update;
+    const targetVersion = versionOverride || previous.version;
     if (action !== "status") {
       this.updateShown = true;
-      this.update = {phase:action === "check" ? "checking" : "downloading", version:previous.version};
+      this.update = {phase:action === "check" ? "checking" : "downloading", version:targetVersion};
       this.render(true);
     }
     try {
-      const res = await this.app.callServerTool({ name:"ui_plugin_update", arguments:{ action, version:previous.version } });
+      const res = await this.app.callServerTool({ name:"ui_plugin_update", arguments:{ action, version:targetVersion } });
       const next = res.structuredContent?.update as UpdateState | undefined;
       if (!next?.phase) throw Error("No update state");
       this.update = next;
-      if ((next.phase === "available" || next.phase === "reload_pending") && (previous.version !== next.version || previous.phase !== next.phase)) this.updateShown = true;
+      const shouldShow =
+        next.phase === "available" ||
+        next.phase === "reload_pending" ||
+        (next.phase === "failed" && (next.reason === "incomplete" || next.reason === "install"));
+      if (shouldShow && (previous.version !== next.version || previous.phase !== next.phase || previous.reason !== next.reason)) this.updateShown = true;
       if (previous.phase === "current" && next.phase === "current" && action === "status") this.updateShown = false;
     } catch {
-      this.update = action === "status" ? previous : {phase:"failed",reason:"network"};
+      this.update = action === "status" ? previous : {phase:"failed",reason:"network",version:targetVersion};
     } finally {
       this.updateReading = false;
       this.updateNext = Date.now() + (["checking","installing","downloading","waiting"].includes(this.update.phase) ? 3000 : 300000);
@@ -1928,11 +1933,16 @@ class FamilyControlUiController {
         integrity:["更新包校验失败，已停止安装","Verification failed. Installation stopped."],
         location:["仅支持默认目录的正式安装","Automatic updates require the default installation folder."],
         busy:["另一窗口正在检查或更新","Another window is checking or updating."],
-        install:["未能完成自动安装，请稍后重试","Automatic installation could not finish. Try again later."],
+        incomplete:[v + " 更新未完成（部分文件被占用，并非篡改），可重试或重启后重试","Update to " + v + " did not finish (files in use, not tampering). Retry now or after restarting."],
+        install:["未能完成自动安装（已保留旧版），可重试或重启后重试","Automatic installation did not finish (previous version kept). Retry now or after restarting."],
       })[reason ?? "install"],
     };
     const busy = ["checking","installing","waiting","downloading"].includes(phase);
-    const btn = phase === "available" || phase === "reload_pending" ? '<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="install-update">' + (phase === "reload_pending" ? (en?"Reload":"重载插件") : (en?"Update now":"一键更新")) + '</button>' : "";
+    const retryable = phase === "failed" && Boolean(version) && (reason === "incomplete" || reason === "install" || reason === "network" || reason === "proxy");
+    const btn = phase === "available" || phase === "reload_pending" || retryable
+      ? '<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="install-update">' +
+        (phase === "reload_pending" ? (en?"Reload":"重载插件") : retryable ? (en?"Retry update":"重试更新") : (en?"Update now":"一键更新")) + '</button>'
+      : "";
     return '<div class="fc-banner fc-banner-' + (phase === "failed" ? "warning" : phase === "installed" || phase === "current" ? "success" : "info") +
       '" role="status"><div class="fc-banner-top"><span class="fc-banner-title">' + messages[phase][en ? 1 : 0] +
       '</span><div>' + btn + (busy ? "" : '<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="hide-update">' + (en?"Dismiss":"关闭") + '</button>') +
@@ -2947,6 +2957,11 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "retry-incomplete-update") {
+        const ver = target.getAttribute("data-version") || this.update.version || undefined;
+        void this.readUpdate(ver ? "install" : "check", ver);
+        return;
+      }
       if (action === "check-update" || action === "install-update") {
         void this.readUpdate(action === "check-update" ? "check" : "install");
         return;
@@ -6099,18 +6114,25 @@ class FamilyControlUiController {
       this.locale,
     );
 
+    const integrityIncomplete =
+      Boolean(integrity?.updateIncomplete) && !integrity?.stateTamperDetected;
     const integrityTampered =
-      integrity?.status === "mismatch" ||
-      integrity?.status === "state_tampered" ||
-      Boolean(integrity?.stateTamperDetected);
+      !integrityIncomplete &&
+      (integrity?.status === "mismatch" ||
+        integrity?.status === "state_tampered" ||
+        Boolean(integrity?.stateTamperDetected));
     const integrityVerified =
       integrity?.status === "verified" && Boolean(integrity.localMatchesManifest);
     const integrityBadgeCls = integrityTampered
       ? "fc-badge-danger"
-      : integrityVerified
-        ? "fc-badge-success"
-        : "fc-badge-neutral";
-    const integrityLabel = integrity?.status === "state_tampered" &&
+      : integrityIncomplete
+        ? "fc-badge-warning"
+        : integrityVerified
+          ? "fc-badge-success"
+          : "fc-badge-neutral";
+    const integrityLabel = integrityIncomplete
+      ? t(this.locale, "integrity_status_update_incomplete")
+      : integrity?.status === "state_tampered" &&
       !integrity.modifiedFiles.length && !integrity.missingFiles.length
       ? t(this.locale, "family_integrity_state_tampered")
       : integrityTampered
@@ -6204,20 +6226,28 @@ class FamilyControlUiController {
             </span></div></div>
 
         ${
-          integrity && (integrity.manifestHash || integrityFiles.length > 0 || integrityTampered)
+          integrity && (integrity.manifestHash || integrityFiles.length > 0 || integrityTampered || integrityIncomplete)
             ? `<div class="fc-well-row"><div class="fc-reset-line">
                    <span>${escapeHtml(t(this.locale, "integrity_hash_label"))}: <code class="fc-mono">${escapeHtml(integrity.manifestHash ? `${integrity.manifestHash.slice(0, 12)}…` : "--")}</code></span>
                    <span class="fc-mono">v${escapeHtml(integrity.version)}</span></div>
                  ${
-                   integrityFiles.length > 0
-                     ? `<div class="fc-meta-note" style="color:var(--danger-ink);">${escapeHtml(t(this.locale, "integrity_modified_label"))}: <code>${escapeHtml(integrityFiles.join(", "))}</code></div>`
+                   integrityIncomplete
+                     ? `<div class="fc-meta-note">${escapeHtml(t(this.locale, "integrity_update_incomplete_hint"))}</div>`
                      : ""
                  }
                  ${
-                   integrityTampered
-                     ? `<div class="fc-row-actions" style="padding-top:4px;"><button type="button" class="fc-btn fc-btn-sm" data-action="clear-tamper-state" ${this.busyAction === "ui_clear_tamper_state" ? "disabled" : ""}>
-                            ${fcIcon("shield", 12)}${escapeHtml(t(this.locale, "btn_clear_tamper_state"))}</button></div>`
+                   integrityFiles.length > 0
+                     ? `<div class="fc-meta-note"${integrityTampered ? ' style="color:var(--danger-ink);"' : ""}>${escapeHtml(t(this.locale, "integrity_modified_label"))}: <code>${escapeHtml(integrityFiles.join(", "))}</code></div>`
                      : ""
+                 }
+                 ${
+                   integrityIncomplete
+                     ? `<div class="fc-row-actions" style="padding-top:4px;"><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="retry-incomplete-update" data-version="${escapeHtml(integrity.incompleteUpdateTargetVersion ?? "")}">
+                            ${escapeHtml(t(this.locale, "btn_retry_incomplete_update"))}</button></div>`
+                     : integrityTampered
+                       ? `<div class="fc-row-actions" style="padding-top:4px;"><button type="button" class="fc-btn fc-btn-sm" data-action="clear-tamper-state" ${this.busyAction === "ui_clear_tamper_state" ? "disabled" : ""}>
+                              ${fcIcon("shield", 12)}${escapeHtml(t(this.locale, "btn_clear_tamper_state"))}</button></div>`
+                       : ""
                  }</div>`
             : ""
         }

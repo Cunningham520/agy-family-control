@@ -210,3 +210,114 @@ test("same-tag revisions require a newer distinct build and pinned release metad
   assert.equal((await new PluginUpdater(dir,dir,ops,dir).check(true)).phase,"current");
   assert.deepEqual([notices,installs,reloads],[1,1,1]);
 });
+
+test("interrupted update reports incomplete (not tampering), cleans leftover temp dirs, and supports retry & auto-recovery", async t => {
+  const {
+    TRACKED_INTEGRITY_FILES,
+    computeClientBuildHashFromMap,
+    ensureLocalSealKeySync,
+    readUpdateTransactionStateSync,
+  } = await import("@agy-family-control/core");
+  const { readLocalPluginIntegrity } = await import("../src/runtime-adapter.ts");
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fc-incomplete-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const configDir = path.join(tmp, "config");
+  const root = path.join(configDir, "plugins", "agy-family-control");
+  const state = path.join(tmp, "state");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  ensureLocalSealKeySync(state);
+
+  const writeBundle = (dest: string, version: string, salt: string) => {
+    const files: Record<string, string> = {};
+    for (const rel of TRACKED_INTEGRITY_FILES) {
+      const abs = path.join(dest, ...rel.split("/"));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      const content = rel === "plugin.json"
+        ? JSON.stringify({ name: "agy-family-control", version })
+        : `// ${rel} ${version} ${salt}\n`;
+      fs.writeFileSync(abs, content, "utf8");
+      files[rel] = createHash("sha256").update(content, "utf8").digest("hex");
+    }
+    const clientBuildHash = computeClientBuildHashFromMap(files);
+    fs.writeFileSync(
+      path.join(dest, "integrity-manifest.json"),
+      JSON.stringify({ version, generatedAtMs: 1_797_800_000_000, files, clientBuildHash }),
+      "utf8",
+    );
+    return { files, clientBuildHash };
+  };
+
+  const oldVer = APP_VERSION;
+  const newVer = "9.9.9";
+  const oldBackup = path.join(tmp, "old-ref");
+  writeBundle(root, oldVer, "old");
+  fs.cpSync(root, oldBackup, { recursive: true });
+
+  // Simulate leftover stage/previous dirs from an interrupted upgrade
+  const leftoverStage = path.join(configDir, ".agy-stage-deadbeef");
+  const leftoverPrev = path.join(configDir, ".agy-previous-deadbeef");
+  fs.mkdirSync(leftoverStage, { recursive: true });
+  fs.writeFileSync(path.join(leftoverStage, "plugin.json"), '{"name":"agy-family-control"}');
+  fs.mkdirSync(leftoverPrev, { recursive: true });
+  fs.writeFileSync(path.join(leftoverPrev, "plugin.json"), '{"name":"agy-family-control"}');
+
+  let applyCount = 0;
+  let reloads = 0;
+  const ops = {
+    latestVersion: async () => newVer,
+    notify: async () => true,
+    downloadRelease: async () => ({ checks: "", bytes: Buffer.alloc(0) }),
+    prepareRelease: async (stage: string, version: string) => {
+      writeBundle(stage, version, "new");
+    },
+    applyRelease: async (stage: string, target: string) => {
+      applyCount++;
+      if (applyCount === 1) {
+        // First attempt simulates partial replacement (only plugin.json & integrity-manifest.json updated, server.mjs & sidecars still old!)
+        fs.copyFileSync(path.join(stage, "plugin.json"), path.join(target, "plugin.json"));
+        fs.copyFileSync(path.join(stage, "integrity-manifest.json"), path.join(target, "integrity-manifest.json"));
+        throw new Error("Simulated mid-install interruption");
+      }
+      // Second attempt completes cleanly
+      fs.cpSync(stage, target, { recursive: true, force: true });
+    },
+    safeToSwitch: async () => true,
+    sleep: async () => {},
+    reloadPlugin: async () => { reloads++; },
+  };
+
+  const updater = new PluginUpdater(root, state, ops, root);
+  assert.equal((await updater.check(true)).phase, "available");
+  updater.install(newVer);
+  for (let i = 0; i < 40 && !["failed", "installed"].includes(updater.get().phase); i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.deepEqual(updater.get(), { phase: "failed", reason: "incomplete", version: newVer });
+  assert.equal(fs.existsSync(leftoverStage), false, "Leftover .agy-stage-* must be cleaned");
+  assert.equal(fs.existsSync(leftoverPrev), false, "Leftover .agy-previous-* must be cleaned");
+
+  // Panel integrity view reports `updateIncomplete: true` and `status: "unknown"`, NOT `"mismatch"`!
+  const integrityView = await readLocalPluginIntegrity(root, { stateTamperDetected: false } as any, state);
+  assert.equal(integrityView?.updateIncomplete, true);
+  assert.equal(integrityView?.incompleteUpdateTargetVersion, newVer);
+  assert.equal(integrityView?.status, "unknown");
+  assert.equal(integrityView?.stateTamperDetected, false);
+
+  // Manual check returns `failed / incomplete` promptly so UI displays Retry button
+  const afterRestart = new PluginUpdater(root, state, ops, root);
+  assert.deepEqual(await afterRestart.check(true), { phase: "failed", reason: "incomplete", version: newVer });
+
+  // Clicking Retry (`install(newVer)`) from `failed / incomplete` succeeds cleanly and clears update-state.json!
+  afterRestart.install(newVer);
+  for (let i = 0; i < 40 && !["installed", "reload_pending"].includes(afterRestart.get().phase); i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.equal(afterRestart.get().phase, "installed");
+  assert.equal(reloads, 1);
+  assert.equal(readUpdateTransactionStateSync(state), null);
+  const cleanView = await readLocalPluginIntegrity(root, { stateTamperDetected: false } as any, state);
+  assert.equal(cleanView?.status, "verified");
+  assert.equal(cleanView?.updateIncomplete, undefined);
+});

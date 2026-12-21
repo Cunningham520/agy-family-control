@@ -38,9 +38,11 @@ import {
 import {
   ACTIVE_IDENTITY_FILENAME,
   clearRecoveredTamperState as clearRecoveredTamperStateFile,
+  clearUpdateTransactionStateSync,
   CORE_CLIENT_VERSION,
   deleteLocalSealKeySync,
   ensureLocalSealKeySync,
+  evaluateIncompleteUpdate,
   HOOK_HEARTBEAT_FILENAME,
   readHookHeartbeatSync,
   readLocalSealKeySync,
@@ -2431,9 +2433,22 @@ export class FamilyControlRuntime {
     const integrityResult = pluginRootDir
       ? await verifyPluginIntegrity(pluginRootDir).catch(() => null)
       : null;
+    const incompleteUpdate =
+      integrityResult && pluginRootDir
+        ? evaluateIncompleteUpdate(this.pluginDataDir, integrityResult, pluginRootDir)
+        : { isIncompleteUpdate: false };
     if (integrityResult) {
-      localIntegrityStatus = integrityResult.status;
-      localIntegrityModifiedFiles = [...integrityResult.modifiedFiles, ...integrityResult.missingFiles];
+      if (integrityResult.status === "verified") {
+        // Clear any leftover update-state.json once installation is verified intact (e.g. after manual repair).
+        clearUpdateTransactionStateSync(this.pluginDataDir);
+      }
+      if (incompleteUpdate.isIncompleteUpdate) {
+        localIntegrityStatus = "unknown";
+        localIntegrityModifiedFiles = [...integrityResult.modifiedFiles, ...integrityResult.missingFiles];
+      } else {
+        localIntegrityStatus = integrityResult.status;
+        localIntegrityModifiedFiles = [...integrityResult.modifiedFiles, ...integrityResult.missingFiles];
+      }
     }
     const hookHb = readHookHeartbeatSync(this.pluginDataDir);
     let tamperState = readLocalTamperStateSync(this.pluginDataDir);
@@ -2452,7 +2467,7 @@ export class FamilyControlRuntime {
       snapshotSealBroken ||
       tamperState.stateTamperCount > 0;
 
-    if (integrityResult && integrityResult.status !== "unknown") {
+    if (integrityResult && integrityResult.status !== "unknown" && !incompleteUpdate.isIncompleteUpdate) {
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
         manifestHash: integrityResult.manifestHash,
@@ -2471,7 +2486,8 @@ export class FamilyControlRuntime {
           : {}),
       };
     } else if (integrityResult || hookHb || tamperState.stateTamperCount > 0 || prevSnapshot.nextAttestNonce) {
-      // v0.7.0 (P0-8): Omit manifestHash and flag `integrityUnavailable: true` instead of bogus `"0".repeat(64)`!
+      // Omit manifestHash and flag `integrityUnavailable: true` when integrity is unavailable or an
+      // authenticated incomplete update is pending recovery (prevents false tampering alerts on the hub).
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
         integrityUnavailable: true,
@@ -4321,6 +4337,9 @@ export class FamilyControlRuntime {
       readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0 ||
       Boolean(snap.stateTamperDetected);
     clearRecoveredTamperStateFile(this.pluginDataDir);
+    if (buildCheck?.status === "verified") {
+      clearUpdateTransactionStateSync(this.pluginDataDir);
+    }
     if (readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0) {
       return { cleared: false, stateTamperDetected: true };
     }

@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.5] - 2026-12-21
+
+### Fixed (Cross-OS HUD Lock Anti-PID-Reuse & Transactional One-Click Updater — GitHub Issue #3)
+- **Cross-OS `composer-hud.lock` Anti-PID-Reuse & Heartbeat TTL (`Windows` / `macOS` / `Linux`, `U27`)**:
+  - Upgraded `composer-hud.lock` in `sidecars/monitor/composer-hud-bridge.mjs` to store a lock ownership token, process creation start timestamp/token (`Win32_Process.CreationDate` / Linux `boot_id:starttime` / macOS `lstart`), and a chained-`setTimeout` `heartbeatMs` refreshed every 20s with a **60s staleness TTL** (zero `setInterval` loops).
+  - Replaced bare `process.kill(pid, 0)` liveness checks with cross-OS owner identity verification (`evaluateHudLockOwner` + Windows `Win32_Process`/`.NET Process`, Linux zero-subprocess `/proc/<pid>`, macOS `LC_ALL=C /bin/ps`) so a force-killed sidecar PID reused by an unrelated process (e.g., Windows `svchost.exe`, another Node script, a zombie process, or a different user/session) is reclaimed automatically instead of leaving the Composer HUD stuck on `waiting_for_previous_sidecar`.
+  - Updated `runRelaunchWorkerJob` (`packages/core/src/local-account-switcher.ts`) to clear stale `composer-hud.lock` files right after draining Antigravity and `language_server` across Windows, Linux, and macOS.
+- **Transactional One-Click Updates, Complete Rollback & Zero False Tampering Alarms (`Windows` / `macOS` / `Linux`, `U28`)**:
+  - Hardened Windows `install.ps1` fallback in-place upgrades (used whenever the live sidecar holds its working directory inside `sidecars/monitor`) to commit payload files **first** (`dist/*`, `sidecars/*`, etc.) and `integrity-manifest.json` / `plugin.json` **last** (preventing host plugin watchers from killing the installer mid-copy), wrap every file replacement/prune in `Invoke-FsWithRetry`, isolate per-entry reverse rollback errors so all modified files roll back cleanly on failure, and clean up both `.agy-stage-*` and `.agy-previous-*` directories in `finally` (plus stale `>15m` plugin remnants in `install.ps1` and `scripts/install-from-release.ps1`).
+  - Hardened macOS/Linux `scripts/install.sh` to shield its atomic directory swap against `SIGHUP`/`SIGTERM`/`SIGINT`, always clean up `STAGE_DIR` and `BACKUP_DIR` on success or failure, and prune stale `.agy-stage-*` / `.agy-prev-*` / `.agy-previous-*` remnants.
+  - Updated `applyRelease()` in `packages/mcp-app/src/updater.ts` to launch the OS installer detached so a host-triggered MCP reload cannot abort the installer mid-flight.
+  - Added an HMAC-sealed `update-state.json` transaction marker (`packages/core/src/integrity.ts`) verified cryptographically against both official `fromFiles` and `targetFiles` SHA-256 maps: an interrupted update is displayed as an amber **"Update Incomplete" / "更新未完成"** notice with one-click **Retry Update** and automatic idle recovery instead of broadcasting a false **"Local File Changes Detected"** (`integrity_mismatch`) tampering alert to family members, while any unrecognized file modification remains strictly flagged as tampering.
+
+### Compatibility
+- Zero new database migrations (reuses `v0.8.2` migration `0008`); 100% wire-compatible with `v0.8.2`–`v0.8.4` self-hosted Hubs (client-side upgrade works immediately with existing `v0.8.4` Hubs).
+
+---
+
 ## [0.8.4] - 2026-12-20
 
 ### Fixed (Alerts, Accuracy, Calibration, Sync & CLI Dedup)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.4).
+# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.5).
 #
 # Supports:
 #   - Local repository install:
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSION_LABEL="0.8.4"
+VERSION_LABEL="0.8.5"
 REPO="Cunningham520/agy-family-control"
 RELEASE_VERSION="latest"
 FROM_RELEASE=0
@@ -48,7 +48,7 @@ DATA_DIR="${DEFAULT_DATA_DIR}"
 
 usage() {
   cat <<'EOF'
-agy-family-control macOS / Linux Installer & Uninstaller (v0.8.4)
+agy-family-control macOS / Linux Installer & Uninstaller (v0.8.5)
 
 Usage:
   ./scripts/install.sh [options]
@@ -503,14 +503,25 @@ cleanup_stale_empty_stage_dirs() {
   local root cand
   for root in "$@"; do
     [ -n "${root}" ] && [ -d "${root}" ] || continue
-    for cand in "${root}"/.agy-stage-*; do
+    for cand in "${root}"/.agy-stage-* "${root}"/.agy-previous-* "${root}"/.agy-prev-*; do
       [ -d "${cand}" ] && [ ! -L "${cand}" ] || continue
       if [ "${cand}" = "${exclude_a}" ] || [ "${cand}" = "${exclude_b}" ]; then
         continue
       fi
-      # Remove only if zero files and zero symlinks remain inside
-      if [ -z "$(find "${cand}" \( -type f -o -type l \) 2>/dev/null | head -n 1 || true)" ]; then
+      # Never touch directories containing symlinks
+      if [ -n "$(find "${cand}" -type l 2>/dev/null | head -n 1 || true)" ]; then
+        continue
+      fi
+      # Remove immediately if zero files remain inside
+      if [ -z "$(find "${cand}" -type f 2>/dev/null | head -n 1 || true)" ]; then
         rm -rf "${cand}" 2>/dev/null || true
+        continue
+      fi
+      # Remove stale (>15 min) non-empty upgrade remnants only if they look like plugin bundles
+      if [ -e "${cand}/plugin.json" ] || [ -e "${cand}/integrity-manifest.json" ] || [ -d "${cand}/dist" ] || [ -d "${cand}/sidecars" ]; then
+        if "${NODE_BIN:-node}" -e 'const fs=require("node:fs");const st=fs.lstatSync(process.argv[1]);process.exit(Date.now()-st.mtimeMs>=15*60*1000?0:1)' "${cand}" 2>/dev/null; then
+          rm -rf "${cand}" 2>/dev/null || true
+        fi
       fi
     done
   done
@@ -527,10 +538,14 @@ if [ "$(basename "${PARENT_DIR}")" = "plugins" ]; then
   fi
 fi
 STAGE_DIR="$(mktemp -d "${STAGE_PARENT_DIR}/.agy-stage-XXXXXX")"
+BACKUP_DIR=""
 cleanup_all() {
   cleanup_tmp
   if [ -n "${STAGE_DIR:-}" ] && [ -d "${STAGE_DIR}" ]; then
     rm -rf "${STAGE_DIR}" 2>/dev/null || true
+  fi
+  if [ -n "${BACKUP_DIR:-}" ] && [ -d "${BACKUP_DIR}" ]; then
+    rm -rf "${BACKUP_DIR}" 2>/dev/null || true
   fi
   cleanup_stale_empty_stage_dirs "${TARGET_DIR}" "" "${PARENT_DIR}" "${STAGE_PARENT_DIR}"
 }
@@ -572,16 +587,30 @@ fi
 if [ -d "${TARGET_DIR}" ]; then
   BACKUP_DIR="$(mktemp -d "${STAGE_PARENT_DIR}/.agy-prev-XXXXXX")"
   rm -rf "${BACKUP_DIR}"
-  mv "${TARGET_DIR}" "${BACKUP_DIR}"
-  if mv "${STAGE_DIR}" "${TARGET_DIR}"; then
-    rm -rf "${BACKUP_DIR}" 2>/dev/null || true
+  # Shield the critical two-rename swap window from SIGHUP/SIGTERM/SIGINT if the host reloads MCP
+  trap '' HUP TERM INT
+  if mv "${TARGET_DIR}" "${BACKUP_DIR}"; then
+    if mv "${STAGE_DIR}" "${TARGET_DIR}"; then
+      STAGE_DIR=""
+      rm -rf "${BACKUP_DIR}" 2>/dev/null || true
+      BACKUP_DIR=""
+    else
+      mv "${BACKUP_DIR}" "${TARGET_DIR}" 2>/dev/null || true
+      BACKUP_DIR=""
+      trap - HUP TERM INT
+      echo "[Error] Failed to swap upgraded plugin directory; restored previous version." >&2
+      exit 1
+    fi
   else
-    mv "${BACKUP_DIR}" "${TARGET_DIR}" || true
-    echo "[Error] Failed to swap upgraded plugin directory." >&2
+    BACKUP_DIR=""
+    trap - HUP TERM INT
+    echo "[Error] Failed to move existing plugin directory for upgrade." >&2
     exit 1
   fi
+  trap - HUP TERM INT
 else
   mv "${STAGE_DIR}" "${TARGET_DIR}"
+  STAGE_DIR=""
 fi
 
 mkdir -p "${DATA_DIR}"

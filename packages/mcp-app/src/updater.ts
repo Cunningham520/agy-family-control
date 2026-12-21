@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate/browser";
 import {
-  atomicWriteFileSync, callConnectJsonRpc, discoverLocalLanguageServer, fetchReleaseResource, ProxyAuthenticationError,
-  inspectActiveConversationsAndSwarmTree, isLoopbackHost, verifyPluginIntegrity,
+  atomicWriteFileSync, callConnectJsonRpc, cleanupStaleUpgradeTempDirs, clearUpdateTransactionStateSync,
+  discoverLocalLanguageServer, evaluateIncompleteUpdate, fetchReleaseResource, ProxyAuthenticationError,
+  inspectActiveConversationsAndSwarmTree, isLoopbackHost, readUpdateTransactionStateSync,
+  verifyPluginIntegrity, writeUpdateTransactionStateSync,
 } from "@agy-family-control/core";
 import { APP_VERSION } from "./types.ts";
 
@@ -22,7 +23,7 @@ export type UpdatePhase = "idle" | "current" | "available" | "checking" | "downl
 export interface UpdateState {
   phase: UpdatePhase;
   version?: string;
-  reason?: "network" | "proxy" | "integrity" | "install" | "location" | "busy";
+  reason?: "network" | "proxy" | "integrity" | "install" | "incomplete" | "location" | "busy";
 }
 interface Build { generatedAtMs: number; clientBuildHash: string }
 function buildOf(value: Partial<Build> | undefined): Build | undefined {
@@ -141,7 +142,37 @@ export async function applyRelease(dir: string, root: string, state: string) {
     ? ["-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-File",path.join(dir,"install.ps1"),"-SourceDir",dir,
        "-TargetDir",root,"-DataDir",state,"-Force","-SkipHotReload"]
     : [path.join(dir,"install.sh"),"--source",dir,"--target",root,"--data-dir",state,"--force"];
-  await promisify(execFile)(exe, args, { windowsHide: true, cwd: dir, timeout: 180000 });
+  // Spawn detached so a host-initiated MCP restart when plugin.json changes cannot terminate
+  // the installer mid-swap; still await completion and enforce a 180s timeout.
+  await new Promise<void>((resolveApply, rejectApply) => {
+    let settled = false;
+    let stderrTail = "";
+    const child = spawn(exe, args, {
+      detached: true,
+      windowsHide: true,
+      cwd: dir,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) rejectApply(err);
+      else resolveApply();
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish(new Error("Installer timed out"));
+    }, 180_000);
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderrTail = (stderrTail + String(chunk)).slice(-1024);
+    });
+    child.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    child.once("close", (code, signal) => {
+      if (code === 0 && !signal) finish();
+      else finish(new Error(`Installer failed (code=${code ?? "null"}, signal=${signal ?? "none"})${stderrTail.trim() ? `: ${stderrTail.trim()}` : ""}`));
+    });
+  });
 }
 
 export async function safeToSwitch() {
@@ -188,6 +219,28 @@ const defaults = {
   sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
 };
 
+function readManifestFiles(root: string): { version?: string; clientBuildHash?: string; files?: Record<string, string> } | null {
+  const m = readJson(path.join(root, "integrity-manifest.json"));
+  if (!m || typeof m !== "object" || typeof m.files !== "object" || !m.files || Array.isArray(m.files)) return null;
+  const files: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m.files as Record<string, unknown>)) {
+    if (typeof v === "string" && /^[a-f0-9]{64}$/i.test(v)) {
+      files[k] = v.toLowerCase();
+    }
+  }
+  if (Object.keys(files).length === 0) return null;
+  const hash = typeof m.clientBuildHash === "string" && /^[a-f0-9]{64}$/i.test(m.clientBuildHash)
+    ? m.clientBuildHash.toLowerCase()
+    : undefined;
+  return {
+    version: typeof m.version === "string" ? m.version : undefined,
+    clientBuildHash: hash,
+    files,
+  };
+}
+
+const RETRYABLE_FAILURE_REASONS = new Set<NonNullable<UpdateState["reason"]>>(["install", "incomplete", "network", "proxy"]);
+
 export class PluginUpdater {
   private status: UpdateState = { phase: "idle" };
   private readonly cacheFile: string;
@@ -195,6 +248,7 @@ export class PluginUpdater {
   private readonly ops: typeof defaults;
   private running = false;
   private autoReloadTried?: string;
+  private autoRecoveryTried = false;
   private readonly runningBuild?: Build;
   private pendingBuild?: Build;
   private verifiedBuild?: string;
@@ -259,12 +313,28 @@ export class PluginUpdater {
     this.verifiedBuild = undefined;
     const build = localBuild(this.root);
     const revision = current.version === APP_VERSION && laterBuild(build, this.runningBuild);
-    if (current.version !== APP_VERSION || revision) {
+    const existingTx = readUpdateTransactionStateSync(this.state);
+    if (current.version !== APP_VERSION || revision || existingTx) {
       const disk = await this.ops.verifyPluginIntegrity(this.root);
-      if (disk.status !== "verified" || disk.version !== current.version ||
-          (revision ? disk.manifestHash !== build.clientBuildHash : !newer(disk.version, APP_VERSION)))
-        throw Error("Unexpected installed build");
-      this.verifiedBuild = disk.manifestHash;
+      if (disk.status === "verified" && existingTx) {
+        clearUpdateTransactionStateSync(this.state);
+      }
+      if (current.version !== APP_VERSION || revision) {
+        if (disk.status !== "verified" || disk.version !== current.version ||
+            (revision ? disk.manifestHash !== build.clientBuildHash : !newer(disk.version, APP_VERSION))) {
+          const incomplete = evaluateIncompleteUpdate(this.state, disk, this.root);
+          if (incomplete.isIncompleteUpdate && incomplete.targetVersion) {
+            throw Object.assign(new Error("Incomplete update"), { incompleteUpdate: incomplete });
+          }
+          throw Error("Unexpected installed build");
+        }
+        this.verifiedBuild = disk.manifestHash;
+      } else if (disk.status === "mismatch") {
+        const incomplete = evaluateIncompleteUpdate(this.state, disk, this.root);
+        if (incomplete.isIncompleteUpdate && incomplete.targetVersion) {
+          throw Object.assign(new Error("Incomplete update"), { incompleteUpdate: incomplete });
+        }
+      }
     }
     return current.version as string;
   }
@@ -283,7 +353,38 @@ export class PluginUpdater {
             else await this.reloadWhenIdle(disk);
             return;
           }
-        } catch { this.status = {phase:"failed",reason:"integrity"}; return; }
+        } catch (err) {
+          const incomplete = (err as { incompleteUpdate?: ReturnType<typeof evaluateIncompleteUpdate> } | null)?.incompleteUpdate;
+          if (incomplete?.isIncompleteUpdate && incomplete.targetVersion) {
+            cleanupStaleUpgradeTempDirs(this.root, { forceCleanPluginDirs: true });
+            const tx = readUpdateTransactionStateSync(this.state);
+            if (tx && tx.status !== "incomplete") {
+              writeUpdateTransactionStateSync(this.state, {
+                fromVersion: tx.fromVersion,
+                fromBuildHash: tx.fromBuildHash,
+                fromFiles: tx.fromFiles,
+                targetVersion: tx.targetVersion,
+                targetBuildHash: tx.targetBuildHash,
+                targetFiles: tx.targetFiles,
+                startedAtMs: tx.startedAtMs,
+                updatedAtMs: Date.now(),
+                attempts: tx.attempts,
+                status: "incomplete",
+                lastErrorCode: tx.lastErrorCode ?? "interrupted",
+              });
+            }
+            const targetVer = incomplete.targetVersion;
+            if (!force && !this.autoRecoveryTried && (incomplete.attempts ?? 1) < 3 && newer(targetVer, APP_VERSION)) {
+              this.autoRecoveryTried = true;
+              await this.executeInstall(targetVer);
+              return;
+            }
+            this.status = { phase: "failed", reason: "incomplete", version: targetVer };
+            return;
+          }
+          this.status = {phase:"failed",reason:"integrity"};
+          return;
+        }
       }
       const c = this.cache(), now = Date.now();
       // Hints can only shorten the cache interval. The source, stable tag and
@@ -324,44 +425,132 @@ export class PluginUpdater {
       void this.task(() => this.reloadWhenIdle(version));
       return this.status;
     }
-    if (!this.supported || this.status.phase !== "available" || version !== this.status.version ||
-        (!newer(version,APP_VERSION) && !(version === APP_VERSION && this.pendingBuild)))
+    const existingTx = this.supported ? readUpdateTransactionStateSync(this.state) : null;
+    const isRetryFromFailed =
+      this.status.phase === "failed" &&
+      this.status.version === version &&
+      Boolean(this.status.reason && RETRYABLE_FAILURE_REASONS.has(this.status.reason));
+    const isRecoveryFromTx =
+      Boolean(existingTx && existingTx.targetVersion === version && (this.status.phase === "idle" || isRetryFromFailed));
+    const canInstallVersion =
+      newer(version, APP_VERSION) ||
+      (version === APP_VERSION && (Boolean(this.pendingBuild) || isRecoveryFromTx));
+    if (
+      !this.supported ||
+      !canInstallVersion ||
+      (!(this.status.phase === "available" && version === this.status.version) &&
+        !isRetryFromFailed &&
+        !isRecoveryFromTx)
+    )
       return this.status;
-    void this.task(async () => {
-      this.status = { phase:"downloading",version };
-      const stage = fs.mkdtempSync(path.join(os.tmpdir(),"agy-fc-update-"));
-      let reason: UpdateState["reason"] = "network";
-      try {
-        const release = await this.ops.downloadRelease(version, this.proxyUrl());
-        reason = "integrity";
-        await this.ops.prepareRelease(stage,version,release.checks,release.bytes);
-        const expected = this.pendingBuild;
-        if (version === APP_VERSION) {
-          // Revalidate the pinned remote descriptor and the verified archive, never trust the cache alone.
-          for (const build of [releaseBuild(release.checks), localBuild(stage)]) {
-            if (!expected || !laterBuild(build,this.runningBuild) || build.generatedAtMs !== expected.generatedAtMs ||
-                build.clientBuildHash !== expected.clientBuildHash) throw Error("Release changed");
-          }
+    void this.task(() => this.executeInstall(version));
+    return this.status;
+  }
+  private async executeInstall(version: string) {
+    this.status = { phase:"downloading",version };
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(),"agy-fc-update-"));
+    let reason: UpdateState["reason"] = "network";
+    let transactionWritten = false;
+    try {
+      const release = await this.ops.downloadRelease(version, this.proxyUrl());
+      reason = "integrity";
+      await this.ops.prepareRelease(stage,version,release.checks,release.bytes);
+      const expected = this.pendingBuild;
+      if (version === APP_VERSION) {
+        // Revalidate the pinned remote descriptor and the verified archive, never trust the cache alone.
+        for (const build of [releaseBuild(release.checks), localBuild(stage)]) {
+          if (!expected || !laterBuild(build,this.runningBuild) || build.generatedAtMs !== expected.generatedAtMs ||
+              build.clientBuildHash !== expected.clientBuildHash) throw Error("Release changed");
         }
-        reason = "install";
-        this.status = {phase:"waiting",version};
-        await this.waitUntilIdle();
-        reason = "integrity";
+      }
+      reason = "install";
+      this.status = {phase:"waiting",version};
+      await this.waitUntilIdle();
+      reason = "integrity";
+      let alreadyVerifiedNew = false;
+      try {
         const current = await this.diskVersion();
         if (this.verifiedBuild) {
+          alreadyVerifiedNew = true;
+          clearUpdateTransactionStateSync(this.state);
           await this.reloadWhenIdle(current);
           return;
         }
-        reason = "install";
-        this.status = {phase:"installing",version};
-        await this.ops.applyRelease(stage,this.root,this.state);
-        reason = "integrity";
-        if (await this.diskVersion() !== version || (expected && this.verifiedBuild !== expected.clientBuildHash)) throw Error("Invalid installed version");
-        await this.reloadWhenIdle(version);
-      } catch (error) { this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : reason,version}; }
-      finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
-    });
-    return this.status;
+      } catch (err) {
+        const incomplete = (err as { incompleteUpdate?: ReturnType<typeof evaluateIncompleteUpdate> } | null)?.incompleteUpdate;
+        if (!incomplete?.isIncompleteUpdate) {
+          throw err;
+        }
+        // Proceeding to repair a verified incomplete update on disk.
+      }
+      if (alreadyVerifiedNew) return;
+
+      const existingTx = readUpdateTransactionStateSync(this.state);
+      const fromManifest = readManifestFiles(this.root);
+      const targetManifest = readManifestFiles(stage);
+      const fromFiles = existingTx?.fromFiles ?? fromManifest?.files ?? null;
+      const fromVersion = existingTx?.fromVersion ?? fromManifest?.version ?? APP_VERSION;
+      const fromBuildHash = existingTx?.fromBuildHash ?? fromManifest?.clientBuildHash ?? null;
+      if (fromFiles && targetManifest?.files && targetManifest.clientBuildHash) {
+        const nowMs = Date.now();
+        writeUpdateTransactionStateSync(this.state, {
+          status: "in_progress",
+          fromVersion,
+          fromBuildHash,
+          fromFiles,
+          targetVersion: version,
+          targetBuildHash: targetManifest.clientBuildHash,
+          targetFiles: targetManifest.files,
+          startedAtMs: existingTx?.startedAtMs ?? nowMs,
+          updatedAtMs: nowMs,
+          attempts: Math.min(99, (existingTx?.attempts ?? 0) + 1),
+          lastErrorCode: null,
+        });
+        transactionWritten = true;
+      }
+
+      reason = "install";
+      this.status = {phase:"installing",version};
+      await this.ops.applyRelease(stage,this.root,this.state);
+      reason = "integrity";
+      if (await this.diskVersion() !== version || (expected && this.verifiedBuild !== expected.clientBuildHash)) throw Error("Invalid installed version");
+      clearUpdateTransactionStateSync(this.state);
+      cleanupStaleUpgradeTempDirs(this.root, { forceCleanPluginDirs: true });
+      await this.reloadWhenIdle(version);
+    } catch (error) {
+      cleanupStaleUpgradeTempDirs(this.root, { forceCleanPluginDirs: true });
+      if (transactionWritten || readUpdateTransactionStateSync(this.state)) {
+        const postDisk = await this.ops.verifyPluginIntegrity(this.root).catch(() => null);
+        if (postDisk?.status === "verified" && postDisk.version === APP_VERSION) {
+          // Installer rolled back cleanly to the previous verified release — no partial state remains.
+          clearUpdateTransactionStateSync(this.state);
+          this.status = { phase: "failed", reason: error instanceof ProxyAuthenticationError ? "proxy" : reason, version };
+        } else if (evaluateIncompleteUpdate(this.state, postDisk, this.root).isIncompleteUpdate) {
+          const tx = readUpdateTransactionStateSync(this.state);
+          if (tx) {
+            writeUpdateTransactionStateSync(this.state, {
+              fromVersion: tx.fromVersion,
+              fromBuildHash: tx.fromBuildHash,
+              fromFiles: tx.fromFiles,
+              targetVersion: tx.targetVersion,
+              targetBuildHash: tx.targetBuildHash,
+              targetFiles: tx.targetFiles,
+              startedAtMs: tx.startedAtMs,
+              updatedAtMs: Date.now(),
+              attempts: tx.attempts,
+              status: "incomplete",
+              lastErrorCode: "partial_replace",
+            });
+          }
+          this.status = { phase: "failed", reason: "incomplete", version };
+        } else {
+          this.status = { phase: "failed", reason: error instanceof ProxyAuthenticationError ? "proxy" : reason, version };
+        }
+      } else {
+        this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : reason,version};
+      }
+    }
+    finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
   }
   private async reloadWhenIdle(version: string) {
     this.autoReloadTried = version;

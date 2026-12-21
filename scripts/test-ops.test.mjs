@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.8.4', 'Root package.json must be version 0.8.4');
-  assert.equal(pluginManifest.version, '0.8.4', 'plugin.json must be version 0.8.4');
-  assert.equal(cliPkg.version, '0.8.4', 'packages/cli/package.json must be version 0.8.4');
+  assert.equal(rootPkg.version, '0.8.5', 'Root package.json must be version 0.8.5');
+  assert.equal(pluginManifest.version, '0.8.5', 'plugin.json must be version 0.8.5');
+  assert.equal(cliPkg.version, '0.8.5', 'packages/cli/package.json must be version 0.8.5');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.8.4');
+  assert.equal(manifest.version, '0.8.5');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.8.4"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.8.5"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -735,7 +735,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.4'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.5'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -2889,4 +2889,253 @@ test('v0.8.3 guards sidecar semver comparison against invalid current versions a
     globalThis.fetch = origFetch;
     await new Promise((r) => srv.close(r));
   }
+});
+
+test('v0.8.5 HUD lock prevents PID reuse across Windows, Linux, and macOS and reclaims stale/reused locks', async (t) => {
+  const {
+    HUD_LOCK_TTL_MS,
+    evaluateHudLockOwner,
+    isMatchingSidecarCommandLine,
+    isSidecarProcessImageName,
+    parseLinuxProcStatFields,
+    parseMacPsProcessInfo,
+    parseWin32ProcessInspection,
+    startComposerHudBridge,
+  } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+
+  // 1. Image & command-line matchers across Windows / Linux / macOS
+  assert.equal(isSidecarProcessImageName('Antigravity.exe'), true);
+  assert.equal(isSidecarProcessImageName('node.exe'), true);
+  assert.equal(isSidecarProcessImageName('/usr/share/antigravity/antigravity-app'), true);
+  assert.equal(isSidecarProcessImageName('/Applications/Antigravity.app/Contents/MacOS/Antigravity'), true);
+  assert.equal(isSidecarProcessImageName('svchost.exe'), false);
+  assert.equal(isSidecarProcessImageName('systemd'), false);
+  assert.equal(
+    isMatchingSidecarCommandLine('"D:\\FixtureApps\\Antigravity\\Antigravity.exe" --import=file:///D:/FixtureProfile/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.mjs'),
+    true,
+  );
+  assert.equal(isMatchingSidecarCommandLine('/usr/bin/node /opt/fixture-home/.gemini/config/plugins/agy-family-control/sidecars/monitor/main.mjs'), true);
+  assert.equal(isMatchingSidecarCommandLine('node vite.js'), false);
+
+  const nowMs = 1_800_000_000_000;
+
+  // 2. Windows: PID 3236 reused by svchost.exe (Issue #3 exact scenario) -> immediately reclaimed
+  const winSvchost = parseWin32ProcessInspection(
+    JSON.stringify({ exists: true, cimOk: true, name: 'svchost.exe', cmd: '', hasCmd: false, startMs: nowMs - 2000 }),
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 3236, startedAtMs: nowMs - 5000 },
+      processInfo: winSvchost,
+      signalState: 'eperm',
+      ownPid: 9999,
+      ownUid: null,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'image_mismatch' },
+  );
+
+  // 3. Windows: PID reused by unrelated node.exe -> immediately reclaimed
+  const winOtherNode = parseWin32ProcessInspection(
+    JSON.stringify({ exists: true, cimOk: true, name: 'node.exe', cmd: 'node C:\\proj\\dev-server.js', hasCmd: true, startMs: nowMs - 3000 }),
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 3236, startedAtMs: nowMs - 5000, heartbeatMs: nowMs - 2000 },
+      processInfo: winOtherNode,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: null,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'cmdline_mismatch' },
+  );
+
+  // 4. Windows: PID reused by a newer Antigravity sidecar created AFTER lock -> reclaimed
+  const winNewerSidecar = parseWin32ProcessInspection(
+    JSON.stringify({
+      exists: true,
+      cimOk: true,
+      name: 'Antigravity.exe',
+      cmd: '"C:\\Antigravity.exe" --import=loader.js main.mjs',
+      hasCmd: true,
+      startMs: nowMs - 1000,
+    }),
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 3236, startedAtMs: nowMs - 30_000, procStartMs: nowMs - 40_000, heartbeatMs: nowMs - 2000 },
+      processInfo: winNewerSidecar,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: null,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'start_time_mismatch' },
+  );
+
+  // 5. Windows: genuine live sidecar with fresh heartbeat -> respected; expired heartbeat (>60s) -> reclaimed
+  const winRealSidecar = parseWin32ProcessInspection(
+    JSON.stringify({
+      exists: true,
+      cimOk: true,
+      name: 'Antigravity.exe',
+      cmd: '"C:\\Antigravity.exe" --import=loader.js main.mjs',
+      hasCmd: true,
+      startMs: nowMs - 120_000,
+    }),
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: {
+        pid: 3236,
+        startedAtMs: nowMs - 115_000,
+        procStartMs: nowMs - 120_000,
+        procStartToken: `win32:${nowMs - 120_000}`,
+        heartbeatMs: nowMs - 5_000,
+      },
+      processInfo: winRealSidecar,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: null,
+      nowMs,
+    }),
+    { ownerAlive: true, reason: 'confirmed_owner' },
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: {
+        pid: 3236,
+        startedAtMs: nowMs - 115_000,
+        procStartMs: nowMs - 120_000,
+        heartbeatMs: nowMs - (HUD_LOCK_TTL_MS + 1000),
+      },
+      processInfo: winRealSidecar,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: null,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'heartbeat_expired' },
+  );
+
+  // 6. Linux: /proc/<pid>/stat parser handles spaces/parens in comm, zombie state, UID mismatch & boot/starttime token
+  const linuxStat = parseLinuxProcStatFields('4321 (Antigravity (Main)) S 1 4321 4321 0 -1 4194304 100 0 0 0 10 2 0 0 20 0 12 0 987654 12345 100');
+  assert.deepEqual(linuxStat, { state: 'S', ppid: 1, startTicks: '987654', isZombie: false });
+  const linuxZombie = parseLinuxProcStatFields('4321 (node) Z 1 4321 4321 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0');
+  assert.equal(linuxZombie.isZombie, true);
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 4321, procStartToken: 'linux:boot-a:111111', heartbeatMs: nowMs - 1000 },
+      processInfo: {
+        exists: true,
+        uid: 1000,
+        isZombie: false,
+        name: '/usr/bin/node',
+        cmdline: '/usr/bin/node /home/dev/.gemini/config/plugins/agy-family-control/sidecars/monitor/main.mjs',
+        hasCmd: true,
+        startMs: 0,
+        procStartToken: 'linux:boot-b:987654',
+      },
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: 1000,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'start_token_mismatch' },
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 4321, heartbeatMs: nowMs - 1000 },
+      processInfo: {
+        exists: true,
+        uid: 0,
+        isZombie: false,
+        name: '/usr/bin/node',
+        cmdline: '/usr/bin/node main.mjs',
+        hasCmd: true,
+        startMs: 0,
+        procStartToken: 'linux:boot-a:987654',
+      },
+      signalState: 'eperm',
+      ownPid: 9999,
+      ownUid: 1000,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'uid_mismatch' },
+  );
+
+  // 7. macOS: LC_ALL=C ps parser & owner evaluation
+  const macInfo = parseMacPsProcessInfo('501 S Mon Dec 21 10:00:00 2026 /Applications/Antigravity.app/Contents/MacOS/Antigravity --import=loader.js main.mjs');
+  assert.equal(macInfo.uid, 501);
+  assert.equal(macInfo.isZombie, false);
+  assert.equal(macInfo.procStartToken, 'darwin:Mon Dec 21 10:00:00 2026');
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 5555, procStartToken: 'darwin:Mon Dec 21 10:00:00 2026', heartbeatMs: nowMs - 1000 },
+      processInfo: macInfo,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: 501,
+      nowMs,
+    }),
+    { ownerAlive: true, reason: 'confirmed_owner' },
+  );
+  assert.deepEqual(
+    evaluateHudLockOwner({
+      lockRecord: { pid: 5555, procStartToken: 'darwin:Sun Dec 20 09:00:00 2026', heartbeatMs: nowMs - 1000 },
+      processInfo: macInfo,
+      signalState: 'alive',
+      ownPid: 9999,
+      ownUid: 501,
+      nowMs,
+    }),
+    { ownerAlive: false, reason: 'start_token_mismatch' },
+  );
+
+  // 8. Live integration: expired heartbeat TTL is reclaimed immediately on startup
+  const dirExpired = makeTempDir('agy-hud-ttl-');
+  const lockExpired = join(dirExpired, 'composer-hud.lock');
+  writeFileSync(lockExpired, JSON.stringify({ pid: process.ppid, startedAtMs: Date.now() - 120_000, heartbeatMs: Date.now() - 90_000 }));
+  const bridgeExpired = startComposerHudBridge({
+    pluginDataDir: dirExpired,
+    pluginRootDir: dirExpired,
+    userDataDir: join(dirExpired, 'Antigravity'),
+    env: { APPDATA: dirExpired },
+    disableBackgroundSync: true,
+    getHudPayload: () => ({ summary: { personalBypass: true } }),
+  });
+  t.after(() => { bridgeExpired.stop(); rmSync(dirExpired, { recursive: true, force: true }); });
+  assert.notEqual(bridgeExpired.getStatus().hudReason, 'waiting_for_previous_sidecar');
+  const reclaimed = JSON.parse(readFileSync(lockExpired, 'utf8'));
+  assert.equal(reclaimed.pid, process.pid);
+  assert.equal(typeof reclaimed.heartbeatMs, 'number');
+  assert.equal(typeof reclaimed.token, 'string');
+
+  // 9. Live integration: PID reused by a live non-sidecar process is automatically reclaimed on first retry
+  const dirReused = makeTempDir('agy-hud-reused-');
+  const decoy = spawn(process.execPath, ['-e', 'setInterval(() => {}, 5000)'], { stdio: 'ignore', windowsHide: true });
+  t.after(() => {
+    try { decoy.kill(); } catch {}
+  });
+  const lockReused = join(dirReused, 'composer-hud.lock');
+  writeFileSync(lockReused, JSON.stringify({ pid: decoy.pid, startedAtMs: Date.now() - 2000 }));
+  const bridgeReused = startComposerHudBridge({
+    pluginDataDir: dirReused,
+    pluginRootDir: dirReused,
+    userDataDir: join(dirReused, 'Antigravity'),
+    env: { APPDATA: dirReused },
+    disableBackgroundSync: true,
+    getHudPayload: () => ({ summary: { personalBypass: true } }),
+  });
+  t.after(() => { bridgeReused.stop(); rmSync(dirReused, { recursive: true, force: true }); });
+  for (let i = 0; i < 80 && bridgeReused.getStatus().hudReason === 'waiting_for_previous_sidecar'; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.notEqual(
+    bridgeReused.getStatus().hudReason,
+    'waiting_for_previous_sidecar',
+    'Bridge must reclaim lock held by a live non-sidecar decoy process without hanging',
+  );
+  assert.equal(JSON.parse(readFileSync(lockReused, 'utf8')).pid, process.pid);
 });

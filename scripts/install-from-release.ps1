@@ -16,7 +16,7 @@
   powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.4 -Force
+  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.5 -Force
 #>
 [CmdletBinding()]
 param(
@@ -221,7 +221,8 @@ function Remove-TempDirQuietly {
 function Remove-StaleEmptyStageDirsBestEffort {
     param(
         [Parameter(Mandatory = $true)][string[]]$SearchRoots,
-        [Parameter()][string[]]$ExcludePaths = @()
+        [Parameter()][string[]]$ExcludePaths = @(),
+        [Parameter()][int]$StalePluginDirMinutes = 15
     )
     $excludeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($ex in $ExcludePaths) {
@@ -232,6 +233,11 @@ function Remove-StaleEmptyStageDirsBestEffort {
         }
     }
     $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $pluginMarkers = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($m in @('plugin.json', 'integrity-manifest.json', 'dist', 'sidecars', '_pruned')) {
+        [void]$pluginMarkers.Add($m)
+    }
+    $cutoffUtc = [DateTime]::UtcNow.AddMinutes(-[Math]::Abs($StalePluginDirMinutes))
     foreach ($root in $SearchRoots) {
         if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
             continue
@@ -240,27 +246,50 @@ function Remove-StaleEmptyStageDirsBestEffort {
         if (-not $seenRoots.Add($normRoot)) {
             continue
         }
-        $stageDirs = @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter '.agy-stage-*' -ErrorAction SilentlyContinue)
+        $stageDirs = @()
+        foreach ($pattern in @('.agy-stage-*', '.agy-previous-*', '.agy-prev-*')) {
+            $stageDirs += @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter $pattern -ErrorAction SilentlyContinue)
+        }
         foreach ($sd in $stageDirs) {
             try {
                 $fullSd = [System.IO.Path]::GetFullPath($sd.FullName).TrimEnd('\', '/')
                 if ($excludeSet.Contains($fullSd)) { continue }
                 if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
                 $descendants = @(Get-ChildItem -LiteralPath $fullSd -Force -Recurse -ErrorAction SilentlyContinue)
-                $hasFileOrReparse = $false
+                $hasFile = $false
+                $hasReparse = $false
                 foreach ($d in $descendants) {
-                    if ((-not $d.PSIsContainer) -or (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
-                        $hasFileOrReparse = $true
+                    if (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $hasReparse = $true
                         break
                     }
+                    if (-not $d.PSIsContainer) {
+                        $hasFile = $true
+                    }
                 }
-                if ($hasFileOrReparse) { continue }
-                foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
-                    try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                if ($hasReparse) { continue }
+                if (-not $hasFile) {
+                    foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
+                        try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                    }
+                    [System.IO.Directory]::Delete($fullSd, $false)
+                    continue
                 }
-                [System.IO.Directory]::Delete($fullSd, $false)
+                if ($sd.LastWriteTimeUtc -le $cutoffUtc) {
+                    $topEntries = @(Get-ChildItem -LiteralPath $fullSd -Force -ErrorAction SilentlyContinue)
+                    $looksLikePlugin = $false
+                    foreach ($te in $topEntries) {
+                        if ($pluginMarkers.Contains($te.Name)) {
+                            $looksLikePlugin = $true
+                            break
+                        }
+                    }
+                    if ($looksLikePlugin) {
+                        Remove-Item -LiteralPath $fullSd -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
             } catch {
-                # Best-effort only: never fail if a stale stage directory is locked
+                # Best-effort only: never fail if a stale stage/previous directory is locked
             }
         }
     }
@@ -279,7 +308,7 @@ if ($Version -ieq 'latest') {
 } else {
     $normalizedTag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
     if ($normalizedTag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9_.-]+)?$') {
-        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.4'."
+        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.5'."
     }
     $baseReleaseUrl = "https://github.com/$Repo/releases/download/$normalizedTag"
 }
@@ -288,7 +317,7 @@ $zipUrl = "$baseReleaseUrl/$assetName"
 $checksumsUrl = "$baseReleaseUrl/$checksumFileName"
 
 Write-Host "==================================================================" -ForegroundColor DarkCyan
-Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.4)" -ForegroundColor White
+Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.5)" -ForegroundColor White
 Write-Host " Windows 免编译发行包安装器（SHA-256 严格校验 · 零管理员权限）" -ForegroundColor Gray
 Write-Host "==================================================================" -ForegroundColor DarkCyan
 

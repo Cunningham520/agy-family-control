@@ -18,7 +18,7 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
@@ -1173,40 +1173,461 @@ class PassiveCdpTargetClient {
   }
 }
 
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+const HUD_LOCK_HEARTBEAT_INTERVAL_MS = 20_000;
+export const HUD_LOCK_TTL_MS = 60_000;
+const HUD_LOCK_START_CLOCK_SKEW_MS = 10_000;
+const HUD_LOCK_START_MATCH_TOLERANCE_MS = 5_000;
+const HUD_LOCK_SCRIPT_MARKER = 'sidecars/monitor/main.mjs';
+
+let cachedLinuxBootId;
+
+function readLinuxBootIdSync() {
+  if (cachedLinuxBootId !== undefined) return cachedLinuxBootId;
+  try {
+    cachedLinuxBootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || '';
+  } catch {
+    cachedLinuxBootId = '';
+  }
+  return cachedLinuxBootId;
+}
+
+function probeProcessSignal(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return 'dead';
   try {
     process.kill(pid, 0);
-    return true;
+    return 'alive';
   } catch (err) {
-    return err && err.code === 'EPERM';
+    if (err && err.code === 'EPERM') return 'eperm';
+    return 'dead';
   }
 }
 
-function tryAcquireHudLock(pluginDataDir) {
+function isProcessAlive(pid) {
+  return probeProcessSignal(pid) !== 'dead';
+}
+
+export function isSidecarProcessImageName(rawName) {
+  if (typeof rawName !== 'string' || !rawName.trim()) return false;
+  const cleaned = rawName.trim().replace(/^["']|["']$/g, '').replace(/\\/g, '/');
+  const base = cleaned.slice(cleaned.lastIndexOf('/') + 1).toLowerCase();
+  return /^(?:node|agy-node|electron|antigravity(?:-app|\s+helper(?:\s*\([^)]*\))?)?)(?:\.exe)?$/i.test(base);
+}
+
+export function isMatchingSidecarCommandLine(cmdline) {
+  if (typeof cmdline !== 'string' || !cmdline.trim()) return false;
+  const normalized = cmdline.replace(/\\/g, '/');
+  return /(?:^|[\s"'/])main\.mjs(?:[\s"']|$)/i.test(normalized);
+}
+
+export function parseLinuxProcStatFields(statText) {
+  if (typeof statText !== 'string' || !statText) return null;
+  const closeParen = statText.lastIndexOf(')');
+  if (closeParen < 0) return null;
+  const rest = statText.slice(closeParen + 1).trim().split(/\s+/);
+  // Field 3 (state) is rest[0], field 4 (ppid) is rest[1], field 22 (starttime) is rest[19].
+  if (rest.length < 20) return null;
+  const state = rest[0] || '';
+  const ppid = Number.parseInt(rest[1] || '', 10);
+  const startTicks = rest[19] || '';
+  if (!state || !/^\d+$/.test(startTicks)) return null;
+  return {
+    state,
+    ppid: Number.isInteger(ppid) ? ppid : null,
+    startTicks,
+    isZombie: state === 'Z' || state === 'X',
+  };
+}
+
+export function parseMacPsProcessInfo(stdout) {
+  const line = String(stdout || '').trim();
+  if (!line) return null;
+  const m = /^(\d+)\s+([A-Za-z+<>]+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/.exec(line);
+  if (!m) return null;
+  const uid = Number.parseInt(m[1], 10);
+  const state = m[2];
+  const lstart = m[3].replace(/\s+/g, ' ');
+  const cmdline = m[4].trim();
+  const parsedMs = Date.parse(lstart);
+  const firstToken = cmdline.split(/\s+/)[0] || '';
+  return {
+    exists: true,
+    uid: Number.isInteger(uid) ? uid : null,
+    isZombie: state.startsWith('Z'),
+    name: firstToken,
+    cmdline,
+    hasCmd: cmdline.length > 0,
+    startMs: Number.isFinite(parsedMs) && parsedMs > 0 ? parsedMs : 0,
+    procStartToken: `darwin:${lstart}`,
+  };
+}
+
+export function parseWin32ProcessInspection(stdout) {
+  const parsed = parseTrailingJson(stdout);
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (parsed.exists === false) return { exists: false };
+  const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+  const cmdline = typeof parsed.cmd === 'string' ? parsed.cmd.trim() : '';
+  const startMs = typeof parsed.startMs === 'number' && Number.isFinite(parsed.startMs) && parsed.startMs > 0
+    ? Math.trunc(parsed.startMs)
+    : 0;
+  return {
+    exists: true,
+    uid: null,
+    isZombie: false,
+    name,
+    cmdline,
+    hasCmd: Boolean(parsed.hasCmd ?? (cmdline.length > 0)),
+    cimOk: Boolean(parsed.cimOk),
+    startMs,
+    procStartToken: startMs > 0 ? `win32:${startMs}` : '',
+  };
+}
+
+function inspectLinuxProcessSync(pid) {
+  const procDir = `/proc/${pid}`;
+  let st;
+  try {
+    st = statSync(procDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { exists: false };
+    return null;
+  }
+  let statFields = null;
+  try {
+    statFields = parseLinuxProcStatFields(readFileSync(`${procDir}/stat`, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!statFields) return null;
+  let cmdline = '';
+  try {
+    cmdline = readFileSync(`${procDir}/cmdline`, 'utf8').replace(/\0+/g, ' ').trim();
+  } catch {
+    // Process may belong to another user; uid check below still runs
+  }
+  let name = '';
+  try {
+    name = readlinkSync(`${procDir}/exe`).replace(/ \(deleted\)$/i, '');
+  } catch {
+    name = cmdline.split(/\s+/)[0] || '';
+  }
+  const bootId = readLinuxBootIdSync();
+  return {
+    exists: true,
+    uid: typeof st.uid === 'number' ? st.uid : null,
+    isZombie: statFields.isZombie,
+    name,
+    cmdline,
+    hasCmd: cmdline.length > 0,
+    startMs: 0,
+    procStartToken: `linux:${bootId}:${statFields.startTicks}`,
+  };
+}
+
+export async function inspectProcessIdentity(pid, platform = process.platform) {
+  if (!Number.isInteger(pid) || pid <= 0) return { exists: false };
+  if (platform === 'linux') {
+    return inspectLinuxProcessSync(pid);
+  }
+  if (platform === 'darwin') {
+    return new Promise((resolveInfo) => {
+      execFile(
+        '/bin/ps',
+        ['-p', String(pid), '-o', 'uid=,state=,lstart=,args='],
+        {
+          timeout: 3000,
+          maxBuffer: 64 * 1024,
+          env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+        },
+        (err, stdout) => {
+          if (err) {
+            // ps exits 1 when the PID does not exist
+            resolveInfo(err.code === 1 ? { exists: false } : null);
+            return;
+          }
+          const parsed = parseMacPsProcessInfo(stdout);
+          resolveInfo(parsed || { exists: false });
+        },
+      );
+    });
+  }
+  if (platform === 'win32') {
+    const psExe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    // Only a validated positive integer PID enters this script.
+    const script = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -Property ProcessId,Name,CommandLine,CreationDate`,
+      'if ($p) {',
+      '  $s = if ($p.CreationDate) { [DateTimeOffset]::new($p.CreationDate.ToUniversalTime()).ToUnixTimeMilliseconds() } else { 0 }',
+      '  $c = [string]$p.CommandLine',
+      '  @{ exists = $true; cimOk = $true; name = [string]$p.Name; cmd = $c; hasCmd = -not [string]::IsNullOrWhiteSpace($c); startMs = $s } | ConvertTo-Json -Compress',
+      '} else {',
+      `  try { $dp = [System.Diagnostics.Process]::GetProcessById(${pid}); $s = 0; try { $s = [DateTimeOffset]::new($dp.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch {}; @{ exists = $true; cimOk = $false; name = [string]$dp.ProcessName; cmd = ''; hasCmd = $false; startMs = $s } | ConvertTo-Json -Compress } catch { '{"exists":false}' }`,
+      '}',
+    ].join('; ');
+    return new Promise((resolveInfo) => {
+      execFile(
+        psExe,
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        { windowsHide: true, timeout: 4000, maxBuffer: 64 * 1024 },
+        (err, stdout) => {
+          if (err) {
+            resolveInfo(null);
+            return;
+          }
+          resolveInfo(parseWin32ProcessInspection(stdout));
+        },
+      );
+    });
+  }
+  return null;
+}
+
+function procStartTokensMatch(expectedToken, actualToken) {
+  if (!expectedToken || !actualToken) return true;
+  if (expectedToken === actualToken) return true;
+  if (expectedToken.startsWith('win32:') && actualToken.startsWith('win32:')) {
+    const a = Number(expectedToken.slice(6));
+    const b = Number(actualToken.slice(6));
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+      return Math.abs(a - b) <= HUD_LOCK_START_MATCH_TOLERANCE_MS;
+    }
+  }
+  return false;
+}
+
+/**
+ * Pure cross-platform lock-owner evaluator (Windows / Linux / macOS).
+ * Prevents PID-reuse lockups after crashes or forced Antigravity restarts while
+ * preserving smooth handoff during live in-place sidecar upgrades.
+ */
+export function evaluateHudLockOwner({
+  lockRecord,
+  processInfo = null,
+  signalState = 'alive',
+  sidecarHeartbeat = null,
+  ownPid = process.pid,
+  ownUid = typeof process.getuid === 'function' ? process.getuid() : null,
+  nowMs = Date.now(),
+  ttlMs = HUD_LOCK_TTL_MS,
+}) {
+  const ownerPid = Number(lockRecord?.pid);
+  if (!Number.isInteger(ownerPid) || ownerPid <= 0) {
+    return { ownerAlive: false, reason: 'invalid_pid' };
+  }
+  if (ownerPid === ownPid) {
+    return { ownerAlive: false, reason: 'self_pid' };
+  }
+  if (signalState === 'dead') {
+    return { ownerAlive: false, reason: 'process_dead' };
+  }
+
+  const lockStartedAtMs =
+    typeof lockRecord?.startedAtMs === 'number' && Number.isFinite(lockRecord.startedAtMs) && lockRecord.startedAtMs > 0
+      ? lockRecord.startedAtMs
+      : 0;
+  const lockHeartbeatMs =
+    typeof lockRecord?.heartbeatMs === 'number' && Number.isFinite(lockRecord.heartbeatMs) && lockRecord.heartbeatMs > 0
+      ? lockRecord.heartbeatMs
+      : 0;
+  const lockProcStartMs =
+    typeof lockRecord?.procStartMs === 'number' && Number.isFinite(lockRecord.procStartMs) && lockRecord.procStartMs > 0
+      ? lockRecord.procStartMs
+      : 0;
+  const lockProcStartToken = typeof lockRecord?.procStartToken === 'string' ? lockRecord.procStartToken.trim() : '';
+
+  if (processInfo) {
+    if (processInfo.exists === false) {
+      return { ownerAlive: false, reason: 'process_dead' };
+    }
+    if (processInfo.isZombie === true) {
+      return { ownerAlive: false, reason: 'process_zombie' };
+    }
+    if (ownUid !== null && processInfo.uid !== null && processInfo.uid !== undefined && processInfo.uid !== ownUid) {
+      return { ownerAlive: false, reason: 'uid_mismatch' };
+    }
+    if (processInfo.name && !isSidecarProcessImageName(processInfo.name)) {
+      return { ownerAlive: false, reason: 'image_mismatch' };
+    }
+    if (lockProcStartToken && processInfo.procStartToken && !procStartTokensMatch(lockProcStartToken, processInfo.procStartToken)) {
+      return { ownerAlive: false, reason: 'start_token_mismatch' };
+    }
+    if (lockProcStartMs > 0 && processInfo.startMs > 0 && Math.abs(processInfo.startMs - lockProcStartMs) > HUD_LOCK_START_MATCH_TOLERANCE_MS) {
+      return { ownerAlive: false, reason: 'start_time_mismatch' };
+    }
+    if (lockStartedAtMs > 0 && processInfo.startMs > 0 && processInfo.startMs > lockStartedAtMs + HUD_LOCK_START_CLOCK_SKEW_MS) {
+      return { ownerAlive: false, reason: 'started_after_lock' };
+    }
+    if (processInfo.cimOk === true && processInfo.hasCmd === false) {
+      return { ownerAlive: false, reason: 'other_user_process' };
+    }
+    if (typeof processInfo.cmdline === 'string' && processInfo.cmdline.trim().length > 0 && !isMatchingSidecarCommandLine(processInfo.cmdline)) {
+      return { ownerAlive: false, reason: 'cmdline_mismatch' };
+    }
+    if (lockHeartbeatMs > 0 && nowMs - lockHeartbeatMs > ttlMs) {
+      return { ownerAlive: false, reason: 'heartbeat_expired' };
+    }
+    return { ownerAlive: true, reason: 'confirmed_owner' };
+  }
+
+  // Fallback when OS process inspection is unavailable: rely on heartbeat TTL and signal privilege boundaries.
+  if (lockHeartbeatMs > 0 && nowMs - lockHeartbeatMs > ttlMs) {
+    return { ownerAlive: false, reason: 'heartbeat_expired' };
+  }
+  if (signalState === 'eperm') {
+    return { ownerAlive: false, reason: 'eperm_other_user' };
+  }
+  const freshMatchingSidecarHb =
+    sidecarHeartbeat &&
+    Number(sidecarHeartbeat.pid) === ownerPid &&
+    typeof sidecarHeartbeat.heartbeatMs === 'number' &&
+    nowMs - sidecarHeartbeat.heartbeatMs <= ttlMs;
+  if (!lockHeartbeatMs && lockStartedAtMs > 0 && nowMs - lockStartedAtMs > ttlMs && !freshMatchingSidecarHb) {
+    return { ownerAlive: false, reason: 'legacy_stale' };
+  }
+  return { ownerAlive: true, reason: 'assumed_alive' };
+}
+
+function writeHudLockAtomically(lockPath, record) {
+  const payload = JSON.stringify(record);
+  const tmpPath = `${lockPath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    writeFileSync(tmpPath, payload, 'utf8');
+    renameSync(tmpPath, lockPath);
+    return true;
+  } catch {
+    try { if (existsSync(tmpPath)) unlinkSync(tmpPath); } catch {}
+    try {
+      writeFileSync(lockPath, payload, 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function isSameLockRecord(a, b) {
+  if (!a || !b) return false;
+  return (
+    Number(a.pid) === Number(b.pid) &&
+    String(a.token || '') === String(b.token || '') &&
+    Number(a.startedAtMs || 0) === Number(b.startedAtMs || 0)
+  );
+}
+
+function tryAcquireHudLock(pluginDataDir, { env = process.env, platform = process.platform, ttlMs = HUD_LOCK_TTL_MS, heartbeatIntervalMs = HUD_LOCK_HEARTBEAT_INTERVAL_MS } = {}) {
   if (!pluginDataDir) return { acquired: true, release: () => {} };
   const lockPath = join(pluginDataDir, 'composer-hud.lock');
   if (existsSync(lockPath)) {
     try {
       const parsed = JSON.parse(readFileSync(lockPath, 'utf8'));
       const ownerPid = Number(parsed?.pid);
-      if (ownerPid && ownerPid !== process.pid && isProcessAlive(ownerPid)) {
-        return { acquired: false, release: () => {} };
+      if (ownerPid && ownerPid !== process.pid) {
+        const signalState = probeProcessSignal(ownerPid);
+        const nowMs = Date.now();
+        const lockHeartbeatMs =
+          typeof parsed?.heartbeatMs === 'number' && Number.isFinite(parsed.heartbeatMs) && parsed.heartbeatMs > 0
+            ? parsed.heartbeatMs
+            : 0;
+        const heartbeatExpired = lockHeartbeatMs > 0 && nowMs - lockHeartbeatMs > ttlMs;
+        if (signalState !== 'dead' && !heartbeatExpired) {
+          return { acquired: false, release: () => {} };
+        }
       }
     } catch {
       // Stale or corrupt lockfile — reclaim safely
     }
   }
-  try {
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAtMs: Date.now() }), 'utf8');
-  } catch {
+
+  const nowMs = Date.now();
+  const token = randomBytes(8).toString('hex');
+  const approxProcStartMs = Math.max(0, Math.round(nowMs - process.uptime() * 1000));
+  const initialLinux = platform === 'linux' ? inspectLinuxProcessSync(process.pid) : null;
+  const lockRecord = {
+    pid: process.pid,
+    token,
+    startedAtMs: nowMs,
+    heartbeatMs: nowMs,
+    procStartMs: approxProcStartMs,
+    ...(initialLinux?.procStartToken ? { procStartToken: initialLinux.procStartToken } : {}),
+    script: HUD_LOCK_SCRIPT_MARKER,
+  };
+
+  if (!writeHudLockAtomically(lockPath, lockRecord)) {
     return { acquired: true, release: () => {} };
   }
+
+  let released = false;
+  let heartbeatTimer = null;
+
+  const scheduleNextHeartbeat = () => {
+    if (released || heartbeatIntervalMs <= 0) return;
+    heartbeatTimer = setTimeout(() => {
+      heartbeatTimer = null;
+      if (refreshLock()) {
+        scheduleNextHeartbeat();
+      }
+    }, heartbeatIntervalMs);
+    heartbeatTimer.unref?.();
+  };
+
+  const refreshLock = () => {
+    if (released) return false;
+    try {
+      const cur = readLocalJsonSafe(lockPath);
+      if (!cur || Number(cur.pid) !== process.pid || String(cur.token || '') !== token) {
+        if (heartbeatTimer) {
+          clearTimeout(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        return false;
+      }
+      lockRecord.heartbeatMs = Date.now();
+      writeHudLockAtomically(lockPath, lockRecord);
+      return true;
+    } catch {
+      // Non-fatal lock heartbeat refresh failure
+      return true;
+    }
+  };
+
+  scheduleNextHeartbeat();
+
+  // Stamp exact OS creation timestamp/token asynchronously on Windows/macOS without blocking startup.
+  if (platform !== 'linux' && !env?.NODE_TEST_CONTEXT && !process.env.NODE_TEST_CONTEXT) {
+    void inspectProcessIdentity(process.pid, platform)
+      .then((selfInfo) => {
+        if (released || !selfInfo || selfInfo.exists === false) return;
+        let updated = false;
+        if (selfInfo.startMs > 0 && selfInfo.startMs !== lockRecord.procStartMs) {
+          lockRecord.procStartMs = selfInfo.startMs;
+          updated = true;
+        }
+        if (selfInfo.procStartToken && selfInfo.procStartToken !== lockRecord.procStartToken) {
+          lockRecord.procStartToken = selfInfo.procStartToken;
+          updated = true;
+        }
+        if (updated) refreshLock();
+      })
+      .catch(() => {});
+  }
+
   const release = () => {
+    if (released) return;
+    released = true;
+    if (heartbeatTimer) {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    try {
+      process.off('exit', release);
+    } catch {}
     try {
       if (existsSync(lockPath)) {
         const cur = JSON.parse(readFileSync(lockPath, 'utf8'));
-        if (Number(cur?.pid) === process.pid) unlinkSync(lockPath);
+        if (Number(cur?.pid) === process.pid && (!cur?.token || cur.token === token)) {
+          unlinkSync(lockPath);
+        }
       }
     } catch {
       // Ignore cleanup error
@@ -2016,27 +2437,65 @@ export function startComposerHudBridge({
     };
   }
 
-  const lock = tryAcquireHudLock(pluginDataDir);
+  const lock = tryAcquireHudLock(pluginDataDir, { env });
   if (!lock.acquired) {
     // During an in-place upgrade Antigravity can start the new sidecar before
-    // retiring the old one. Wait for ownership without touching a live lock.
+    // retiring the old one. Wait for ownership without touching a live owner,
+    // while verifying OS process identity + heartbeat TTL to reclaim PID-reused
+    // or orphaned locks automatically across Windows, Linux, and macOS.
     let active = null;
     let delay = 400;
     let retry;
-    function retryOwnership() {
-      if (stopped) return;
-      const prior = readLocalJsonSafe(join(pluginDataDir, 'composer-hud.lock'));
-      if (prior?.pid && isProcessAlive(Number(prior.pid))) {
-        delay = Math.min(15000, delay * 2);
-        retry = setTimeout(retryOwnership, delay);
-        retry.unref?.();
-        return;
+    let retrying = false;
+    const lockFilePath = join(pluginDataDir, 'composer-hud.lock');
+    async function retryOwnership() {
+      if (stopped || retrying) return;
+      retrying = true;
+      try {
+        const prior = readLocalJsonSafe(lockFilePath);
+        const ownerPid = Number(prior?.pid);
+        if (prior && ownerPid && ownerPid !== process.pid) {
+          const signalState = probeProcessSignal(ownerPid);
+          const processInfo =
+            signalState === 'dead'
+              ? { exists: false }
+              : await inspectProcessIdentity(ownerPid, process.platform).catch(() => null);
+          if (stopped) return;
+          const verdict = evaluateHudLockOwner({
+            lockRecord: prior,
+            processInfo,
+            signalState,
+            sidecarHeartbeat: readLocalJsonSafe(join(pluginDataDir, 'sidecar-heartbeat.json')),
+            ownPid: process.pid,
+            ownUid: typeof process.getuid === 'function' ? process.getuid() : null,
+            nowMs: Date.now(),
+            ttlMs: HUD_LOCK_TTL_MS,
+          });
+          if (verdict.ownerAlive) {
+            delay = Math.min(15000, delay * 2);
+            retry = setTimeout(() => { void retryOwnership(); }, delay);
+            retry.unref?.();
+            return;
+          }
+          // Reclaim stale/reused lock safely (TOCTOU-guarded against a fresh owner)
+          try {
+            const currentLock = readLocalJsonSafe(lockFilePath);
+            if (currentLock && isSameLockRecord(currentLock, prior)) {
+              unlinkSync(lockFilePath);
+            }
+          } catch {
+            // Ignore unlink race
+          }
+        }
+        if (stopped) return;
+        active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, userDataDir, getHudPayload,
+          onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders, disableBackgroundSync});
+        onAttachmentChange?.(active.getStatus());
+      } finally {
+        retrying = false;
       }
-      active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, userDataDir, getHudPayload,
-        onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders, disableBackgroundSync});
-      onAttachmentChange?.(active.getStatus());
     }
-    retry = setTimeout(retryOwnership, delay);
+    retry = setTimeout(() => { void retryOwnership(); }, delay);
     retry.unref?.();
     return {
       stop: () => { stopped = true; clearTimeout(retry); active?.stop(); },

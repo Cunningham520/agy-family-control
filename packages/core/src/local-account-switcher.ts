@@ -3181,6 +3181,20 @@ export async function runRelaunchWorkerJob(
 
     await sleep(postExitSettleMs);
 
+    // Clear stale `composer-hud.lock` after draining Antigravity & language_server so the
+    // freshly relaunched sidecar attaches immediately even if the old sidecar was force-killed.
+    if (job.pluginDataDir) {
+      const hudLockPath = path.join(job.pluginDataDir, "composer-hud.lock");
+      try {
+        if (fs.existsSync(hudLockPath) && fs.lstatSync(hudLockPath).isFile()) {
+          fs.unlinkSync(hudLockPath);
+          appendLog("cleared stale composer-hud.lock");
+        }
+      } catch {
+        // Non-fatal stale HUD lock cleanup
+      }
+    }
+
     if (job.credentialSwitch && !restoreFailedReason && listWriterPids) {
       const writerDeadline = nowFn() + writerTimeoutMs;
       while (true) {

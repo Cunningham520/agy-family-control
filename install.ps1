@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.4).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.5).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -91,7 +91,8 @@ function Copy-FileSafe {
 function Remove-StaleEmptyStageDirsBestEffort {
     param(
         [Parameter(Mandatory = $true)][string[]]$SearchRoots,
-        [Parameter()][string[]]$ExcludePaths = @()
+        [Parameter()][string[]]$ExcludePaths = @(),
+        [Parameter()][int]$StalePluginDirMinutes = 15
     )
     $excludeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($ex in $ExcludePaths) {
@@ -104,6 +105,11 @@ function Remove-StaleEmptyStageDirsBestEffort {
         }
     }
     $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $pluginMarkers = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($m in @('plugin.json', 'integrity-manifest.json', 'dist', 'sidecars', '_pruned')) {
+        [void]$pluginMarkers.Add($m)
+    }
+    $cutoffUtc = [DateTime]::UtcNow.AddMinutes(-[Math]::Abs($StalePluginDirMinutes))
     foreach ($root in $SearchRoots) {
         if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
             continue
@@ -112,7 +118,10 @@ function Remove-StaleEmptyStageDirsBestEffort {
         if (-not $seenRoots.Add($normRoot)) {
             continue
         }
-        $stageDirs = @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter '.agy-stage-*' -ErrorAction SilentlyContinue)
+        $stageDirs = @()
+        foreach ($pattern in @('.agy-stage-*', '.agy-previous-*', '.agy-prev-*')) {
+            $stageDirs += @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter $pattern -ErrorAction SilentlyContinue)
+        }
         foreach ($sd in $stageDirs) {
             try {
                 $fullSd = [System.IO.Path]::GetFullPath($sd.FullName).TrimEnd('\', '/')
@@ -123,25 +132,71 @@ function Remove-StaleEmptyStageDirsBestEffort {
                     continue
                 }
                 $descendants = @(Get-ChildItem -LiteralPath $fullSd -Force -Recurse -ErrorAction SilentlyContinue)
-                $hasFileOrReparse = $false
+                $hasFile = $false
+                $hasReparse = $false
                 foreach ($d in $descendants) {
-                    if ((-not $d.PSIsContainer) -or (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
-                        $hasFileOrReparse = $true
+                    if (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $hasReparse = $true
                         break
                     }
+                    if (-not $d.PSIsContainer) {
+                        $hasFile = $true
+                    }
                 }
-                if ($hasFileOrReparse) {
+                if ($hasReparse) {
                     continue
                 }
-                foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
-                    try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                if (-not $hasFile) {
+                    foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
+                        try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                    }
+                    [System.IO.Directory]::Delete($fullSd, $false)
+                    continue
                 }
-                [System.IO.Directory]::Delete($fullSd, $false)
+                # Only remove non-empty leftover temp dirs when they are clearly stale plugin upgrade bundles (>15m old)
+                if ($sd.LastWriteTimeUtc -le $cutoffUtc) {
+                    $topEntries = @(Get-ChildItem -LiteralPath $fullSd -Force -ErrorAction SilentlyContinue)
+                    $looksLikePlugin = $false
+                    foreach ($te in $topEntries) {
+                        if ($pluginMarkers.Contains($te.Name)) {
+                            $looksLikePlugin = $true
+                            break
+                        }
+                    }
+                    if ($looksLikePlugin) {
+                        Remove-TreeSafe -DirectoryPath $fullSd
+                    }
+                }
             } catch {
-                # Best-effort only: never fail installation if a stale stage dir is temporarily locked
+                # Best-effort only: never fail installation if a stale stage/previous dir is temporarily locked
             }
         }
     }
+}
+
+function Remove-TempDirWithRetry {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+    for ($rmTry = 1; $rmTry -le 6; $rmTry++) {
+        try {
+            Remove-TreeSafe -DirectoryPath $Path
+        } catch {
+            Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-Path -LiteralPath $Path)) { break }
+        Start-Sleep -Milliseconds (120 * $rmTry)
+    }
+}
+
+function Get-UpgradeFileCommitRank {
+    param([Parameter(Mandatory = $true)][string]$RelativePath)
+    $norm = $RelativePath.Replace('\', '/').ToLowerInvariant()
+    if ($norm -eq 'plugin.json') { return 3 }
+    if ($norm -eq 'integrity-manifest.json') { return 2 }
+    if ($norm -eq 'hooks.json' -or $norm -eq 'mcp_config.json' -or $norm -eq 'sidecars/monitor/sidecar.json') { return 1 }
+    return 0
 }
 
 function Remove-TreeSafe {
@@ -758,11 +813,11 @@ function Write-NextEnrollmentInstructions {
     )
     Write-Host ""
     if ($IsUpgrade) {
-        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.4 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已安全升级至 agy-family-control v0.8.4（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.5 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已安全升级至 agy-family-control v0.8.5（Node.js v$NodeVer）。" -ForegroundColor Green
     } else {
-        Write-Host "[Install] Successfully installed agy-family-control v0.8.4 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已成功安装 agy-family-control v0.8.4（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Successfully installed agy-family-control v0.8.5 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已成功安装 agy-family-control v0.8.5（Node.js v$NodeVer）。" -ForegroundColor Green
     }
     Write-Host "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
     Write-Host "             打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
@@ -827,23 +882,38 @@ if ($targetHasEntries -and $Force) {
     }
     try {
         & $PSCommandPath -SourceDir $resolvedSource -TargetDir $stageDir -DataDir $resolvedData -SkipHotReload
-        try {
-            [IO.Directory]::Move($resolvedTarget, $previousDir)
-            $directoryMoved = $true
-        } catch [IO.IOException] {
-            $directoryMoved = $false
-        } catch [UnauthorizedAccessException] {
-            $directoryMoved = $false
+        $directoryMoved = $false
+        foreach ($dirMoveDelay in @(0, 60, 140)) {
+            if ($dirMoveDelay -gt 0) { Start-Sleep -Milliseconds $dirMoveDelay }
+            try {
+                [IO.Directory]::Move($resolvedTarget, $previousDir)
+                $directoryMoved = $true
+                break
+            } catch [IO.IOException] {
+                $directoryMoved = $false
+            } catch [UnauthorizedAccessException] {
+                $directoryMoved = $false
+            }
         }
         if ($directoryMoved) {
-            try { [IO.Directory]::Move($stageDir, $resolvedTarget) }
-            catch { [IO.Directory]::Move($previousDir, $resolvedTarget); throw }
-            Remove-Item -LiteralPath $previousDir -Force -Recurse
+            try {
+                Invoke-FsWithRetry -OperationName "activate staged directory '$stageDir'" -Action {
+                    [IO.Directory]::Move($stageDir, $resolvedTarget)
+                }
+            } catch {
+                try {
+                    Invoke-FsWithRetry -OperationName "restore previous directory '$previousDir'" -Action {
+                        [IO.Directory]::Move($previousDir, $resolvedTarget)
+                    }
+                } catch {}
+                throw
+            }
+            Remove-TempDirWithRetry -Path $previousDir
         } else {
-            # The host can retain the installation as its working directory even when disabled.
-            # Stage and journal BOTH file replacements AND stale-file pruning on the same volume
-            # so removed files (e.g., orphaned README.en.md or old dist/ artifacts) are cleaned
-            # while preserving full rollback safety on any IO error.
+            # The host or monitor sidecar can retain the installation as its working directory even while idle.
+            # Stage and journal BOTH file replacements AND stale-file pruning on the same volume.
+            # Commit payload files FIRST and `integrity-manifest.json` / `plugin.json` LAST so host plugin
+            # file watchers never trigger a reload mid-copy, and retry transient locks with resilient rollback.
             $targetPrefix = $resolvedTarget.TrimEnd('\') + '\'
             $stagePrefix = $stageDir.TrimEnd('\') + '\'
             $journal = [Collections.Generic.List[object]]::new()
@@ -855,8 +925,25 @@ if ($targetHasEntries -and $Force) {
             }
             [IO.Directory]::CreateDirectory($previousDir) | Out-Null
             try {
-                foreach ($file in Get-ChildItem -LiteralPath $stageDir -File -Recurse) {
-                    $relative = $file.FullName.Substring($stagePrefix.Length)
+                $orderedStageFiles = @(
+                    Get-ChildItem -LiteralPath $stageDir -File -Recurse |
+                    ForEach-Object {
+                        $rel = $_.FullName.Substring($stagePrefix.Length)
+                        [pscustomobject]@{
+                            File     = $_
+                            Relative = $rel
+                            Rank     = (Get-UpgradeFileCommitRank -RelativePath $rel)
+                        }
+                    } |
+                    Sort-Object -Property @(
+                        @{ Expression = { $_.Rank }; Descending = $false },
+                        @{ Expression = { $_.Relative }; Descending = $false }
+                    )
+                )
+
+                foreach ($item in $orderedStageFiles) {
+                    $file = $item.File
+                    $relative = $item.Relative
                     [void]$stagedRelSet.Add($relative)
                     $destination = [IO.Path]::GetFullPath((Join-Path $resolvedTarget $relative))
                     if (-not $destination.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -867,11 +954,16 @@ if ($targetHasEntries -and $Force) {
                     $existed = [IO.File]::Exists($destination)
                     if ($existed) {
                         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
-                        [IO.File]::Replace($file.FullName, $destination, $saved)
+                        Invoke-FsWithRetry -OperationName "replace '$relative'" -Action {
+                            try { [IO.File]::SetAttributes($destination, [IO.FileAttributes]::Normal) } catch {}
+                            [IO.File]::Replace($file.FullName, $destination, $saved)
+                        }
                     } else {
-                        [IO.File]::Move($file.FullName, $destination)
+                        Invoke-FsWithRetry -OperationName "move new file '$relative'" -Action {
+                            [IO.File]::Move($file.FullName, $destination)
+                        }
                     }
-                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed; Action = 'replace' })
+                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed; Action = 'replace'; Relative = $relative })
                 }
 
                 # Journaled stale-file pruning: remove files present in $resolvedTarget that are absent from $stageDir
@@ -880,23 +972,45 @@ if ($targetHasEntries -and $Force) {
                     if (-not $stagedRelSet.Contains($existingRel)) {
                         $savedStale = Join-Path $previousDir (Join-Path '_pruned' $existingRel)
                         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($savedStale)) | Out-Null
-                        [IO.File]::Move($existingFile.FullName, $savedStale)
-                        $journal.Add(@{ Destination = $existingFile.FullName; Backup = $savedStale; Existed = $true; Action = 'pruned' })
+                        Invoke-FsWithRetry -OperationName "prune stale file '$existingRel'" -Action {
+                            try { [IO.File]::SetAttributes($existingFile.FullName, [IO.FileAttributes]::Normal) } catch {}
+                            [IO.File]::Move($existingFile.FullName, $savedStale)
+                        }
+                        $journal.Add(@{ Destination = $existingFile.FullName; Backup = $savedStale; Existed = $true; Action = 'pruned'; Relative = $existingRel })
                     }
                 }
             } catch {
+                $upgradeErr = $_
+                $rollbackFailures = [Collections.Generic.List[string]]::new()
                 for ($i = $journal.Count - 1; $i -ge 0; $i--) {
                     $entry = $journal[$i]
-                    if ($entry.Action -eq 'pruned') {
-                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry.Destination)) | Out-Null
-                        [IO.File]::Move($entry.Backup, $entry.Destination)
-                    } elseif ($entry.Existed) {
-                        [IO.File]::Copy($entry.Backup, $entry.Destination, $true)
-                    } else {
-                        if ([IO.File]::Exists($entry.Destination)) { [IO.File]::Delete($entry.Destination) }
+                    try {
+                        if ($entry.Action -eq 'pruned') {
+                            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry.Destination)) | Out-Null
+                            Invoke-FsWithRetry -OperationName "rollback pruned '$($entry.Relative)'" -Action {
+                                [IO.File]::Move($entry.Backup, $entry.Destination)
+                            }
+                        } elseif ($entry.Existed) {
+                            Invoke-FsWithRetry -OperationName "rollback replaced '$($entry.Relative)'" -Action {
+                                try { [IO.File]::SetAttributes($entry.Destination, [IO.FileAttributes]::Normal) } catch {}
+                                [IO.File]::Copy($entry.Backup, $entry.Destination, $true)
+                            }
+                        } else {
+                            if ([IO.File]::Exists($entry.Destination)) {
+                                Invoke-FsWithRetry -OperationName "rollback new file '$($entry.Relative)'" -Action {
+                                    try { [IO.File]::SetAttributes($entry.Destination, [IO.FileAttributes]::Normal) } catch {}
+                                    [IO.File]::Delete($entry.Destination)
+                                }
+                            }
+                        }
+                    } catch {
+                        $rollbackFailures.Add("$($entry.Relative): $($_.Exception.Message)")
                     }
                 }
-                throw
+                if ($rollbackFailures.Count -gt 0) {
+                    throw "Upgrade failed ($($upgradeErr.Exception.Message)); rollback had $($rollbackFailures.Count) error(s): $($rollbackFailures -join '; ')"
+                }
+                throw $upgradeErr
             }
             # Clean up any empty stale subdirectories best-effort after commit
             foreach ($dirItem in @(Get-ChildItem -LiteralPath $resolvedTarget -Directory -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending)) {
@@ -908,16 +1022,11 @@ if ($targetHasEntries -and $Force) {
                     # Best-effort empty directory cleanup
                 }
             }
-            Remove-Item -LiteralPath $previousDir -Force -Recurse
+            Remove-TempDirWithRetry -Path $previousDir
         }
     } finally {
-        if (Test-Path -LiteralPath $stageDir) {
-            for ($rmTry = 1; $rmTry -le 5; $rmTry++) {
-                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $stageDir)) { break }
-                Start-Sleep -Milliseconds (120 * $rmTry)
-            }
-        }
+        Remove-TempDirWithRetry -Path $stageDir
+        Remove-TempDirWithRetry -Path $previousDir
         Remove-StaleEmptyStageDirsBestEffort -SearchRoots @($parentDir, $stageParentDir) -ExcludePaths @($resolvedTarget)
     }
     Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage

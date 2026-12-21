@@ -10,6 +10,7 @@ import {
   buildSoftDiplomacyNotice,
   classifyBucketLimitStatus,
   clearRecoveredTamperState as clearRecoveredTamperStateFile,
+  clearUpdateTransactionStateSync,
   computeEffectiveMemberBudget,
   currentMemberBudget,
   computeStateSealMac,
@@ -22,6 +23,7 @@ import {
   encryptE2eeBlob,
   ensureDirSync,
   estimateCacheSavingsUsd,
+  evaluateIncompleteUpdate,
   extractConfigSecurityFields,
   extractQuotaStateSecurityFields,
   FamilyControlRuntime,
@@ -2446,9 +2448,16 @@ export async function readLocalPluginIntegrity(
   }
   try {
     const res = await verifyPluginIntegrity(pluginRootDir);
+    if (res.status === "verified" && pluginDataDir) {
+      clearUpdateTransactionStateSync(pluginDataDir);
+    }
+    const incomplete = evaluateIncompleteUpdate(pluginDataDir, res, pluginRootDir);
+    const updateIncomplete = incomplete.isIncompleteUpdate && !tamperDetected;
     const effectiveStatus = tamperDetected
       ? "state_tampered"
-      : res.status;
+      : updateIncomplete
+        ? "unknown"
+        : res.status;
     return {
       version: res.version,
       status: effectiveStatus,
@@ -2458,6 +2467,12 @@ export async function readLocalPluginIntegrity(
       modifiedFiles: res.modifiedFiles,
       missingFiles: res.missingFiles,
       stateTamperDetected: tamperDetected,
+      ...(updateIncomplete
+        ? {
+            updateIncomplete: true,
+            incompleteUpdateTargetVersion: incomplete.targetVersion ?? null,
+          }
+        : {}),
       checkedAtMs: res.checkedAtMs,
     };
   } catch {

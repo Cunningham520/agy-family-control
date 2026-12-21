@@ -15,6 +15,7 @@ import {
   computeStateSealMac,
   extractConfigSecurityFields,
   extractQuotaStateSecurityFields,
+  verifyStateSealMac,
 } from "./crypto-e2ee.ts";
 import {
   Hex64Schema,
@@ -26,7 +27,7 @@ import {
 } from "./schemas.ts";
 import { atomicWriteFileSync, withWindowsFsRetry, withWindowsFsRetrySync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.8.4";
+export const CORE_CLIENT_VERSION = "0.8.5";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",
@@ -49,6 +50,10 @@ export const LOCAL_SEAL_KEY_FILENAME = "local-seal.key";
 export const TAMPER_STATE_FILENAME = "tamper-state.json";
 export const ACTIVE_IDENTITY_FILENAME = "active-identity.json";
 export const HOOK_HEARTBEAT_FILENAME = "hook-heartbeat.json";
+export const UPDATE_STATE_FILENAME = "update-state.json";
+const UPDATE_STATE_MAX_AGE_MS = 7 * 24 * 3600_000;
+const STALE_UPGRADE_DIR_AGE_MS = 15 * 60_000;
+const UPGRADE_TEMP_DIR_PREFIXES = [".agy-stage-", ".agy-previous-", ".agy-prev-"] as const;
 
 export const IntegrityManifestSchema = strictObject({
   version: z.string().min(1).max(32),
@@ -66,8 +71,33 @@ export interface PluginIntegrityResult {
   readonly localMatchesManifest: boolean;
   readonly modifiedFiles: string[];
   readonly missingFiles: string[];
+  readonly actualFileHashes?: Record<string, string>;
   readonly status: IntegrityStatus;
   readonly checkedAtMs: number;
+}
+
+export interface PersistedUpdateState {
+  readonly status: "in_progress" | "incomplete";
+  readonly fromVersion: string;
+  readonly fromBuildHash: string | null;
+  readonly fromFiles: Record<string, string>;
+  readonly targetVersion: string;
+  readonly targetBuildHash: string;
+  readonly targetFiles: Record<string, string>;
+  readonly startedAtMs: number;
+  readonly updatedAtMs: number;
+  readonly attempts: number;
+  readonly lastErrorCode?: string | null;
+  readonly sealMac?: string;
+}
+
+export interface IncompleteUpdateEvaluation {
+  readonly isIncompleteUpdate: boolean;
+  readonly fromVersion?: string;
+  readonly targetVersion?: string;
+  readonly targetBuildHash?: string;
+  readonly attempts?: number;
+  readonly updatedAtMs?: number;
 }
 
 export interface LocalTamperState {
@@ -231,6 +261,7 @@ export async function verifyPluginIntegrity(
       localMatchesManifest: false,
       modifiedFiles,
       missingFiles,
+      actualFileHashes,
       status: "unknown",
       checkedAtMs,
     };
@@ -251,6 +282,7 @@ export async function verifyPluginIntegrity(
     localMatchesManifest,
     modifiedFiles,
     missingFiles,
+    actualFileHashes,
     status: localMatchesManifest ? "verified" : "mismatch",
     checkedAtMs,
   };
@@ -564,4 +596,294 @@ export function readHookHeartbeatSync(
   } catch {
     return null;
   }
+}
+
+// ============================================================================
+// Transactional Update Marker & Stale Upgrade Temp Dir Cleanup (`v0.8.5`)
+// ============================================================================
+
+const PersistedUpdateStateSchema = strictObject({
+  status: z.enum(["in_progress", "incomplete"]),
+  fromVersion: z.string().min(1).max(32),
+  fromBuildHash: Hex64Schema.nullable(),
+  fromFiles: z.record(z.string().min(1).max(160), Hex64Schema),
+  targetVersion: z.string().min(1).max(32),
+  targetBuildHash: Hex64Schema,
+  targetFiles: z.record(z.string().min(1).max(160), Hex64Schema),
+  startedAtMs: NonNegativeSafeIntSchema,
+  updatedAtMs: NonNegativeSafeIntSchema,
+  attempts: z.number().int().min(1).max(100),
+  lastErrorCode: z.string().max(64).nullable().optional(),
+  sealMac: Hex64Schema.optional(),
+});
+
+export function resolveUpdateStatePath(pluginDataDir: string): string {
+  return path.join(pluginDataDir, UPDATE_STATE_FILENAME);
+}
+
+function extractUpdateStateSecurityFields(
+  state: Omit<PersistedUpdateState, "sealMac">,
+): Record<string, unknown> {
+  return {
+    status: state.status,
+    fromVersion: state.fromVersion,
+    fromBuildHash: state.fromBuildHash,
+    fromFiles: state.fromFiles,
+    targetVersion: state.targetVersion,
+    targetBuildHash: state.targetBuildHash,
+    targetFiles: state.targetFiles,
+    startedAtMs: state.startedAtMs,
+    updatedAtMs: state.updatedAtMs,
+    attempts: state.attempts,
+    lastErrorCode: state.lastErrorCode ?? null,
+  };
+}
+
+/**
+ * Persists an HMAC-sealed update transaction record (`update-state.json`) capturing
+ * the exact tracked file hashes of BOTH the previous and verified target official releases.
+ */
+export function writeUpdateTransactionStateSync(
+  pluginDataDir: string,
+  state: Omit<PersistedUpdateState, "sealMac">,
+): PersistedUpdateState {
+  fs.mkdirSync(pluginDataDir, { recursive: true, mode: 0o700 });
+  const sealKey = readLocalSealKeySync(pluginDataDir);
+  const sealMac = sealKey
+    ? computeStateSealMac(sealKey, "update-state", extractUpdateStateSecurityFields(state))
+    : undefined;
+  const persisted: PersistedUpdateState = {
+    ...state,
+    ...(sealMac ? { sealMac } : {}),
+  };
+  const filePath = resolveUpdateStatePath(pluginDataDir);
+  atomicWriteFileSync(filePath, JSON.stringify(persisted, null, 2));
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // Best-effort POSIX permission tightening
+  }
+  return persisted;
+}
+
+/**
+ * Reads and verifies `update-state.json`. When `local-seal.key` exists, requires a valid
+ * constant-time HMAC seal so tampered or forged update markers are strictly rejected.
+ */
+export function readUpdateTransactionStateSync(
+  pluginDataDir: string,
+): PersistedUpdateState | null {
+  const filePath = resolveUpdateStatePath(pluginDataDir);
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size > 64 * 1024) return null;
+    const raw = JSON.parse(
+      withWindowsFsRetrySync(() => fs.readFileSync(filePath, "utf8")),
+    ) as unknown;
+    const parsed = PersistedUpdateStateSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const data = parsed.data;
+    const sealKey = readLocalSealKeySync(pluginDataDir);
+    if (sealKey) {
+      if (
+        !data.sealMac ||
+        !verifyStateSealMac(
+          sealKey,
+          "update-state",
+          extractUpdateStateSecurityFields(data),
+          data.sealMac,
+        )
+      ) {
+        return null;
+      }
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function clearUpdateTransactionStateSync(pluginDataDir: string): void {
+  const filePath = resolveUpdateStatePath(pluginDataDir);
+  try {
+    if (fs.existsSync(filePath)) {
+      withWindowsFsRetrySync(() => fs.unlinkSync(filePath));
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+/**
+ * Cryptographically verifies whether a `mismatch` result is caused by an interrupted
+ * official one-click update rather than file tampering:
+ *   1. A valid (HMAC-sealed when `local-seal.key` exists) `update-state.json` must be present.
+ *   2. Every single tracked core file on disk must match EITHER the recorded `fromFiles`
+ *      hash OR the verified official `targetFiles` hash (zero unknown/modified files).
+ *
+ * Any file hash outside `{fromFiles[f], targetFiles[f]}` fails this check and remains
+ * flagged as a genuine integrity mismatch.
+ */
+export function evaluateIncompleteUpdate(
+  pluginDataDir: string | undefined,
+  integrityResult: PluginIntegrityResult | null | undefined,
+  pluginRootDir?: string,
+  nowMs: number = Date.now(),
+): IncompleteUpdateEvaluation {
+  if (
+    !pluginDataDir ||
+    !integrityResult ||
+    integrityResult.status !== "mismatch" ||
+    integrityResult.missingFiles.length > 0 ||
+    !integrityResult.actualFileHashes
+  ) {
+    return { isIncompleteUpdate: false };
+  }
+  const tx = readUpdateTransactionStateSync(pluginDataDir);
+  if (!tx) return { isIncompleteUpdate: false };
+  if (nowMs - tx.updatedAtMs > UPDATE_STATE_MAX_AGE_MS || tx.updatedAtMs > nowMs + 60_000) {
+    return { isIncompleteUpdate: false };
+  }
+
+  for (const relPath of TRACKED_INTEGRITY_FILES) {
+    const actual = integrityResult.actualFileHashes[relPath]?.toLowerCase();
+    const fromHash = tx.fromFiles[relPath]?.toLowerCase();
+    const targetHash = tx.targetFiles[relPath]?.toLowerCase();
+    if (!actual || (!fromHash && !targetHash)) {
+      return { isIncompleteUpdate: false };
+    }
+    if (actual === fromHash || actual === targetHash) {
+      continue;
+    }
+    // Tolerate CRLF/LF line-ending variance against the recorded official hash only if exact after EOL conversion.
+    if (pluginRootDir) {
+      try {
+        const content = fs.readFileSync(path.resolve(pluginRootDir, ...relPath.split("/")));
+        const matchesFrom = Boolean(fromHash && runtimeDigest(content, fromHash) === fromHash);
+        const matchesTarget = Boolean(targetHash && runtimeDigest(content, targetHash) === targetHash);
+        if (matchesFrom || matchesTarget) {
+          continue;
+        }
+      } catch {
+        return { isIncompleteUpdate: false };
+      }
+    }
+    return { isIncompleteUpdate: false };
+  }
+
+  return {
+    isIncompleteUpdate: true,
+    fromVersion: tx.fromVersion,
+    targetVersion: tx.targetVersion,
+    targetBuildHash: tx.targetBuildHash,
+    attempts: tx.attempts,
+    updatedAtMs: tx.updatedAtMs,
+  };
+}
+
+function directoryHasOnlyEmptySubdirs(dirPath: string): { empty: boolean; looksLikePluginBundle: boolean; hasReparse: boolean } {
+  let empty = true;
+  let looksLikePluginBundle = false;
+  let hasReparse = false;
+  const pluginMarkers = new Set(["plugin.json", "integrity-manifest.json", "dist", "sidecars", "_pruned"]);
+
+  const walk = (current: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      empty = false;
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (depth === 0 && pluginMarkers.has(entry.name.toLowerCase())) {
+        looksLikePluginBundle = true;
+      }
+      if (entry.isSymbolicLink()) {
+        hasReparse = true;
+        empty = false;
+        return;
+      }
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else {
+        empty = false;
+      }
+    }
+  };
+  walk(dirPath, 0);
+  return { empty, looksLikePluginBundle, hasReparse };
+}
+
+/**
+ * Cross-OS best-effort cleanup of leftover `.agy-stage-*`, `.agy-previous-*`, and `.agy-prev-*`
+ * directories left next to an installation or in its parent `config/` directory.
+ * Always skips symlinks/reparse points and never removes non-plugin directories containing files.
+ */
+export function cleanupStaleUpgradeTempDirs(
+  pluginRootDir: string,
+  opts?: {
+    readonly forceCleanPluginDirs?: boolean;
+    readonly maxAgeMs?: number;
+    readonly nowMs?: number;
+  },
+): number {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const maxAgeMs = opts?.maxAgeMs ?? STALE_UPGRADE_DIR_AGE_MS;
+  const resolvedRoot = path.resolve(pluginRootDir);
+  const parentDir = path.dirname(resolvedRoot);
+  const grandParentDir = path.dirname(parentDir);
+  const searchRoots = new Set<string>([parentDir]);
+  if (path.basename(parentDir).toLowerCase() === "plugins" && grandParentDir && grandParentDir !== parentDir) {
+    searchRoots.add(grandParentDir);
+  }
+
+  let removed = 0;
+  for (const root of searchRoots) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const lowerName = entry.name.toLowerCase();
+      if (!UPGRADE_TEMP_DIR_PREFIXES.some((prefix) => lowerName.startsWith(prefix))) {
+        continue;
+      }
+      const fullPath = path.join(root, entry.name);
+      if (path.resolve(fullPath).toLowerCase() === resolvedRoot.toLowerCase()) {
+        continue;
+      }
+      let lst: fs.Stats;
+      try {
+        lst = fs.lstatSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!lst.isDirectory() || lst.isSymbolicLink()) {
+        continue;
+      }
+      const inspection = directoryHasOnlyEmptySubdirs(fullPath);
+      if (inspection.hasReparse) {
+        continue;
+      }
+      const isStaleAge = nowMs - lst.mtimeMs >= maxAgeMs;
+      const canRemove =
+        inspection.empty ||
+        (inspection.looksLikePluginBundle && (Boolean(opts?.forceCleanPluginDirs) || isStaleAge));
+      if (!canRemove) {
+        continue;
+      }
+      try {
+        fs.rmSync(fullPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 80 });
+        removed++;
+      } catch {
+        // Best-effort only: ignore temporarily locked remnants
+      }
+    }
+  }
+  return removed;
 }
