@@ -10,7 +10,7 @@
 | 用量、窗口、身份、代理 | `packages/core/src/`、`packages/hooks/src/`、`packages/cf-hub/src/family-hub-do.ts` | 对照本地样本与服务端账本，测试同窗口和跨窗口、同一步和独立步骤 |
 | 面板、切号、HUD、更新器 | `packages/mcp-app/src/`、`sidecars/monitor/`、[切号说明](./docs/05-切号与多家庭只读查询.md) | 分开验证工作台、插件面板、系统通知、下载与实际安装 |
 | 网页、教程权限与服务 | `packages/cf-hub/src/`、`packages/cf-hub/web/`、`packages/server-node/src/` | 网页模板和 `web/index.html` 保持一致。核对管理员授权、内容摘要、缓存和服务健康 |
-| 中英文使用指南 | `README.md`、`README.en.md`、`README.zh-CN.md`、`docs/guides/member-*.pdf` | 手册与实际按钮、默认值、下载来源一致。管理员版由站点私下提供 |
+| 中英文使用指南 | `README.md`（英文默认首页）、`README.zh-CN.md`（简体中文完整版）、`README.en.md`（兼容跳转）、`docs/guides/member-*.pdf` | 手册与实际按钮、默认值、下载来源一致。管理员版由站点私下提供 |
 | 早期设计、旧版本验证 | `docs/01` 至 `docs/03`、`audit/`、旧版示意图 | 保留当时日期与版本。新功能、状态和部署位置以当前源码与验收为准 |
 
 `rules/AGENTS.md` 供安装后的插件使用。`dist/`、生成的前端资源和完整性清单应通过构建维护。`private-ops/`、本地备份、安装状态、真实日志与管理员文档留在本机。避免将它们加入公开提交。

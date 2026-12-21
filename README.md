@@ -1,259 +1,566 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Antigravity 家庭配额管理插件与自托管看板</strong></p>
-  <p><em>分开查看动态弹性份额与家庭余量，支持跨平台凭据库一键切号，跟踪 5 小时和每周用量并按需提额。</em></p>
+  <p><strong>Zero-Knowledge Antigravity Family Quota Plugin &amp; Self-Hosted Dashboard</strong></p>
+  <p><em>Track dynamic elastic shares and whole-pool balances across 5-hour and weekly windows, switch accounts in one click via the native OS keyring, coordinate heavy runs, and boost quotas fairly — with zero chat, code, or OAuth telemetry.</em></p>
 
   <p>
-    <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest"><img src="https://img.shields.io/github/v/release/Cunningham520/agy-family-control?style=flat-square&amp;label=Release&amp;color=10B981" alt="最新正式版" /></a>
-    <a href="#4-快速安装windows--macos--linux与自托管部署"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
-    <a href="#2-功能全景与实拍截图"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest"><img src="https://img.shields.io/github/v/release/Cunningham520/agy-family-control?style=flat-square&amp;label=Release&amp;color=10B981" alt="Latest Release" /></a>
+    <a href="#1-required-devices-software--hosting"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
+    <a href="#2-features--live-v084-screenshots"><img src="https://img.shields.io/badge/Antigravity-2.38%2B%20%7C%202.42%20Ready-0EA5E9?style=flat-square" alt="Antigravity 2.38+ and 2.42 Ready" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
-    <a href="#44-云端与本地自托管部署cloudflare-workers--workersdev--docker--node-22"><img src="https://img.shields.io/badge/Self--Host-Cloudflare%20%7C%20Docker%20%7C%20Node%2022-F38020?style=flat-square" alt="Cloudflare or Docker Self-Hosting" /></a>
+    <a href="#3-administrator-guide-step-by-step"><img src="https://img.shields.io/badge/Self--Host-Cloudflare%20%7C%20Docker%20%7C%20Node%2022-F38020?style=flat-square" alt="Self-Host Cloudflare Docker Node 22" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
+    <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/Docs-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-2563EB?style=flat-square" alt="Simplified Chinese Documentation" /></a>
   </p>
 
-  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载最新正式版</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
+  <p>
+    <strong>English (Default)</strong> ·
+    <a href="./README.zh-CN.md">简体中文</a> ·
+    <a href="#1-required-devices-software--hosting">Requirements</a> ·
+    <a href="#2-features--live-v084-screenshots">Features &amp; Screenshots</a> ·
+    <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
+    <a href="#4-user-guide-step-by-step">User Guide</a> ·
+    <a href="#5-faq--troubleshooting">FAQ</a> ·
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.8.4</a>
+  </p>
 </div>
 
-**[v0.8.4 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.4)**（消除 Hook 误报 · 修复双倍趋势与校准卡死 · 双端整体限额重构）
-- **消除 Hook 误报与真实覆盖/去重修复**　修复多步长任务与存在未装插件成员时 `events_without_hook_advance` / `hook_seq_stagnant_on_drop` 反复刷屏误报（保留 `hook_seq_rollback` 立即告警与真绕过检测）；修复 `5h + weekly` 孪生行导致趋势图/今日汇总翻倍 2× 的统计偏差；修复挂钩异步同步导致 `scan_incomplete = 1` 永久卡死满池校准与暂缓个人锁的问题，并统一规范 CLI `transcript.jsonl → transcript_full.jsonl` 防重与 `DO cachedPolicy` 60 秒自愈（修复策略同步长期显示 `0/N`）。
-- **网页控制台与插件面板整体限额清晰化**　满额未用窗口明确标注「未使用（满额 100%）」而非空白 `—`；网页成员区顶部新增整体分配与核算基数摘要条，成员列拆清「**总池 X% / 个人 Y% (限Z%)**」与显式账实核对等式；插件配额页顶部新增四窗口「整体限额总览」矩阵，家庭页（含只读家庭）顶部新增整池四窗概览，双端异常告警均附白话原因说明。
-- **完整保留 v0.8.3 / v0.8.2 全部能力**　含 Antigravity 2.42.0 Linux `antigravity-app` 适配、版本号比较防护、回环防代理劫持、4 态单步提额、1 行输入框状态、5–6 席整数 PPM 预览（`0008` 迁移）、Node 5 态远程刷新与[可选局域网 HTTP](./docs/lan-http.md)。
+---
 
-**自托管用户**　v0.8.4 无新增数据库迁移（沿用 v0.8.2 非破坏性 `0008` 迁移），与 v0.8.2/v0.8.3 协议完全兼容；建议同时升级服务端与客户端插件以彻底消除 Hook 误报、2× 趋势偏差与 `scan_incomplete` 校准停滞。升级前请先一致备份主库与 `do-state` 家庭账本。[v0.8.4 误报消除、精准计量与双端清晰化](./docs/07-问题记录与排查.md#v084-误报消除精准计量与双端整体限额优化) · [v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复)
+### What's New in [v0.8.4](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.4)
 
-**已安装插件？** 打开「家庭配额控制」→「检查更新」→「一键更新」。插件会在对话空闲后安装，保留绑定、设置与系统凭据库中的多账号备份。
+- **Zero False Hook Alarms, Exact 1× Metrics & Unstuck Calibration**: Eliminates false `events_without_hook_advance` / `hook_seq_stagnant_on_drop` alerts during legitimate multi-step agent turns or unmonitored-seat drops (while keeping immediate `hook_seq_rollback` and real bypass detection); deduplicates `5h`/`weekly` twin rollups across summary, 7d/30d trends, and cards (fixing 2× double counting); fixes detached hook `scan_incomplete = 1` stalls so `full_coverage_verified` pool calibration converges cleanly; canonicalizes CLI `transcript.jsonl → transcript_full.jsonl` dedup; self-heals stale Durable Object `policy_revision` caches (`0/N` sync receipt fix).
+- **Crystal-Clear Overall Quotas on Both Web & Plugin**: Preserves untouched 100%-full windows (`Unused (Full)` instead of blank `—`); adds an Overall Pool Split & Baseline summary strip, explicit dual-metric member stacks (`Pool X%` + `Self Y% / cap`), and an explicit reconciliation equation (`Reported + Gap = Official`) on the Web Console; adds a unified 4-window **Overall Quotas Matrix** on the plugin `Quota` tab plus 4-window pool overviews on active & read-only `Family` cards, with plain-language alert explanations on both surfaces.
+- **Full v0.8.3 / v0.8.2 Capabilities Included**: Antigravity `2.42.0` Linux `antigravity-app` support, strict semver guards, loopback proxy immunity, 4-state single-step 5h self-boost, 1-line Composer HUD, 5–6 seat exact integer `1,000,000 ppm` allocation previews (`0008` migration), durable Node/Docker 5-state remote refresh, and [optional isolated LAN HTTP](./docs/lan-http.md).
+- **Upgrade Note**: `v0.8.4` adds **no new database migrations** (reuses `v0.8.2` migration `0008`) and is 100% wire-compatible with `v0.8.2`/`v0.8.3`. Upgrading both the Hub and client plugins together is recommended. Always back up your main database and `do-state` family ledger together before upgrading a self-hosted Hub.
 
-**[问题记录与排查](./docs/07-问题记录与排查.md)**　[v0.8.4 误报消除与双端清晰化](./docs/07-问题记录与排查.md#v084-误报消除精准计量与双端整体限额优化) · [v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验、并发校准与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [v0.8.1 弹性配额、满池校准与差额隔离](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离) · [v0.7.9 修复和待验收项](./docs/07-问题记录与排查.md#v079-修复与验证) · [文档导航](./docs/README.md)
+---
 
-**使用教程**　[中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
+### Why `agy-family-control`?
 
-第 2 页图解 Antigravity「插件 → 已安装」和启用状态，第 3 页开始绑定设备。网页和插件顶部都有「使用教程」。管理员用主号登录看板后，可下载中英文完整版。
+Google One AI Pro / Ultra family groups share **one 5-hour rolling pool + one 7-day weekly pool** inside Antigravity. Sharing without visibility typically causes five recurring problems:
 
-**[可选局域网 HTTP](./docs/lan-http.md)**　默认使用 HTTPS。仅在隔离网络中按服务端客户端名单和设备上的家庭授权启用。HTTP 会泄露元数据，页面可被篡改。
+1. **Opaque Shared Pools**: One heavy run can drain the 5-hour pool or lock the weekly pool for days with no visibility into individual shares.
+2. **`/swarm` & `/goal` Collisions**: Parallel multi-agent sessions and long runs collide and trigger rate limits.
+3. **Accidental Paid Credit Burn**: Once the base pool hits 0%, unattended loops can silently burn paid Prompt Credits if overages are enabled.
+4. **Personal Privacy Boundaries**: Members want fair coordination without exposing personal accounts, emails, paths, code, or chat history.
+5. **12-Month Cooldown & Cost Sharing**: Removing a seat without tracking join dates risks Google Play's 12-month family cooldown, while shared billing lives in scattered notes.
 
-### Antigravity 插件配置
+---
 
-[下载插件](https://github.com/Cunningham520/agy-family-control/releases/latest) 并按成员指南第 1 页安装。打开 **插件 → 已安装**，找到 **家庭配额与护栏控制（Family Control）**，点右侧三个点。看到「禁用」说明已启用，只有看到「启用」时才需要点击。
+## 1. Required Devices, Software & Hosting
 
-![Antigravity 已安装插件与启用状态示意图，离线演示](./docs/guides/antigravity-zh-CN.png)
+`agy-family-control` runs in standard user space (**zero administrator/root privileges required** on member machines). What you need depends on whether you are a **Family Member** or the **Family Administrator**.
+
+### 1.1 Hardware, OS & Account Matrix
+
+| Role / Component | Required Device & OS | Required Software & Versions | Account / Network Requirement |
+| :--- | :--- | :--- | :--- |
+| **Family Member PC** *(Required for each user)* | **Windows 10 (21H2+) / 11**, **macOS**, or **Linux** (x64 / arm64 desktop; Linux Remote-SSH supported with host LS auth) | **Antigravity `2.38+`** (full `2.42.0+` Linux `antigravity-app`, `2.x` standalone IDE coexistence & CLI `agy >= 1.5.28`) + **Node.js `>= 22.5.0`** (Node 24 LTS recommended) | Own **independent Google account** in a Google One AI Pro / Ultra family group (max 6 seats; sharing one email across people is unsupported); outbound HTTPS (`443`) to your Family Hub (authenticated HTTP/HTTPS proxy supported) |
+| **Native OS Keyring** *(Optional — for 1-click account switching)* | Desktop session on Windows, macOS, or Linux GUI | Built-in **Windows Credential Manager**, **macOS Keychain**, or **Linux Secret Service** (`secret-tool` / Python3 PyGObject fallback) | No extra cloud account; headless Linux / Remote-SSH gracefully falls back to host sign-in guidance and `0600` encrypted local keyfiles |
+| **Administrator Browser** *(1 admin per family)* | Any desktop or mobile device (Windows / macOS / Linux / iOS / Android) | Modern browser with WebCrypto (**Chrome, Edge, Safari, or Firefox**) | Unlocks E2EE dashboard locally in RAM (`Family Passkey` / `Owner Admin Key` never leave the browser) |
+| **Self-Hosted Family Hub** *(Optional — pick **ONE** option per family group)* | **Option A:** Cloudflare Free Tier *(no hardware needed)*<br>**Option B:** VPS / Home Server / NAS / Mini-PC (`1 vCPU`, `512 MB–1 GB RAM`, `~1 GB disk`)<br>**Option C:** None *(standalone local-only mode)* | **Option A:** Cloudflare account + `wrangler`<br>**Option B:** Docker Engine / Compose **or** Node.js `>= 22.5.0` (`node:sqlite`, zero external DB) + HTTPS reverse proxy (Caddy / Nginx / Cloudflare Tunnel)<br>**Option C:** Plugin only | **1 Hub instance per family group** (database enforces singleton family isolation). HTTPS is default; [Direct LAN HTTP](./docs/lan-http.md) is restricted to isolated test networks only |
+
+### 1.2 Choosing Your Deployment Mode
+
+| Mode | Hardware Cost | Real-Time WebSocket | Multi-Member Sync, Votes & E2EE Chat | Best For |
+| :--- | :---: | :---: | :---: | :--- |
+| **Cloudflare Workers + D1 + Durable Objects** *(Custom Domain or Free `*.workers.dev`)* | **$0** *(Free Tier)* | Yes | Yes | Most families — zero server maintenance, instant live push |
+| **Docker / Node.js 22 SQLite** *(VPS / NAS / Home Server)* | Existing VPS / NAS | HTTP polling + durable 5-state remote refresh | Yes | Full data sovereignty on your own server without a Cloudflare account |
+| **Standalone Local-Only Mode** *(No Hub)* | **$0** | N/A | Local only (**0 outbound sync bytes**) | Individual users who only want local gauges, Paid Credit guard, 1-click switching, `/fc`, and Composer HUD |
+
+> **Important Boundaries**
+> - **Resource footprint**: Event-driven user-space hooks (< 100 MB RAM, no GPU, negligible CPU).
+> - **Tracks Antigravity limits & paid Prompt Credits only**: Excludes Flow credits and **never automatically switches or downgrades your model**.
+> - **Offline behavior**: If the Hub is temporarily unreachable, local quotas, 1-click account switching, `/fc`, and confirmed hard locks still work; pending usage events queue locally with backoff.
+
+---
+
+## 2. Features & Live `v0.8.4` Screenshots
+
+> All screenshots below are **real `v0.8.4` Cloud & Tide UI captures in English** rendered with synthetic zero-PII demo data (`agy.example.com`). Every screen supports instant `EN / 中文` switching and **Starry Dark / Daylight Light** themes with zero audio distractions. For the full Chinese UI gallery, see **[简体中文文档](./README.zh-CN.md)**.
+
+### 2.1 Overall Quotas Astrolabe, 4-Window Comparison & Dual-Metric Member Stacks
+
+- **4 Windows Compared at Once**: Displays Gemini and Claude / GPT **5-hour** and **Weekly** usage on one unified scale with elapsed-time pace markers, unattributed-gap hatching, 6-tier status badges, and burn-rate ETA. Untouched 100%-full pools render clearly as **`Unused (Full)`** instead of blank dashes.
+- **v0.8.4 Overall Pool Split & Explicit Reconciliation**: Top of the Members panel summarizes pool split (`5 seats = 100% · burst 40% · Baseline`), each member row splits **`Pool X%`** vs **`Self Y% / cap`** clearly, and a reconciliation footer states `Reported + Gap = Official`.
+
+| Web Console · Starry Dark Theme (`v0.8.4`) | Web Console · Daylight Light Theme (`v0.8.4`) |
+| :---: | :---: |
+| ![Web Console Dark Overview v0.8.4](./assets/preview-en-web-dark.png) | ![Web Console Light Overview v0.8.4](./assets/preview-en-web-light.png) |
+| *Starry Dark overview: 4-window comparative ruler, linked astrolabe, 7d/30d trends, Overall Pool Split summary strip, dual-metric `Pool% / Self%` member bars & explicit reconciliation equation* | *Daylight Light theme: one-click toggle with crisp readability and high information density* |
+
+---
+
+### 2.2 Precision Model Gauges, Paid Credit Guard, Smart Calibration & Gap Isolation
+
+- **Dynamic 3-Stage Elastic Quotas**: Admins can customize per-seat or batch thresholds in the Web Console and sync live to plugins:
+  1. **Guaranteed Base Share** (default **`25%`**) — floor share enforced whenever the shared pool runs tight (`Elastic Frozen`).
+  2. **Normal Elastic Ceiling** (default **`35%`**) — unlocks automatically when official pool remaining is **`>= 60%`**.
+  3. **Tail-Window Release** (default **`40%`**) — unlocks during the pre-reset tail (`<= 45m` left in `5h`, or `<= 24h` left in `weekly`) when pool remaining is **`> 50%`** to avoid wasting unused quota.
+- **Smart `Ultra 20x` Calibration & Unattributed Gap Isolation**: Auto-calibration supports up to **`$5,000`** full-pool capacity (`$800` weekly / `$200` 5h initial baselines), protects against concurrent multi-device under-calibration (`Q37`), supports full-family `full_coverage_verified` learning and manual Admin USD baseline pinning/reset. Drops from unmonitored or offline seats stay isolated in **Unattributed Gap** — never charged onto reporting plugin users and never jittered by 7-day rolling rebounds.
+- **Paid AI Credits Guard**: Tracks Paid Prompt Credits separately and activates a hard-lock when free pools hit `<= 1%` or credits drop unexpectedly.
+
+![Model Quotas, Paid Credit Guard and Usage Reconciliation v0.8.4](./assets/preview-en-web-reconciliation.png)
+*Left: 28-segment precision gauges for Gemini and Claude / GPT plus Paid AI Credits hard-lock guard. Right: Full-pool calibration baseline, official vs. plugin-reported reconciliation ruler, and unattributed gap isolation*
+
+---
+
+### 2.3 Antigravity Native Plugin (`Quota` Matrix) & Optional 1-Line Composer HUD
+
+- **Plugin `Quota` Tab (`v0.8.4`)**: Features the Cloud & Tide astrolabe, 180s peer heavy-task lease alert, unattributed gap indicator, and the new **`Overall Quotas (4 Windows)`** matrix contrasting whole-pool balance vs. your personal share side by side — plus zero-PII 4-factor **`Explain this change`** breakdown and one-click status card copy.
+- **Optional 1-Line Composer HUD & Detail Popover**: Shows current-model readiness in one line (`Gemini ready · 60% left`, distinguishing exact-limit `Share reached` vs `<100%` rounded `Near limit`, plus local context `%` and live `tok/s`). Clicking expands the prioritized popover with the active limiting window on top, peer lease notice, and quick actions.
+
+| Antigravity Native Plugin — `Quota` Tab (`v0.8.4`) | Optional Composer Click-to-Expand Popover (`v0.8.4`) |
+| :---: | :---: |
+| ![MCP App Quota Tab v0.8.4](./assets/preview-en-mcp-app.png) | ![Composer Popover Detail v0.8.4](./assets/preview-en-composer-popover.png) |
+| *`v0.8.4` side panel: Cloud & Tide astrolabe, peer 180s lease banner, and unified 4-window `Overall Quotas` matrix* | *Real `v0.8.4` Composer HUD popover inside Antigravity 2.42: active window on top, elastic ceiling, peer lease warning, and local speed/context* |
+
+---
+
+### 2.4 Cross-OS 1-Click Keyring Switching, Personal Isolation & Safety Guardrails
+
+- **Native OS Keyring 1-Click Switching (`Windows` / `macOS` / `Linux`)**: Save and switch accounts in one click or via **`+ Add Account`** using Windows Credential Manager, macOS Keychain, or Linux Secret Service (`secret-tool` + PyGObject fallback). Waits cleanly for `Antigravity` / `antigravity-app` and `language_server` to exit before swapping credentials locally (zero plaintext emails or OAuth tokens on disk, compatible with `agy-powertools`, local Base64 avatars with one-click privacy blur, `Ultra 20x / 5x / Pro` badges).
+- **Strict Personal Account Isolation**: Switching to any non-family account immediately clears previous family banners and enters **`personal_bypass`** — displaying live local quotas with **0 bytes uploaded to any Family Hub**.
+- **Guardrails & Privacy Self-Check**: Toggle Paid Credit hard-lock, `/swarm` low-quota advisories, Composer HUD, local session stats, floating account switcher, and vote popups inside **`Sync & Safety`**, and audit local integrity hashes anytime.
+
+| Plugin `Accounts` Tab · Live Family/Personal Isolation | Composer Bar & Left-Bottom Account Switcher (`v0.8.4`) |
+| :---: | :---: |
+| ![Plugin Accounts Tab v0.8.4](./assets/preview-en-mcp-personal.png) | ![Composer HUD & Floating Account Switcher v0.8.4](./assets/preview-en-composer-hud.png) |
+| *Clear `Family Shared` vs `Personal Solo` separation, `Switch Now` via OS keyring, and elapsed-reset `≈100%` indicators* | *1-line Composer HUD (`Gemini ready · 60% left · 34.8% · 184.6 tok/s`) paired with the floating left-bottom account switcher (`Ultra 20x / 5x / Personal`)* |
+
+![Plugin Sync & Safety Guardrails and Privacy Status v0.8.4](./assets/preview-en-mcp-safety.png)
+*Plugin `Sync & Safety` tab: `v0.8.4` build hash verification, all safety/HUD toggles, encrypted cloud sync status, and `Join another family` enrollment entry*
+
+---
+
+### 2.5 0-Token `/fc` Chat Commands & Per-Pool Independent Guardrail
+
+- **0-Token Instant Commands**: Type `/fc`, `/fc status`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` directly in Antigravity chat to get immediate local replies using **0 LLM tokens**.
+- **Per-Pool Independent Lock**: When only Claude / GPT hits its limit, only Claude / GPT is gently intercepted — **Gemini remains completely open** so you can switch models and keep working immediately.
+
+![0-Token /fc Chat Commands and Per-Pool Guardrail v0.8.4](./assets/preview-en-fc-commands.png)
+*Local 0-token `/fc` responses (`v0.8.4`): instant whole-pool + personal quota summary, active peer leases, health check, and polite per-pool intercept*
+
+---
+
+### 2.6 4-State 5h Self-Boost, Weekly Override Votes & 6-Member E2EE Chat
+
+- **5-Hour Self-Boost (4-State Receipt)**: Once per model pool per 5-hour window (shared across a member's devices), boost your personal ceiling to **50%** (works across 25% / 35% / 40% elastic seats). Clear 4-state receipts separate **`Usable now`** (`[Return to chat]`), **`Weekly quota also exhausted`** (`[Request weekly boost]`), **`Accepted, pending readback`** (`[Recheck]`), and **`Sample stale (>15m)`** (`boostConsumed: false` — never wastes your boost, `[Refresh quota]`).
+- **Weekly Override Voting**: Weekly quota boosts require democratic majority approval (with live requester usage shown before voting and optional Owner fast-track approval). Approved grants apply strictly to that window.
+- **6-Member E2EE Group Chat**: Main family room plus custom private ECDH-encrypted rooms, synced live between Web Console and Plugin with one-click redacted quota cards.
+
+| Web Console · Democratic Override Voting | Web Console · 6-Member E2EE Group Chat |
+| :---: | :---: |
+| ![Web Democratic Override Voting v0.8.4](./assets/preview-en-web-votes.png) | ![Web E2EE Family Group Chat v0.8.4](./assets/preview-en-web-chat.png) |
+| *Majority quorum bar, requester usage context, encrypted reason, Approve / Reject / Withdraw / Owner Approve* | *Multi-room AES-256-GCM / ECDH encrypted chat synced live with the desktop plugin* |
+
+![Plugin Chat & Votes Tab v0.8.4](./assets/preview-en-mcp-votes-chat.png)
+*Submit boost requests, vote for teammates, open a 5-minute PIN-less Web Dashboard handoff link, and chat end-to-end encrypted without leaving Antigravity*
+
+---
+
+### 2.7 180s Heavy-Task Leases, Public Integrity Log & 1-Click Device Invitations
+
+- **180-Second Leases & Slot Queue**: Anonymously broadcasts active `/swarm` or `/goal` runs with countdowns, burn rates, upcoming reservations, and polite handover requests.
+- **Public Read-Only Integrity & Violations Log**: Transparent to all members (even admins cannot silently delete entries). In `v0.8.4`, false Hook alarms are eliminated while real rollbacks, tampering, and unauthorized attempts include plain-language explanations.
+- **Per-Device Invitations**: Issue one-time `agy-join://v1/...` invitations (`15m / 1h / 24h` TTL) with live 5–6 seat auto-split preview; share the `Family Passkey` separately.
+
+![Task Leases, Violations Feed and Add Device Panel v0.8.4](./assets/preview-en-web-leases.png)
+*Overview bottom strip: 180s heavy-task lease & slot queue (left), public tamper-evident integrity log (center), and one-time device invitation issuer with 5–6 seat split preview (right)*
+
+---
+
+### 2.8 6-Seat Matrix, Member Drilldown, Cooldown Ledger, Alerts & Owner Insights
+
+- **5–6 Seat Exact Integer-PPM Matrix & Drilldown**: Manage up to 6 seats with 5 Google Family service flags, custom tags, **`auto / fixed / 0% excluded`** modes (exact `1,000,000 ppm` largest-remainder allocation — e.g., 6 equal seats = `4×166,667 + 2×166,666`), **Preview share changes**, `Next window` / `Immediate` rollout, `Synced X/Y devices` receipts, offline device retirement, and clickable 3-column member drilldown.
+- **Plugin `Family` Tab (`v0.8.4`)**: Adds a 4-window Family Pool Overview across both your active family and any saved read-only families, plus per-member online status, integrity badges, and uninstalled-seat alerts.
+
+![6-Seat Permissions Matrix and Member Drilldown v0.8.4](./assets/preview-en-web-seats-drilldown.png)
+*Web `Seats` tab with 3-column member drilldown: 4-window policies & frozen-to-base state (left), 24h/7d activity cadence & bound devices (center), and solo calibration & owner-only model distribution (right)*
+
+![Plugin Family Tab v0.8.4](./assets/preview-en-mcp-family.png)
+*Plugin `Family` tab (`v0.8.4`): 4-window pool summary, member permissions & verified `v0.8.4` status, uninstalled-seat alerts, and fairness feed*
 
 <details>
-<summary>展开查看教程入口和设备绑定配图</summary>
+<summary><strong>Click to expand 4 more v0.8.4 Admin screens: Cooldown Ledger & Charter · 6-Channel Alerts · Owner Insights · Local Keyring & 3-Step Bootstrap</strong></summary>
 
-点击左侧「家庭配额控制」。顶部「使用教程」会跟随插件语言。
+#### 12-Month Google Play Cooldown Ledger, Cost Sharing & Family Charter
+Tracks join dates, automatic 12-month cooldown countdowns, monthly/annual cost splits (`Settled` / `Due`), customizable Family Covenant, and neutral "DM first" reminder templates.
 
-![插件顶部使用教程按钮](./docs/guides/guide-button-zh-CN.png)
+![Cooldown Ledger, Shared Covenant and Gentle Templates v0.8.4](./assets/preview-en-web-governance.png)
 
-在「绑定与安全」粘贴管理员发来的**设备邀请**，输入另行收到的**家庭共享口令**，点击「绑定设备」。每台设备使用独立邀请。需要排查连接时，再展开「设备名称和连接测试」。下图为旧版示例。
+#### 6-Channel Zero-PII Offline Notifications & Quiet Hours
+Supports **Telegram, Discord, Feishu, DingTalk, WeCom, and generic HTTPS Webhooks** (status enums & percentages only — zero emails, names, or chat text), plus browser desktop alerts, quiet hours, and 1-hour focus mute.
 
-![一键加入字符串、家庭共享口令和绑定设备按钮](./docs/guides/enrollment-zh-CN.png)
+![6-Channel External Notifications and Quiet Hours v0.8.4](./assets/preview-en-web-notify.png)
+
+#### Owner-Only Insights, 30-Day Trends & CSV/JSON Export
+Unlocked exclusively with the Owner Admin Key (`ECDH P-256 s1.*` Sealed-Box): per-member model breakdown, 24h/7d/30d trends, 30-day member comparison, filterable usage log, idempotent historical adjustments, and DDE-safe CSV/JSON exports.
+
+![Owner Insights Model Breakdown and Trends v0.8.4](./assets/preview-en-web-owner.png)
+
+#### Local In-Memory Keyring, Dual-Key Rotation & 3-Step First-Time Bootstrap
+Keys stay strictly in browser RAM with `15m / 30m / 60m` auto-lock, dual-key rotation, forward-secret epoch isolation on member removal, and a guided 3-step initial setup with offline demo mode.
+
+| Local In-Memory Keyring & Dual-Key Security | First-Time 3-Step Bootstrap & Unlock |
+| :---: | :---: |
+| ![Local Keyring and Dual-Key Management v0.8.4](./assets/preview-en-web-keyring.png) | ![First-Time 3-Step Setup Bootstrap v0.8.4](./assets/preview-en-web-bootstrap.png) |
 
 </details>
 
-**更新提醒**　从 v0.7.5 起，家庭同步服务可以在同步时提示有新版。插件向 GitHub 核实正式版本后，在已打开的面板显示提醒。默认安装也会每 6 小时检查一次。若宿主不支持热重载，可在安装完成后重新启用插件。
-
-**切换账号**　Windows、macOS 和 Linux 桌面端均支持系统凭据库一键切号与「+ 添加账号」自动备份（磁盘零明文邮箱）。新账号可在「绑定与安全」使用对应家庭的设备邀请绑定，切回已绑定账号时自动恢复原家庭，切换到个人账号后立即进入本地直通模式（本机实时融合额度与头像，0 字节向家庭服务外发）。「家庭成员」中仍获授权的其他家庭用量仅供只读查看，只有当前账号参与上报和配额限制。
-
-家庭策略仅对已绑定的家庭账号生效。切换到个人账号后，插件停止向家庭服务上报用量。可用 `/fc` 在本地查额，无需调用模型。插件单独跟踪付费 AI Credits，不包含 Flow 积分，也不会自动切换模型。
-
 ---
 
-## 1. 为什么需要 `agy-family-control`？
+### 2.9 Unified 6-Tier Quota Alert Scale
 
-Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时短窗池 + 7 天周限额池**，日常多人合用常遇到五大痛点：
+Personal share notifications trigger monotonically once per window at **80%, 95%, and 100%** (never spamming again after a boost). All bars across Web, Plugin, and Composer HUD use the same 6-tier color scale:
 
-1. **黑盒合池，一人跑爆全组停摆**：看不到单人占比与实时余量，家人随时可能撞上 5 小时见底或数日周锁。
-2. **`/swarm` 与长程 `/goal` 撞车烧额**：多人同时跑多代理或长任务，容易短时间内抽干共享池并频繁限流。
-3. **付费积分误扣风险**：基础池见底后，若开启超额扣费，长循环可能在不知情下误扣付费积分。
-4. **公私边界与隐私顾虑**：不希望个人号记录、邮箱、代码或对话内容泄露给服务器或他人。
-5. **12 个月冷却期与续费分摊**：移除成员容易忽略 Google Play 12 个月换组冷却期，月费/年费分摊也缺乏顺手的记录工具。
-
----
-
-## 2. 功能全景与实拍截图
-
-> 以下全部为 **`v0.7.1` 云海星衡（Cloud & Tide）真实界面中文实拍**（使用脱敏演示数据，`agy.example.com` 占位域名）；全端支持 `中文 / English` 一键切换与暗色星空 / 亮色宣纸双主题，安静无打扰。查看全套英文文档与截图请切换 **[English README](./README.en.md)**。
-
-### 2.1 配额星盘总览与综合对比图（暗色星空 / 亮色宣纸）
-
-- **四窗口同屏直比**：把 Gemini 与 Claude / GPT 的 **5 小时**、**本周** 四个窗口整合到同一张对比标尺，直观显示已用比例、已过时间匀速参照、未归因斜纹差额、6 档状态与预计耗尽时间。
-- **动态星盘与趋势联动**：右侧配额星盘随选中窗口实时联动；下方同屏汇总关键指标、近 7 天 / 30 天用量趋势与各成员保底 / 弹性上限占比。
-
-| 网页管理后台 · 暗色星空主题 | 网页管理后台 · 亮色宣纸主题 |
-| :---: | :---: |
-| ![网页端总览暗色星空主题](./assets/preview-web-dark.png) | ![网页端总览亮色宣纸主题](./assets/preview-web-light.png) |
-| *暗色星空总览：四窗口综合对比标尺、联动星盘、四项核心指标、7 天用量趋势与成员保底/上限占比* | *亮色日间主题：一键切换高对比明暗风格，信息高密度排布且清晰易读* |
-
----
-
-### 2.2 模型配额刻度、付费防误扣与用量核对
-
-- **双周期精细刻度**：清晰展示 4 个模型池余量、6 档预警色标、日均建议可用配速及具体重置时刻，并在 Claude / GPT 偏紧而 Gemini 充裕时给出温和切换建议（绝不自动降档）。
-- **付费 AI Credits 分列防误扣**：单独监测付费积分余量，免费池临近见底（`<= 1%`）或积分异常减少时自动拦停防误扣。
-- **个人进度、动态三段式弹性份额与家庭余量**分开显示。管理员可在网页看板按成员或全员自定义**保底份额**（默认 `25%`）、**常规弹性上限**（默认 `35%`，整池余量 `>= 60%` 时启用）与**尾盘防浪费放宽**（默认 `40%`，5 小时末 `45 分钟` / 周末 `24 小时` 且整池余量 `> 50%` 时启用），池紧自动退回保底并实时下发到客户端。当生效份额为整池的 25% 时，个人进度达到 100% 表示用完了这 25%（例如整池只用了 7.6124%，个人进度最多约为 30.45%）。
-- **智能满池校准与未归因差额隔离**将官方整池消耗与成员上报的动态重估消耗对比（支持 `Google AI Ultra 20x` 最高 `$5,000` 校准上限、`$800` 周 / `$200` 5 小时初始基准及网页手动锁定/重置美元基准）。未监控或离线成员造成的掉额单独隔离在未归因差额中，绝不误摊到正常上报成员头上，也不会因 7 天滚动回血引起个人进度抖动。已确认的限额、零配额、账号限制和付费积分保护在采样中断时仍生效。
-
-![模型配额刻度、付费防误扣与用量核对](./assets/preview-web-reconciliation.png)
-*网页端模型配额与用量核对：左栏 28 格精密刻度与付费 AI Credits 护栏状态，右栏官方总已用 vs 成员回传对比标尺与未装插件提醒*
-
-| Antigravity 右侧插件「配额」页 | 输入框点击展开详情浮层（可选） |
-| :---: | :---: |
-| ![插件侧栏配额星盘与状态](./assets/preview-mcp-app.png) | ![输入框展开详情浮层](./assets/preview-composer-popover.png) |
-| *在 IDE 内直接查看云海星盘、双池余量、未归因差额、同伴 180 秒重任务提示与一键复制状态卡* | *点击输入框状态条展开云海星衡详情浮层：同伴租约提醒、四窗口刻度、上下文开关与快捷提额* |
-
----
-
-### 2.3 重任务错峰排麦、公开异常记录与一键添加设备
-
-- **180 秒租约与排麦队列**：运行 `/swarm` 或 `/goal` 等重任务时匿名展示占用倒计时与排队预约，支持发送礼貌交接请求，避免多人同时撞车。
-- **全员公开异常记录**：越权使用尝试、异常掉额或插件文件改动均对全组只读公开（管理员也无法私自删除），确保公平透明。
-- **添加设备**时，管理员为每台设备生成一份邀请。邀请不含家庭共享口令，请通过另一渠道发送口令。
-
-![重任务租约与排麦队列、违规与异常记录及添加设备](./assets/preview-web-leases.png)
-*总览下栏三联工作区：左侧 180 秒重任务租约与排麦队列，中间全员公开异常与违规记录，右侧一次性绑定码与加入串签发*
-
----
-
-### 2.4 严格区分家庭号与个人号，护栏按需开关
-
-- **跨平台一键切号与个人账号隔离**：支持 Windows Credential Manager、macOS Keychain 与 Linux Secret Service 一键安全切号及「+ 添加账号」，渲染本地 Base64 圆形头像（支持一键防窥模糊）与 `Ultra 20x` / `Ultra 5x` 订阅徽章，并与同机 `agy-powertools` 无感互通。识别为个人账号后停止向家庭服务上报用量（0 字节外发），同时在本机实时展示个人配额，不执行家庭限额。身份核对和 GitHub 更新检查见[隐私说明](./PRIVACY.md)。
-- **安全护栏与自检**：在插件「绑定与安全」页一键控制付费防误扣硬锁、重任务低配额提醒、输入框配额浮窗、投票轻提醒，并可随时自查隐私边界与同步记录。
-
-| 插件「账号」页 · 换号实时隔离 | 输入框行内余量条 & 左下角切号器 |
-| :---: | :---: |
-| ![插件账号隔离与个人直通](./assets/preview-mcp-personal.png) | ![输入框行内余量条与左下角切号器](./assets/preview-composer-hud.png) |
-| *清晰标识「家庭共享」与「个人直通」，个人账号完全本地隔离不上传* | *输入框旁实时显示余量、租约与速率，左下角云海星衡切号浮层清晰区分家庭共享与个人独享* |
-
-![插件绑定与安全护栏开关及隐私状态](./assets/preview-mcp-safety.png)
-*插件「绑定与安全」页：集中管理防扣硬锁、低配额提醒、输入框浮窗、投票提醒与隐私保护状态，支持粘贴加入串快速入组*
-
----
-
-### 2.5 单窗口临时提额投票与 6 人加密群聊
-
-- **5 小时临时提额（4 态清晰回执）**　每个模型池的 5 小时窗口内，每位成员有一次自助提额机会，可将个人上限提高至整池的 50%（兼容 25% / 35% / 40% 弹性席位），同一成员的多台设备共用这次机会。点击后会明确区分「可以继续」「周额度也耗尽（直接引导申请周提额）」「已接受，待回读」与「样本过旧（不扣次数，刷新后重试）」。官方窗口刷新后，5 小时用量重置，周用量和周上限保持不变。
-- **周额度提额**需要投票。投票前可以查看成员当前用量。获批的临时额度只在对应窗口内有效。
-- **6 人端到端加密群聊**：支持大厅群与自定义私有小组，一键发送脱敏配额状态卡，网页端与插件侧栏实时同步。
-
-| 网页端 · 临时提额民主表决 | 网页端 · 6 人家庭加密群聊 |
-| :---: | :---: |
-| ![网页端临时提额民主表决](./assets/preview-web-votes.png) | ![网页端家庭加密群聊](./assets/preview-web-chat.png) |
-| *过半票数进度条与加密用途说明，支持同意、拒绝、撤回及主号直批* | *多群聊房间切换，支持一键发送脱敏配额卡，网页与插件实时互通* |
-
-![插件端群聊与临时提额投票](./assets/preview-mcp-votes-chat.png)
-*无需切出编辑器，直接在 Antigravity 插件「群聊投票」页发起提额申请、参与表决、生成免密网页链接并与家人加密沟通*
-
----
-
-### 2.6 家庭 6 席位权限管理与成员明细下钻
-
-- **席位与动态策略矩阵（5–6 席整数 PPM 预览与同步回执）**：集中管理最多 6 个家庭席位，配置 Antigravity、Google One、YouTube、Gemini、Play 家庭库等 5 项权益标记、自定义标签，以及 4 窗口独立**保底（`auto / fixed / 0%` 精确整数 `1,000,000 ppm` 分配）/ 常规弹性 / 尾盘放宽**阈值。保存前支持**「预览份额变化」**与选择**「下个周期生效 / 立即生效」**，保存后展示**「策略已保存，已同步 X/Y 台设备」**回执，并支持手动退役离线设备、Node/Docker 远程刷新作业与幂等**「历史用量修正」**。
-- **点击下钻成员详情**：展开任意成员行即可查看 4 窗口用量策略、24 小时 / 7 天活跃柱状图、已绑定设备与版本健康度、异常提醒以及主号专属模型分布。
-
-![家庭 6 席位权限矩阵与成员详情下钻](./assets/preview-web-seats-drilldown.png)
-*成员席位矩阵与展开的 3 列明细面板：左侧 4 窗口配额与保底/上限，中间活跃节律与绑定设备，右侧安全提醒与模型分布*
-
-![插件端家庭成员权限与插件状态同步](./assets/preview-mcp-family.png)
-*插件「家庭成员」页：全员实时查看成员权限、插件在线与完整性状态、未装插件用量警醒及公平动态*
-
----
-
-### 2.7 12 个月冷却期台账、家庭公约与温和话术
-
-- **Google Play 冷却期与分摊台账**：登记成员入组日期后自动倒数 12 个月跨组冷却解锁日，记录按月 / 按年续费分摊金额与结清状态，支持 T-7 / T-3 / T-1 一键温和提醒。
-- **共享公约与「先私后群」话术**：内置可编辑家庭共享公约与 5 种中性无指责提醒话术模板，一键复制或发到群聊，沟通更轻松。
-
-![冷却期台账、家庭共享公约与温和提醒话术](./assets/preview-web-governance.png)
-*台账与公约页：顶部家庭组避坑提示，左下席位冷却期与分摊续费台账，右侧家庭共享公约卡与温和沟通话术生成器*
-
----
-
-### 2.8 多渠道离线通知与本地免打扰
-
-- **6 平台离线推送**：支持 **Telegram、飞书、钉钉、企业微信、Discord** 与通用 HTTPS Webhook，离线也能收到提额投票、余量预警、账实差额、配额重置与续费提醒（仅推送状态，不含隐私内容）。
-- **浏览器提醒与免打扰**：支持开启浏览器后台桌面提醒、设置夜间免打扰时段以及一键专注静音 1 小时。
-
-![多渠道外部通知与浏览器免打扰设置](./assets/preview-web-notify.png)
-*通知与免打扰页：左栏 6 平台外部推送渠道与事件订阅开关，右栏浏览器桌面提醒、免打扰时段与专注 1 小时静音*
-
----
-
-### 2.9 主号专属洞察、趋势分析与客户端版本管理
-
-- **成员与主号权限**　成员可在投票时查看当前用量。主号解锁后还可查看各成员的模型占比、30 天消耗对比和历史趋势，并导出 CSV 或 JSON 对账数据。
-- **价目校准与版本要求**：支持在线同步或自定义模型参考单价、查看管理员操作记录，并可按需设置受信任插件指纹白名单与最低插件版本要求。
-
-![主号专属洞察：各成员模型分布、30 天消耗对比与趋势曲线](./assets/preview-web-owner.png)
-*洞察页：左栏统一比例的各成员模型分布与 30 天消耗排行榜，右栏平滑趋势曲线与周期均值线，下方支持筛选对账明细与导出*
-
----
-
-### 2.10 本地密钥箱、双密钥轮换与首次 3 步引导
-
-- **本地内存解密与自动锁定**：密钥仅保存在当前浏览器内存，可配置 15 / 30 / 60 分钟自动锁定；支持双密钥轮换、新加密纪元隔离、移交主号权限与一键注销全部网页会话。
-- **首次部署 3 步引导**：全新自建站点首次打开自动展示 3 步开启流程，无需翻文档即可完成初始化与离线备份，并支持先点「打开离线演示」免配置体验。
-
-| 本地密钥箱与双密钥安全设置 | 登录与首次部署 3 步开启引导 |
-| :---: | :---: |
-| ![本地密钥箱与双密钥管理](./assets/preview-web-keyring.png) | ![登录与首次部署 3 步引导](./assets/preview-web-bootstrap.png) |
-| *集中管理自动锁定时长、私有群聊密钥、双密钥轮换、新加密纪元、主号移交与应急全员下线* | *清爽简洁的解锁入口：自动识别未初始化站点并引导 3 步启用，支持一键打开离线演示* |
-
----
-
-### 2.11 聊天框 0-Token `/fc` 快捷指令与分池独立护栏
-
-- **0-Token 秒查状态**：在 Antigravity 对话框直接输入 `/fc`、`/fc leases`、`/fc doctor`、`/fc open` 或 `/fc help`，本地立即返回余量、排麦与体检结果，**不消耗任何模型 Token**。
-- **分池独立限流**：当仅 Claude 达到上限时只温和拦截 Claude，**Gemini 池仍可正常切换继续工作**。
-
-![聊天框 0-Token /fc 快捷指令与分池独立护栏实测](./assets/preview-fc-commands.png)
-*对话框 0-Token 本地指令输出：`/fc`、`/fc leases`、`/fc doctor` 秒回状态；单池锁定时原位温和提示切换 Gemini、发起提额或切至个人号*
-
----
-
-### 2.12 全端统一 6 档预警刻度
-
-个人份额用到 **80%、95% 和 100%** 时，插件在对应窗口的每个阈值提醒一次。下表说明配额条的颜色分档。
-
-| 告警档位 | 已用比例 | 色标 | 行为说明 |
+| Tier | Used Ratio | Color | Behavior |
 | :---: | :---: | :---: | :--- |
-| **`L1 充裕`** | `0% – 49%` | 翠绿 (`#10B981`) | 正常使用，展示 7 天日均配速与缓存节省估算 |
-| **`L2 正常`** | `50% – 69%` | 天蓝 (`#0EA5E9`) | 平稳消耗 |
-| **`L3 注意`** | `70% – 84%` | 琥珀 (`#EAB308`) | 标出余量最低窗口（5 小时 vs 周限额）与预计耗尽时间 |
-| **`L4 预警`** | `85% – 94%` | 橙色 (`#F97316`) | 同对话最多温和提醒一次，支持桌面提醒与 Gemini 余量建议 |
-| **`L5 危急`** | `95% – 99%` | 警示红 (`#EF4444`) | 临近见底（`<= 1%` 自动激活付费防误扣硬锁），重型任务提示确认 |
-| **`L6 已锁定`** | `100%` | 玫红 (`#BE123C`) | 仅对已绑定家庭号的锁定池 0-Token 原位拦截，提供切换可用池 / 发起提额 / 切换个人号三条出路 |
+| **`L1 Plenty`** | `0% – 49%` | Emerald (`#10B981`) | Normal operation; shows 7-day daily pace guidance & cache savings |
+| **`L2 Normal`** | `50% – 69%` | Sky (`#0EA5E9`) | Steady usage |
+| **`L3 Notice`** | `70% – 84%` | Amber (`#EAB308`) | Highlights binding window (`5h` vs `weekly`) and projected exhaustion ETA |
+| **`L4 Warning`** | `85% – 94%` | Orange (`#F97316`) | Gentle one-time in-chat advisory + optional Gemini availability suggestion |
+| **`L5 Critical`** | `95% – 99%` | Red (`#EF4444`) | Near exhaustion (`<= 1%` triggers Paid AI Credits hard-lock); heavy-task confirmation |
+| **`L6 Locked`** | `100%` | Crimson (`#BE123C`) | 0-token intercept for the locked family pool only — offers switch to open pool, boost, or personal account |
 
 ---
 
-## 3. 架构透明度与隐私边界
+## 3. Administrator Guide (Step-by-Step)
 
-| 运行层级 | 工作方式 | 是否使用 CDP | 是否改快捷方式 / 碰凭据 | 离线 / 关闭后表现 |
+> **Security First**: Only the Family Administrator needs to deploy a Hub and hold the **`Owner Admin Key`** / **`DASHBOARD_ADMIN_TOKEN`**. **Never send your `Owner Admin Key` or `DASHBOARD_ADMIN_TOKEN` to family members.**
+
+### Step 1 — Deploy Your Self-Hosted Family Hub (Pick One Option)
+
+> **1 Hub = 1 Family Group**: The database enforces a single-family constraint (`idx_families_singleton`). To manage multiple independent family groups, deploy separate Hub instances with separate databases and secrets.
+
+#### Option A: Cloudflare Workers + D1 + Durable Objects (Recommended · Free Tier)
+
+1. **With Your Own Custom Domain (Dual-Subdomain Isolation — Best Security)**
+   - Prerequisites: A Cloudflare account, a domain on Cloudflare DNS, Node.js `>= 22.5.0`, and `pnpm`.
+   - Clone this repository, log in to Wrangler (`npx wrangler login`), and run the interactive wizard:
+     ```powershell
+     git clone https://github.com/Cunningham520/agy-family-control.git
+     cd agy-family-control
+     pnpm install
+     powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
+     ```
+   - The wizard automatically creates your D1 database, applies migrations `0001`–`0008`, configures `DASHBOARD_HOST` (e.g. `agy.example.com`) and `AGENT_API_HOST` (e.g. `agy-api.example.com`), deploys the Worker, and injects random 256-bit secrets (`SERVER_ACCESS_PEPPER`, `EPHEMERAL_RL_SECRET`, `DASHBOARD_ADMIN_TOKEN`) via `wrangler secret put`.
+   - **Important**: Save the printed `DASHBOARD_ADMIN_TOKEN` in a password manager.
+
+2. **Without a Custom Domain (Free `*.workers.dev` Single-Origin Mode)**
+   - Copy `packages/cf-hub/wrangler.workers-dev.jsonc.example` to `packages/cf-hub/wrangler.jsonc` (git-ignored).
+   - Create and migrate your D1 database, put your `database_id` into `wrangler.jsonc`, deploy, then set secrets:
+     ```bash
+     cd packages/cf-hub
+     npx wrangler d1 create agy-family-control-db
+     npx wrangler d1 migrations apply agy-family-control-db --remote
+     npx wrangler deploy
+     npx wrangler secret put SERVER_ACCESS_PEPPER
+     npx wrangler secret put EPHEMERAL_RL_SECRET
+     npx wrangler secret put DASHBOARD_ADMIN_TOKEN
+     ```
+
+#### Option B: Docker / Node.js 22+ SQLite (VPS / NAS / Home Server)
+
+- Prerequisites: Any Linux/macOS/Windows server with Docker Compose (or Node.js `>= 22.5.0`), `1 vCPU / 512 MB+ RAM`, and an HTTPS reverse proxy (e.g., Caddy, Nginx, or Cloudflare Tunnel) forwarding `443` to `127.0.0.1:8787`.
+- Create a `.env` file in the repository root with high-entropy random secrets (`>= 32` chars; never commit `.env`):
+  ```env
+  DASHBOARD_ADMIN_TOKEN=<random-48-hex-secret>
+  SERVER_ACCESS_PEPPER=<random-64-hex-secret>
+  EPHEMERAL_RL_SECRET=<random-64-hex-secret>
+  WEBHOOK_ENCRYPTION_KEY=<random-64-hex-secret>
+  PUBLIC_HOST=agy.example.com
+  SINGLE_ORIGIN_MODE=true
+  REALTIME_DISABLED=true
+  TRUST_PROXY=true
+  ```
+- Start the hardened container (`--cap-drop ALL`, `no-new-privileges`, built-in `node:sqlite`, automatic `0001`–`0008` migrations):
+  ```bash
+  docker compose up -d --build
+  ```
+- Verify health (zero-PII public liveness probe):
+  ```bash
+  curl -fsS https://agy.example.com/healthz
+  # Expected: {"ok":true,"status":"ok","version":"0.8.4",...}
+  ```
+
+---
+
+### Step 2 — First-Time 3-Step Web Console Bootstrap
+
+1. Open your deployed Web Console URL (e.g., `https://agy.example.com`) in a modern browser. You will see the **First-Time Setup · 3 Steps** screen (or click **Open Offline Demo** first to explore safely).
+2. Select the **Deploy Admin Token** tab, paste your `DASHBOARD_ADMIN_TOKEN`, and click **Unlock Dashboard**.
+3. Complete the **Initialize Family** form:
+   - Enter a family display name and your Admin Google email (hashed locally via `HMAC-SHA256` before leaving the browser — **plaintext email is never stored in D1/SQLite**).
+   - Generate your **`Family Passkey`** (shared with family members) and **`Owner Admin Key`** (strictly for you alone).
+4. **Immediately back up both keys offline** (download the Offline Zero-Knowledge Key Backup Card in **Keyring** or store them in a password manager). Because the server is zero-knowledge, lost keys cannot be recovered by the server.
+5. Open **Keyring** → confirm both web login keys are saved and set your preferred **Auto-Lock** timer (`15m / 30m / 60m`).
+
+---
+
+### Step 3 — Add Family Seats & Configure Dynamic Elastic Quotas
+
+1. Navigate to **Seats** → click **`+ Add / Edit Seat`** to pre-register up to **6 family members**:
+   - Enter each member's display nickname, their **independent Google email** (hashed locally to `accountBlindId` + E2EE-masked for display), role (`Admin` or `Member`), and access policy (`Authorized` for Antigravity AI users, or `Restricted` for Google One/YouTube-only family members who should be blocked from Antigravity).
+   - Toggle the 5 service badges (`Antigravity`, `Google One`, `YouTube`, `Gemini Pro`, `Play Family`) and optional custom tags.
+2. Configure **Dynamic Quota Policies** per seat or click **Batch Family Quota Policy**:
+   - Choose each seat's allocation mode:
+     - **`auto`**: Fair equal split across remaining seats using exact integer `1,000,000 ppm` largest-remainder math (e.g., 5 seats = `20%` each; 6 seats = `4×166,667 + 2×166,666 ppm`).
+     - **`fixed`**: Lock a custom base share (e.g., `30%`).
+     - **`0% excluded`**: Exclude a non-AI seat (or non-consuming admin seat) from the share denominator cleanly.
+   - Tune the 3-stage thresholds if desired (defaults: **Base `25%`**, **Elastic `35%`** when pool `>= 60%`, **Tail `40%`** when pool `> 50%` in the last `45m` of `5h` / `24h` of `weekly`).
+3. Click **Preview share changes** to verify the before/after table and check for any immediate restriction warnings.
+4. Choose effective timing (**`Next window`** recommended to avoid disrupting active work, or **`Immediate`**), click **Save**, and verify the receipt: **`Policy saved · Synced X/Y devices`**.
+
+---
+
+### Step 4 — Issue One-Time Device Invitations (Two Separate Channels!)
+
+1. Go to **Overview** → **Add a device** (bottom right).
+2. Expand **Expiry, quantity and member** to select the target member (optional binding check) and expiry (`15m`, `1h`, or **`24h`** default).
+3. Click **Create invitation** and copy the generated **`agy-join://v1/...`** string.
+   - **1 device = 1 unique invitation** (each code can only be consumed once). If a member has both a laptop and a desktop, generate **two** invitations.
+4. **Send credentials via two separate channels**:
+   - Channel A (e.g., chat message): Send the **`agy-join://v1/...`** Device Invitation.
+   - Channel B (e.g., SMS, phone, or in person): Send the **`Family Passkey`**.
+   - **Never share** your `Owner Admin Key` or `DASHBOARD_ADMIN_TOKEN`.
+
+---
+
+### Step 5 — Routine Admin Operations, Calibration & Safe Upgrades
+
+- **Weekly Boost Votes**: Open **Votes** (or receive instant Telegram/Discord/Feishu/DingTalk/WeCom alerts) to review requester usage and click **Approve** / **Reject** (or **Owner Approve** for urgent deadlines).
+- **Usage Reconciliation & Full-Pool Calibration**: Open **Overview → Usage Reconciliation**:
+  - If an authorized seat has not installed the plugin, their consumption appears isolated in **Unattributed Gap** — gently remind them to install so everyone's metrics stay calibrated.
+  - On high-tier plans (e.g. `Google AI Ultra 20x`), auto-calibration converges automatically after `>= 4` clean solo or `full_coverage_verified` samples (up to `$5,000`), or click **Calibrate Pool ($)** to manually pin/reset a full-pool USD reference baseline anytime.
+- **Device Lifecycle & Remote Refresh**: Expand any member row under **Seats** to check each device's version (`Verified · v0.8.4`) and last sync time. Use **Refresh** to trigger a remote quota update (works via WebSocket on Cloudflare **and** via durable 5-state `device_refresh_jobs` on Node/Docker) or **Retire** long-offline devices without losing historical ledger data.
+- **Notifications, Ledger & Security**:
+  - **Alerts**: Configure up to 6 zero-PII webhook channels + browser quiet hours.
+  - **Ledger**: Record each member's Google Family join date (auto-tracks 12-month Play cooldown) and cost-split settlement status.
+  - **Insights / Keyring**: Set optional `minClientVersion` or trusted `clientBuildHash` whitelist; run **Rotate Epoch** if you ever revoke a member so they cannot decrypt future messages.
+- **Upgrading a Self-Hosted Hub Safely**:
+  1. Stop writes / take a **consistent backup of BOTH your main database (`agy-family-control.db` or D1 export) AND the sibling `do-state` family ledger** before upgrading.
+  2. Pull the latest release (`git pull`), apply any new D1 migrations (`wrangler d1 migrations apply ... --remote`) or rebuild Docker (`docker compose up -d --build` applies SQLite migrations automatically).
+  3. Verify `GET /healthz` returns the new version (`0.8.4`).
+
+---
+
+## 4. User Guide (Step-by-Step)
+
+> **What you need from your Administrator before starting**:
+> 1. Your unique **`agy-join://v1/...`** Device Invitation (1 per computer).
+> 2. The **`Family Passkey`** (sent through a separate channel).
+> *(Note: You can also skip Step 4 to run in standalone local-only mode with 0 cloud sync!)*
+
+### Step 1 — Check Your Device Prerequisites
+
+- **OS**: Windows 10/11, macOS, or Linux.
+- **Antigravity**: `v2.38+` installed and signed in with your Google account.
+- **Node.js `>= 22.5.0`** (Node 24 LTS recommended):
+  ```bash
+  node -v
+  # Need v22.5.0 or higher. Install if missing:
+  # Windows: winget install OpenJS.NodeJS.LTS
+  # macOS:   brew install node
+  ```
+
+---
+
+### Step 2 — Install the Plugin (One-Line SHA-256 Verified Installer)
+
+No Git or manual build required — both installers verify SHA-256 checksums against `SHA256SUMS.txt` before extracting:
+
+**Windows (PowerShell):**
+```powershell
+$base = "https://github.com/Cunningham520/agy-family-control/releases/latest/download"
+Invoke-WebRequest -Uri "$base/install-from-release.ps1" -OutFile .\install-from-release.ps1
+Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile .\SHA256SUMS.txt
+
+# Verify installer hash, then install:
+(Get-FileHash -LiteralPath .\install-from-release.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
+```
+
+**macOS / Linux (Bash):**
+```bash
+BASE="https://github.com/Cunningham520/agy-family-control/releases/latest/download"
+curl -fsSLO "$BASE/install.sh" && curl -fsSLO "$BASE/SHA256SUMS.txt"
+
+grep "install.sh" SHA256SUMS.txt && (sha256sum install.sh 2>/dev/null || shasum -a 256 install.sh)
+bash ./install.sh --from-release --force
+```
+
+---
+
+### Step 3 — Verify the Plugin Is Enabled in Antigravity
+
+1. Open Antigravity (restart if it was already open during first install).
+2. Click **Plugins → Installed** in the left sidebar.
+3. Find **Family Control (`agy-family-control`)** and click its three-dot menu (`⋮`):
+   - If you see **Disable**, the plugin is **already enabled** — leave it on!
+   - Click **Enable** only if **Enable** is shown.
+
+![Antigravity Plugins Installed and Enable Verification](./docs/guides/antigravity-en.png)
+
+---
+
+### Step 4 — Enroll Your Device into the Family Group
+
+1. Make sure Antigravity is signed into your **family Google account**.
+2. Open the **Family Quota Control** panel from the Antigravity sidebar and switch to the **`Sync & Safety`** tab.
+3. In the **Join Family Hub** section:
+   - Paste the complete **`agy-join://v1/...`** Device Invitation from your administrator (it already contains the sync URL, Family ID, and one-time code).
+   - Enter the **`Family Passkey`** you received through a separate channel. *(Your passkey is stored strictly in your native OS keyring and never leaves your PC.)*
+   - Optionally expand **Device name and connection test** if you need to test proxy/network connectivity first.
+4. Click **Enroll Device** once.
+5. Switch to the **`Quota`** tab and click **Refresh Quota**. Verify that the top badge shows **`Family Shared`** and both the official sample timestamp and your seat limits appear.
+
+*(CLI alternative: `node ./packages/cli/bin/agy-family-control.mjs join "agy-join://v1/..."`)*
+
+---
+
+### Step 5 — Everyday Usage Essentials
+
+1. **Check Quotas Instantly (3 Ways)**:
+   - **Plugin Panel (`Quota` tab)**: View the Cloud & Tide astrolabe and the **`Overall Quotas (4 Windows)`** matrix (whole-pool remaining vs. your personal share).
+   - **Composer 1-Line HUD**: Glance right beside your model selector (`Gemini ready · 60% left · 34.8% · 184.6 tok/s`); click it to inspect all 4 pools or live local session stats (steps, tokens, TTFT, tok/s, subagents).
+   - **0-Token Chat Commands**: Type `/fc`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` right in chat (**0 LLM tokens spent**).
+2. **Switch Between Family & Personal Accounts Safely**:
+   - Open the **`Accounts`** tab (or click the left-bottom floating account switcher).
+   - Click **`+ Add Account`** to back up your current session and sign into another Google account (stored strictly inside your OS keyring — zero plaintext emails or tokens on disk).
+   - Click **`Switch Now`** on any saved account card: the plugin drains `Antigravity` / `language_server`, swaps your local keyring slot cleanly, and relaunches.
+   - Switching to a **personal account** immediately enters **`personal_bypass`** (live local quotas, **0 bytes sent to the Family Hub**). Switching back restores your family seat automatically.
+3. **When Your Personal Quota Runs Low**:
+   - **5-Hour Limit Reached**: Click **Raise to 50% (1× per 5h window)** in the `Quota` tab or Composer popover. Read the clear 4-state receipt (`Usable now`, `Weekly quota also exhausted`, `Accepted, pending readback`, or `Sample stale — refresh first, boost not spent`).
+   - **Weekly Limit Reached**: Open **`Chat & Votes` → Request Quota Boost**, pick the target pool & amount, add an optional encrypted reason, and submit for family majority vote.
+   - **Single-Pool Lock**: If Claude / GPT is locked while Gemini still has room, simply switch your model selector to Gemini — **no waiting required**.
+4. **Coordinate Heavy `/swarm` or `/goal` Runs**:
+   - Run `/fc leases` or glance at the `Peer Heavy Task Running` card before starting heavy multi-agent work. Use **Heavy Task Slot Queue** to reserve a slot or click **Remind Free** / **Polite Handover**.
+5. **Understand Usage Changes**:
+   - Click **`Explain this change`** on any personal budget bar to inspect a zero-PII 4-factor breakdown (new steps, fork dedup, pricing/calibration updates, pool reconciliation).
+
+---
+
+### Step 6 — One-Click Safe Plugin Upgrades
+
+When a new release arrives (the plugin checks GitHub Releases every 6 hours and receives hints from your Family Hub during sync):
+
+1. Open **Family Quota Control** → click **`Check`** next to the version badge → click **`Update now`**.
+2. Let your active conversation finish. The plugin verifies SHA-256 digests, installs cleanly when idle, and **preserves your enrollment, settings, and OS-keyring account backups**.
+3. Reopen the panel to confirm the new version (`v0.8.4`) and click **Refresh Quota**.
+   - *If the host did not hot-reload automatically*: open **Plugins → Installed → Family Control (`⋮`)**, click **Disable**, wait 3 seconds, then click **Enable** (never uninstall just to reload).
+
+---
+
+## 5. FAQ & Troubleshooting
+
+<details open>
+<summary><strong>A. Devices, Platforms & Installation</strong></summary>
+
+- **Q: Which Antigravity versions and operating systems are supported?**
+  - Windows 10 (21H2+)/11, macOS, and Linux running **Node.js `>= 22.5.0`** and **Antigravity `2.38+`**. `v0.8.3+` includes full Linux Antigravity `2.42.0` (`antigravity-app`) support, Antigravity `2.x` standalone IDE `state.vscdb` coexistence, and CLI `agy >= 1.5.28` checks.
+- **Q: Can I use this plugin without setting up any server?**
+  - **Yes.** Skip device enrollment and it runs in **Standalone Local-Only Mode** (0 outbound sync bytes): you still get local 4-window gauges, Paid AI Credits guard, 1-click OS-keyring account switching, 0-token `/fc` commands, and local Composer HUD + speed/context stats.
+- **Q: Does it work over Linux Remote-SSH? What if `/fc doctor` reports `remote_ls_auth_missing`?**
+  - Remote-SSH requires the host to provide `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` (or a valid local connection record) to the remote session. Reconnect from a signed-in Antigravity window and run `/fc doctor` on the remote host. See [Remote-SSH & Install Checksum Troubleshooting (ZH)](./docs/07-问题记录与排查.md#linux-remote-ssh-与安装校验).
+- **Q: My network uses an authenticated corporate/school proxy (`HTTP 407`). Is it supported?**
+  - **Yes.** Outbound Hub sync supports Basic HTTP CONNECT proxy authentication, respects `NO_PROXY` (including multi-wildcard `*.`, `.example.*`, `:port`, and `[ipv6]`), and local `127.0.0.1` LS/CDP probes connect directly (`agent: false`) so leaked `HTTP_PROXY` / `NODE_USE_ENV_PROXY` environment variables cannot hijack loopback calls.
+- **Q: Why does a single Hub only host one family group?**
+  - The database enforces a singleton family table (`idx_families_singleton`) for clean isolation. To host multiple families on one VPS, run isolated containers with separate `/data` volumes, secrets, and domains.
+
+</details>
+
+<details open>
+<summary><strong>B. Privacy, Security & Account Compliance</strong></summary>
+
+- **Q: Does this plugin read or upload my prompts, source code, file paths, or plaintext emails?**
+  - **Never.** Closed `z.strictObject()` schemas on both client and server enforce a **12-category zero-exfiltration denylist** (prompts, AI responses, code/diffs, paths, Git info, plaintext emails, OAuth tokens, cookies, OS usernames/hostnames, IPs, raw session UUIDs, and personal account activity). Every outbound byte is auditable locally in `outbound-audit.jsonl`. See [PRIVACY.md](./PRIVACY.md).
+- **Q: Could this risk my Google account or steal OAuth tokens?**
+  - **No.** The plugin enforces 5 strict code-level redlines: it never extracts, proxies, or transmits Google OAuth tokens or cookies over any network, never writes plaintext tokens to disk, never modifies Antigravity's internal SQLite conversation DB, never sends empty auto-wakeup pings, and never runs unattended multi-account pools. Local 1-click switching stores backups strictly inside your OS native keyring (`CredMan` / `Keychain` / `Secret Service`).
+- **Q: Will installing this affect my personal Google account?**
+  - **No.** Family policies apply **only** to enrolled family accounts. Switching to a personal account immediately triggers **`personal_bypass`**: live local quotas still display, while **0 bytes** of personal usage leave your machine.
+- **Q: Does the plugin use CDP or modify my Antigravity shortcuts?**
+  - The core plugin (MCP App, Sidecar, 6 Hooks, LS RPC, CLI, Keyring switcher) is **100% native zero-CDP** and never touches `.lnk` / `.desktop` shortcuts. Only the **optional** Composer HUD passively attaches to verified loopback Antigravity workbench targets (`127.0.0.1`) with prefix-3 masked emails; you can toggle it off anytime in `Sync & Safety` with zero core functionality loss.
+
+</details>
+
+<details open>
+<summary><strong>C. Quota Math, Calibration & Display</strong></summary>
+
+- **Q: Why is my Personal % different from the Family Pool %?**
+  - They have different denominators. For example, if your active personal ceiling is **`25%`** of the family pool and you have consumed **`7.5%`** of the whole pool, your **Personal progress** is `7.5% ÷ 25% = 30%`, while the **Whole Family Pool** might still have `80%+` remaining. In `v0.8.4`, both the Web Console (`Pool X%` / `Self Y%`) and Plugin (`Overall Quotas` matrix) display both side by side.
+- **Q: Why does a window say `Unused (Full)` instead of showing a countdown?**
+  - Before any member uses a model pool in a new cycle, Antigravity reports `100%` remaining with no active reset timestamp yet (`window_reset_at_ms = 0`). `v0.8.4` displays **`Unused (Full)`** so you know the full pool is ready rather than mistaking a blank `—` for missing data.
+- **Q: What is `Unattributed Gap`, and do I get penalized if another member doesn't install the plugin?**
+  - **No — you are protected.** When an authorized family seat has not installed the plugin (or is offline) and the official shared pool drops faster than reported plugin usage, the difference is isolated in **`Unattributed Gap`**. Reconciliation never inflates your personal usage above your own estimate and never dumps someone else's gap onto you.
+- **Q: Why did a pool show `Sync pending, est.` (`provisional`)?**
+  - When another active device in the same pool hasn't finished syncing recent steps yet, `v0.8.2+` temporarily defers provisional personal locks to prevent false lockouts (while keeping confirmed exhaustion, restricted-seat locks, whole-pool zero locks, and Paid Credits protection active). Once devices sync (fixed permanently in `v0.8.4` `Q41`), status returns to `Verified`.
+- **Q: How does full-pool USD calibration work on `Google AI Ultra 20x`?**
+  - Because Antigravity does not publish fixed dollar caps per pool, the Hub calibrates reference full-pool USD capacity automatically from clean solo or `full_coverage_verified` pool drops (initial baselines: `$800` weekly / `$200` 5h; auto-calibration ceiling up to `$5,000`; `>= 4` clean samples). Admins can also manually pin or reset a pool's reference USD baseline anytime under **Overview → Usage Reconciliation → Calibrate Pool ($)**.
+- **Q: Why did my 7d/30d token totals look lower after upgrading to `v0.8.4`?**
+  - Prior to `v0.8.4`, steps counted in both `5h` and `weekly` twin buckets of the same pool were summed twice (`2×`) in summary/trend charts (`Q40`). `v0.8.4` deduplicates twin buckets so trends now show true **`1×`** totals.
+
+</details>
+
+<details open>
+<summary><strong>D. Boosts, Locks, Switching, HUD & Alerts</strong></summary>
+
+- **Q: What is the difference between 5-Hour Self-Boost and Weekly Override Voting?**
+  - **5-Hour Self-Boost**: Instant, no vote needed — raises your 5h ceiling to **50%** once per model pool per 5h window (shared across all your devices).
+  - **Weekly Boost**: Always requires family majority approval via **Votes** (or Owner approval). Both grants expire automatically when that window resets.
+- **Q: Why did 5-Hour Self-Boost say `Sample stale` or `Weekly quota also exhausted`?**
+  - **`Sample stale (>15m)`**: Your official quota reading is older than 15 minutes — your 1× boost opportunity was **not spent** (`boostConsumed: false`). Click **Refresh Quota** and retry.
+  - **`Weekly quota also exhausted`**: Raising the 5h cap wouldn't let you send messages while your weekly share is at 100%, so the plugin directs you straight to **Request Weekly Boost** instead of wasting your 5h boost.
+- **Q: If Claude / GPT is locked, can I still use Gemini? Will the plugin auto-switch models?**
+  - **Yes, Gemini stays completely open.** Locks are enforced per pool, and the plugin **never** switches or downgrades your selected model automatically — it only advises when the other pool is fresh and plentiful.
+- **Q: Why didn't the Composer HUD appear on the Settings page or before opening a chat?**
+  - By design, the HUD only attaches to verified conversation editor toolbars (never inside Settings, dialogs, or dropdowns). Open or start a chat (`Ctrl+N` / `Cmd+N`) and wait ~3 seconds; check `/fc doctor` if needed. Remember the percentage next to the ring icon (`34.8%`) is your **local conversation context window**, separate from your **account quota %**.
+- **Q: I got `HTTP 409` when clicking Enroll Device, or `Local state check failed` / `Hook anomaly` alerts.**
+  - **`HTTP 409` on enroll**: Each `agy-join://v1/...` invitation is single-use. Refresh first to check if this PC actually enrolled; if not, ask your admin for a fresh invitation.
+  - **`Local state check failed`**: Check **Seats → Device details** for which device & version reported it. Reinstall the matching official ZIP (keep your data!), re-enable the plugin, then open **Sync & Safety → Verify & clear false-positive flag** and refresh quota. Never delete databases or keys to troubleshoot.
+  - **`Hook anomaly` spam or `Synced 0/N devices` stuck**: Both were fixed in **`v0.8.4`** (`A21` & `Q42`). Upgrade both the Hub and client plugins to `v0.8.4`.
+- **Q: How do I uninstall cleanly or erase my cloud data?**
+  - **Cloud self-erase**: In `Sync & Safety` (or via signed `DELETE /api/v1/agent/self-erase`), atomically delete your device's records from the Hub.
+  - **Windows uninstall**: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"` *(add `-PurgeData -PurgeCredentials` to remove local state & scoped `agy-family-control:*` keyring entries; never touches Antigravity's own login)*.
+  - **macOS / Linux uninstall**: `bash ./scripts/install.sh --uninstall` *(add `--purge-data` to wipe local plugin state)*.
+
+</details>
+
+> Need deeper diagnostics? See the full **[Troubleshooting & Incident History](./docs/07-问题记录与排查.md)**, **[Operations Manual](./docs/04-操作手册-功能介绍与已知限制.md)**, and **[Illustrated Member Guide PDF](./docs/guides/member-en.pdf)**.
+
+---
+
+## 6. Architecture, CLI & Developer Reference
+
+### 6.1 Transparency Matrix
+
+| Layer | How It Runs | Uses CDP? | Touches Shortcuts / OAuth? | Offline Behavior |
 | :--- | :--- | :---: | :---: | :--- |
-| **核心插件层**（MCP App「家庭配额控制」· Sidecar 侧栏 · 6 事件 Hooks · 本机只读接口 · 跨平台凭据库切号） | 标准用户态零提权，系统凭据库本地隔离备份多账号凭据（零明文落盘、零云端传输），事件驱动，按最近 30 分钟的对话判断在线状态 | **否（100% 零 CDP）** | **不改快捷方式；切号仅在进程退出后读写本机系统凭据库** | 可查看本机数据与本地切号。家庭同步、投票和聊天需要联网 |
-| **可选输入框浮窗增强层**（`sidecars/monitor/composer-hud-bridge.mjs`） | 仅被动读取已开启的本机 Antigravity 页面，邮箱前 3 位脱敏 | **是（仅本机回环页面）** | **否（绝不改快捷方式、不碰登录凭据与 Cookie）** | 面板内可随时开关，关闭后静默退回核心模式，零功能损失 |
+| **Core Plugin** (MCP App · Sidecar · 6 Hooks · Local LS RPC · OS-Keyring Switcher · CLI) | Standard user space (0 root/admin), event-driven; online status inferred from reported steps in last 30 min | **No (100% Zero-CDP)** | **Never modifies shortcuts; local switching swaps OS keyring only after process exit** | Local quotas, `/fc`, and local switching keep working; family sync/votes/chat require network |
+| **Optional Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to verified local loopback Antigravity workbench targets; prefix-3 masked emails | **Yes (loopback only)** | **No (never modifies shortcuts or reads cookies/OAuth)** | Toggle off anytime in `Sync & Safety`; zero core loss |
 
 <details>
-<summary>点击展开：系统架构图与 Monorepo 目录结构</summary>
+<summary><strong>Click to expand: System Architecture Diagram, Monorepo Map & Developer Commands</strong></summary>
 
 ```mermaid
 flowchart TB
-    subgraph LocalUser["Windows / macOS / Linux 标准用户态（零管理员权限 · 事件驱动）"]
-        subgraph AgyHost["Antigravity Desktop / IDE / CLI"]
-            LS["本机 Language Server（只读读取配额与付费积分）"]
-            Logs["本机日志与只读会话快照"]
-            NativeUI["原生面板 · MCP App 5 栏控制舱 · Sidecar 侧栏"]
-            OptHUD["可选增强 · 输入框配额浮窗（可随时关闭）"]
+    subgraph LocalUser["Windows / macOS / Linux User Space (Zero Admin · Event-Driven)"]
+        subgraph AgyHost["Antigravity Desktop / IDE / CLI (v2.38+ / v2.42+)"]
+            LS["Local Language Server (Read-Only Quotas & Paid Credits)"]
+            Logs["Local Logs & Read-Only Session Snapshots"]
+            NativeUI["Native Panels · MCP App 5-Tab Cockpit · Monitor Sidecar"]
+            OptHUD["Optional Layer · Composer Inline HUD (Toggleable)"]
         end
 
-        subgraph Plugin["agy-family-control 原生插件"]
-            Hooks["6 事件 Lifecycle Hooks + 0-Token /fc 指令 + 单对话去重"]
-            Core["核心引擎 (packages/core) · 账号隔离 · 6 档预警 · 燃速预测 · 自检 · 台账"]
-            Sidecar["Monitor Sidecar · 系统桌面通知与投票轻弹窗"]
-            Crypto["端到端加密与隐私过滤 · 系统凭据库 · 本地同步自查日志"]
-            MCP["本地 MCP Server (fc) · 模型工具与面板专用工具"]
+        subgraph Plugin["agy-family-control Native Plugin"]
+            Hooks["6 Lifecycle Hooks + 0-Token /fc + Per-Pool Guardrails"]
+            Core["Core Engine (packages/core) · Isolation · Elastic Quotas · Dedup · Doctor"]
+            Sidecar["Monitor Sidecar · OS Notifications & Vote Popups"]
+            Crypto["E2EE & 12-Category Denylist · OS Keyring · outbound-audit.jsonl"]
+            MCP["Local MCP Server (fc) · Model & App-Only Tools"]
         end
 
         LS <--> Core
@@ -267,154 +574,85 @@ flowchart TB
         Core --> Crypto
     end
 
-    subgraph BypassGate["公私账号隔离边界"]
-        Probe{"是否命中已绑定家庭席位？"}
-        Silent["个人号 / 未绑定单机 · 不执行家庭限流或家庭用量上报"]
+    subgraph BypassGate["Family / Personal Isolation Boundary"]
+        Probe{"Matches Enrolled Family Seat?"}
+        Silent["Personal / Local-Only Mode · 0 Family Sync Bytes"]
     end
 
     Crypto --> Probe
-    Probe -->|"未命中"| Silent
+    Probe -->|"No"| Silent
 
-    subgraph CloudHub["可选自托管中枢（Cloudflare Workers 免费层 / Docker / Node 22）"]
-        SubUI["Web 控制台 (agy.example.com) · 浏览器本地解密 · 严格同源 CSP"]
-        SubAPI["设备同步接口 (agy-api.example.com) · 设备签名校验 + 限流"]
-        DO["实时协同层 · 实时推送 · 180s 租约排麦 · 投票与群聊"]
-        DB[("Cloudflare D1 或 Node 22 SQLite · 零明文邮箱 · 零 IP")]
-        Notify["外部异步提醒 · 6 平台（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）"]
+    subgraph CloudHub["Optional Self-Hosted Hub (Cloudflare Workers Free Tier / Docker / Node 22)"]
+        SubUI["Web Console (agy.example.com) · In-Browser E2EE · Strict CSP"]
+        SubAPI["Agent Sync API (agy-api.example.com) · Ed25519 Signed + Rate-Limited"]
+        DO["Real-Time Coordinator · WebSocket / Refresh Jobs · 180s Leases · Votes & Chat"]
+        DB[("Cloudflare D1 or Node 22 SQLite · 0 Plaintext Emails · 0 IPs")]
+        Notify["Zero-PII External Alerts · 6 Channels (Telegram/Discord/Feishu/DingTalk/WeCom/Webhook)"]
     end
 
-    Probe -->|"命中家庭号"| SubAPI
+    Probe -->|"Yes"| SubAPI
     SubUI --> DO
     SubAPI --> DO
     DO <--> DB
     DO --> Notify
 ```
 
-| 路径 | 职责与产出 |
+| Path | Responsibility |
 | :--- | :--- |
-| `packages/core` | 核心运行时、端到端加密、多端只读校准、账号隔离、6 档预警与燃速预测、付费防误扣、台账与健康体检 |
-| `packages/hooks` → `dist/hooks/` | 6 事件原生 Hooks（`hook-runner.mjs`、`sync-detached.mjs`）、严格家庭号限定拦截、单对话去重与 0-Token `/fc` 指令 |
-| `packages/mcp-app` → `dist/mcp-app/` | 本地 MCP Server（`fc`）与零外链单文件 5 栏控制面板（`app.html`） |
-| `packages/cf-hub` | 自托管 Cloudflare Workers + Durable Objects + D1 服务端与云海星衡双主题 Web 控制台 |
-| `packages/server-node` | 零依赖 Node 22 `node:sqlite` + Docker 私有化服务端（无需 Cloudflare 账号） |
-| `packages/cli` | 零依赖跨平台统一 CLI（`status` / `doctor` / `join` / `deploy` / `open` / `host` / `install`） |
-| `sidecars/monitor` | 跨平台侧栏、原生系统通知、投票轻弹窗与可选输入框配额浮窗 |
-| `rules/` & `skills/` | 原生插件规则 `rules/AGENTS.md`、双语技能 `skills/family-control/SKILL.md` 与周报模板 |
-| `scripts/` | 完整性清单、版本同步、免编译安装脚本、Cloudflare 部署向导、备份校验与开源隐私门禁 |
+| `packages/core` | Core runtime, E2EE, multi-surface scanner (`7/3/5/5` dedup), OS-keyring switcher, elastic quotas, calibration, health doctor |
+| `packages/hooks` → `dist/hooks/` | 6 native Lifecycle Hooks (`hook-runner.mjs`, `sync-detached.mjs`), strict family-only guardrails, 0-token `/fc` |
+| `packages/mcp-app` → `dist/mcp-app/` | Local MCP server (`fc`) and zero-external-resource single-file 5-tab panel (`app.html`) |
+| `packages/cf-hub` | Cloudflare Workers + Durable Objects + D1 hub & Cloud & Tide dual-theme Web Console |
+| `packages/server-node` | Zero-dependency Node 22 `node:sqlite` + Docker self-hosted server (no Cloudflare account required) |
+| `packages/cli` | Cross-platform unified CLI (`status` / `doctor` / `join` / `deploy` / `open` / `host` / `install`) |
+| `sidecars/monitor` | Cross-platform monitor sidecar, native notifications, vote popups, and optional Composer HUD |
+| `rules/` & `skills/` | Installed plugin rule `rules/AGENTS.md` and bilingual skill `skills/family-control/SKILL.md` |
+| `scripts/` | Integrity manifest, version sync, release installers, Cloudflare wizard, backup verification, OSS privacy gate |
+
+**Unified CLI & Developer Build Commands:**
+
+```bash
+# Unified CLI
+node ./packages/cli/bin/agy-family-control.mjs status    # Quota mode, pool balances & sync health
+node ./packages/cli/bin/agy-family-control.mjs doctor    # Full environment & 13-file integrity check
+node ./packages/cli/bin/agy-family-control.mjs join "agy-join://v1/..."
+node ./packages/cli/bin/agy-family-control.mjs open      # Open current family Web Console
+
+# Build, typecheck, version check, test & OSS privacy gate
+pnpm install && pnpm build && pnpm typecheck && pnpm version:check && pnpm test && pnpm check:oss
+```
 
 </details>
 
 ---
 
-## 4. 快速安装（Windows / macOS / Linux）与自托管部署
+## 7. Documentation Index
 
-> **系统要求**：Windows 10/11、macOS 或 Linux；**Node.js `>= 22.5.0`**（推荐 Node 24 LTS：`winget install OpenJS.NodeJS.LTS` 或 `brew install node`）；Antigravity `2.38+`。
-
-### 4.1 方式一：免 Git / 免编译一键安装（推荐，附 SHA-256 与 SLSA 校验）
-
-**Windows（PowerShell）：**
-
-```powershell
-$base = "https://github.com/Cunningham520/agy-family-control/releases/latest/download"
-Invoke-WebRequest -Uri "$base/install-from-release.ps1" -OutFile .\install-from-release.ps1
-Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile .\SHA256SUMS.txt
-
-# 核对脚本哈希后自动下载校验并安装：
-(Get-FileHash -LiteralPath .\install-from-release.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
-Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
-
-# 如需在安装时暂存设备邀请，可改用以下命令。请将示例替换为本机邀请。
-# powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -JoinPackage "agy-join://v1/..." -Force
-```
-
-**macOS / Linux（Bash）：**
-
-```bash
-BASE="https://github.com/Cunningham520/agy-family-control/releases/latest/download"
-curl -fsSLO "$BASE/install.sh" && curl -fsSLO "$BASE/SHA256SUMS.txt"
-
-grep "install.sh" SHA256SUMS.txt && (sha256sum install.sh 2>/dev/null || shasum -a 256 install.sh)
-bash ./install.sh --from-release --force
-```
-
-**完整性**　已安装设备出现状态告警时，先按设备核对版本与校验时间，再在“绑定与安全”中重新核验。[排查步骤](./docs/07-问题记录与排查.md#已安装与本地状态校验)
-
-**Linux Remote-SSH**　远端显示待采样时，在远端运行 `/fc doctor`。若出现 `remote_ls_auth_missing`，请从已登录的窗口重连并核对宿主提供的连接。安装时找不到 SHA-256 条目，请核对安装脚本与清单是否配套。见[远端连接与安装校验](./docs/07-问题记录与排查.md#linux-remote-ssh-与安装校验)。
-
-### 4.2 聊天框 0-Token `/fc` 指令与统一 CLI
-
-安装后可直接在 Antigravity 对话框输入 `/fc`、`/fc status`、`/fc leases`、`/fc doctor`、`/fc open`、`/fc help`（消耗 **0 LLM Token**）；如需加入家庭组，打开右侧 **「家庭配额与护栏控制」** → **「绑定与安全」** 粘贴 `agy-join://v1/...` 与管理员另行告知的 **家庭共享口令** 即可。
-
-```bash
-node ./packages/cli/bin/agy-family-control.mjs status    # 查看配额模式、分池余量与后台同步状态
-node ./packages/cli/bin/agy-family-control.mjs doctor    # 环境体检与插件文件完整性校验
-node ./packages/cli/bin/agy-family-control.mjs join "agy-join://v1/..."
-node ./packages/cli/bin/agy-family-control.mjs open      # 打开当前家庭 Web 管理后台
-```
-
-### 4.3 方式二：开发者源码构建与卸载
-
-```bash
-pnpm install && pnpm build && pnpm typecheck && pnpm version:check && pnpm test && pnpm check:oss
-```
-
-```powershell
-# Windows 本机安装 / 卸载（加 -PurgeData -PurgeCredentials 彻底清理状态与密钥）
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
-# 仅在需要卸载时单独执行
-# powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
-```
-
-```bash
-# macOS / Linux 本机安装 / 卸载
-bash ./scripts/install.sh --force
-# 如需卸载并保留本地数据，单独执行下一行
-# bash ./scripts/install.sh --uninstall
-```
-
-### 4.4 云端与本地自托管部署（Cloudflare Workers / `workers.dev` / Docker / Node 22）
-
-单机可查看本地数据。正式安装版会检查 GitHub 更新。家庭同步支持以下三种自托管方式。
-
-1. **Cloudflare Workers + D1 + Durable Objects（双子域）**：
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
-   ```
-2. **Cloudflare 免域名轻量版（`*.workers.dev`）**：复制 `packages/cf-hub/wrangler.workers-dev.jsonc.example` 为本地 `packages/cf-hub/wrangler.jsonc` 部署即可。
-3. **Docker / Node 22 SQLite 自托管（无需 Cloudflare 账号）**：
-   ```bash
-   docker compose up -d --build
-   ```
-
----
-
-## 5. 文档索引
-
-| 文档 | 内容说明 |
+| Document | Description |
 | :--- | :--- |
-| [README.en.md](./README.en.md) | English README & full English `v0.7.1` screenshot showcase（英文版文档与截图） |
-| [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | 完整用户操作手册、分步上手指南、排障速查与已知限制说明 |
-| [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | 切号隔离、多家庭只读授权查询与设备回执说明 |
-| [docs/06-ui.md](./docs/06-ui.md) | 云海星衡（Cloud & Tide）界面设计规范与校验说明 |
-| [docs/lan-http.md](./docs/lan-http.md) | 可选局域网直连 HTTP（仅限隔离测试网）部署、授权与撤销说明 |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整版本更新记录 |
-| [PRIVACY.md](./PRIVACY.md) | 隐私边界、零隐私外泄清单与退出清除机制说明 |
-| [SECURITY.md](./SECURITY.md) | 安全架构、漏洞披露与构建校验说明 |
-| [维护接续说明](./AI-MAINTENANCE.md) | 源码、文档、验收与持续记录的对应关系 |
-| [CONTRIBUTING.md](./CONTRIBUTING.md) | 开发者贡献指南与质量门禁 |
+| [README.zh-CN.md](./README.zh-CN.md) | Complete Simplified Chinese documentation & full Chinese `v0.8.4` screenshot gallery (简体中文完整文档) |
+| [docs/guides/member-en.pdf](./docs/guides/member-en.pdf) · [member-zh-CN.pdf](./docs/guides/member-zh-CN.pdf) | Illustrated member onboarding guides (PDF · EN & ZH; full Admin Handbook is available after admin sign-in on your dashboard) |
+| [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | Detailed operations manual, upgrade procedures & known limits (ZH) |
+| [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | Cross-OS account switching, multi-family read-only views & Node remote refresh (ZH) |
+| [docs/07-问题记录与排查.md](./docs/07-问题记录与排查.md) | Full troubleshooting index & incident verification history (`v0.7.6`–`v0.8.4`, ZH) |
+| [docs/lan-http.md](./docs/lan-http.md) | Optional direct LAN HTTP deployment & revocation guide (isolated test networks only, EN + ZH) |
+| [docs/06-ui.md](./docs/06-ui.md) | Cloud & Tide UI specification & responsive build checks (ZH) |
+| [CHANGELOG.md](./CHANGELOG.md) | Full semantic version release history |
+| [PRIVACY.md](./PRIVACY.md) | Zero-Knowledge Privacy Whitepaper, 12-category denylist & self-erase specification |
+| [SECURITY.md](./SECURITY.md) | Threat model, 6-layer anti-tamper architecture, SLSA provenance & private disclosure |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor workflow & CI verification gates |
 
 ---
 
-## 6. 合规红线与免责声明
+## 8. Compliance Redlines & Disclaimer
 
-> **代码级零触碰合规红线**
-> 1. 永不提取、导出、跨机分发或云端托管 Google OAuth Token、Refresh Token 或浏览器 Cookie。
-> 2. 绝不搭建反代网关、商业拼车号池或无人值守多号轮换调度。
-> 3. 绝不改写 Antigravity 内部 SQLite 会话数据库。
-> 4. 绝不实现定时发空消息抢跑 5 小时重置窗（`auto wakeup`）。
-> 5. 绝不远程强杀他人正在运行的会话，绝不擅自自动降档用户选择的模型。
+> **Code-Level Zero-Touch Compliance Redlines**
+> 1. Never extracts, exports, distributes across machines, or cloud-hosts Google OAuth Tokens, Refresh Tokens, or browser cookies.
+> 2. Never builds reverse-proxy gateways, commercial account-sharing pools, or unattended multi-account rotation schedulers.
+> 3. Never mutates Antigravity's internal SQLite conversation databases.
+> 4. Never implements scheduled empty-message auto-wakeup pings to game 5-hour resets.
+> 5. Never remotely kills another member's active conversation and never automatically downgrades your chosen model.
 
-- 本项目为社区独立开源作品（MIT 协议），与 Google LLC 或 Cloudflare, Inc. 无隶属或背书关系。
-- 适用于 Google 官方允许的家庭组（最多 6 名成员，各自使用独立家庭邮箱；不支持多人共用同一邮箱）。
-- 面板中的等效费用、缓存节省、耗尽预测与重置估算仅供参考，不代表官方计费账单。
+- Community-built independent open-source project under the **MIT License**, not affiliated with or endorsed by Google LLC or Cloudflare, Inc.
+- Intended strictly for legitimate Google One family groups (up to 6 members, each with their own independent Google email; sharing one email across multiple people is not supported).
+- Equivalent cost estimates, cache savings, depletion ETAs, and reset projections are advisory estimates only and do not represent official billing statements.
