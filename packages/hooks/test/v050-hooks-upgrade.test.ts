@@ -9,7 +9,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -603,4 +603,22 @@ test("Hook retries enrollment rotation once and ignores a late report only after
     env:{AGY_FC_SYNC_REASON:"state_tamper_violation"},
   });
   assert.equal(result.status,"violation_skipped");
+});
+
+test("Hook fast seal verification tolerates inflated statSync sizes when fstatSync reflects actual 65-byte local-seal.key", async t => {
+  const dir = makeTempDir("agy-fc-hook-dlp-header-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const key = Buffer.alloc(32, 0x5c);
+  writeLocalSealKeySync(dir, key);
+  const snapshot = makeSignedSnapshot(key, { identityGeneration: 1 });
+
+  const realStatSync = fs.statSync.bind(fs);
+  mock.method(fs, "statSync", ((p: fs.PathLike, opts?: fs.StatOptions) => {
+    const st = realStatSync(p, opts as never) as fs.Stats;
+    return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: Number(st.size) + 4096 });
+  }) as typeof fs.statSync);
+  t.after(() => mock.restoreAll());
+
+  assert.deepEqual(verifyQuotaStateSealFast(snapshot, dir), { valid: true, detailCode: null });
 });

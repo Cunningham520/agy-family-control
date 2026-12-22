@@ -18,6 +18,7 @@ import {
   auditedFetch,
   ProxyAuthenticationError,
   atomicWriteFileSync,
+  readBoundedUtf8FileSync,
   readLocalAccountProfiles,
   switchLocalAccount,
   assertZeroForbiddenOutboundData,
@@ -2920,14 +2921,11 @@ export function isSidecarHeartbeatFreshForOwnership(
 ): boolean {
   try {
     const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
-    if (!fs.existsSync(hbPath)) {
+    const content = readBoundedUtf8FileSync(hbPath, 16 * 1024);
+    if (content === null) {
       return false;
     }
-    const st = fs.statSync(hbPath);
-    if (!st.isFile() || st.size > 16 * 1024) {
-      return false;
-    }
-    const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<string, unknown> | null;
+    const parsed = JSON.parse(content) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }

@@ -189,6 +189,37 @@ export function safeCopyFileSync(srcPath: string, destPath: string): void {
 }
 
 /**
+ * Reads a small UTF-8 control/state file using an opened descriptor (`fstatSync(fd)`)
+ * instead of path-based `statSync(path)`, avoiding Windows transparent-encryption / DLP
+ * filter header offsets on `statSync().size` and preventing path-swap TOCTOU races.
+ */
+export function readBoundedUtf8FileSync(
+  filePath: string,
+  maxBytes: number,
+  retryDelaysMs: readonly number[] = [],
+): string | null {
+  try {
+    const readOnce = (): string | null => {
+      const fd = fs.openSync(filePath, "r");
+      try {
+        const st = fs.fstatSync(fd);
+        if (!st.isFile() || st.size > maxBytes) {
+          return null;
+        }
+        return fs.readFileSync(fd, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    return retryDelaysMs.length > 0
+      ? withWindowsFsRetrySync(readOnce, retryDelaysMs)
+      : readOnce();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Primitive-based recursive removal (`readdirSync` + `unlinkSync` + `rmdirSync`) avoiding
  * Node 24 non-ASCII `%USERPROFILE%` `fs.rmSync(..., { recursive: true })` encoding issues (`audit/02` §1.5).
  */

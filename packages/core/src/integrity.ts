@@ -25,7 +25,13 @@ import {
   type LocalConfig,
   type QuotaStateSnapshot,
 } from "./schemas.ts";
-import { atomicWriteFileSync, withWindowsFsRetry, withWindowsFsRetrySync } from "./win32-fs-safe.ts";
+import {
+  atomicWriteFileSync,
+  readBoundedUtf8FileSync,
+  WIN32_FS_RETRY_DELAYS_MS,
+  withWindowsFsRetry,
+  withWindowsFsRetrySync,
+} from "./win32-fs-safe.ts";
 
 export const CORE_CLIENT_VERSION = "0.8.5";
 
@@ -322,17 +328,16 @@ export function writeLocalSealKeySync(
 // size or mtime. Never cache them or return a shared mutable Buffer.
 export function readLocalSealKeySync(pluginDataDir: string): Buffer | null {
   const keyPath = resolveLocalSealKeyPath(pluginDataDir);
-  try {
-    const read = () => {
-      const st = fs.statSync(keyPath);
-      if (!st.isFile() || st.size > 256) return null;
-      return fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
-    };
-    const raw = process.platform === "win32" ? withWindowsFsRetrySync(read, [5, 10]) : read();
-    return raw && /^[0-9a-f]{64}$/.test(raw) ? Buffer.from(raw, "hex") : null;
-  } catch {
+  const content = readBoundedUtf8FileSync(
+    keyPath,
+    256,
+    process.platform === "win32" ? [5, 10] : [],
+  );
+  if (content === null) {
     return null;
   }
+  const raw = content.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(raw) ? Buffer.from(raw, "hex") : null;
 }
 
 /**
@@ -475,14 +480,11 @@ export function resolveTamperStatePath(pluginDataDir: string): string {
 export function readLocalTamperStateSync(pluginDataDir: string): LocalTamperState {
   const filePath = resolveTamperStatePath(pluginDataDir);
   try {
-    if (!fs.existsSync(filePath)) {
+    const content = readBoundedUtf8FileSync(filePath, 16 * 1024);
+    if (content === null) {
       return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > 16 * 1024) {
-      return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
-    }
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
+    const parsed = JSON.parse(content) as Record<
       string,
       unknown
     > | null;
@@ -560,14 +562,11 @@ export function readHookHeartbeatSync(
 ): PersistedHookHeartbeat | null {
   const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
   try {
-    if (!fs.existsSync(hbPath)) {
+    const content = readBoundedUtf8FileSync(hbPath, 16 * 1024);
+    if (content === null) {
       return null;
     }
-    const st = fs.statSync(hbPath);
-    if (!st.isFile() || st.size > 16 * 1024) {
-      return null;
-    }
-    const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<
+    const parsed = JSON.parse(content) as Record<
       string,
       unknown
     > | null;
@@ -675,12 +674,13 @@ export function readUpdateTransactionStateSync(
 ): PersistedUpdateState | null {
   const filePath = resolveUpdateStatePath(pluginDataDir);
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > 64 * 1024) return null;
-    const raw = JSON.parse(
-      withWindowsFsRetrySync(() => fs.readFileSync(filePath, "utf8")),
-    ) as unknown;
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      64 * 1024,
+      process.platform === "win32" ? WIN32_FS_RETRY_DELAYS_MS : [],
+    );
+    if (content === null) return null;
+    const raw = JSON.parse(content) as unknown;
     const parsed = PersistedUpdateStateSchema.safeParse(raw);
     if (!parsed.success) return null;
     const data = parsed.data;

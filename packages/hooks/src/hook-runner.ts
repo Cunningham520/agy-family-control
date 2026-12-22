@@ -65,6 +65,7 @@ import type {
 } from "@agy-family-control/core/src/schemas.ts";
 import {
   atomicWriteFileSync,
+  readBoundedUtf8FileSync,
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
@@ -357,14 +358,11 @@ export function isSidecarHeartbeatFresh(
 ): boolean {
   try {
     const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
-    if (!fs.existsSync(hbPath)) {
+    const content = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    if (content === null) {
       return false;
     }
-    const st = fs.statSync(hbPath);
-    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
-      return false;
-    }
-    const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<string, unknown> | null;
+    const parsed = JSON.parse(content) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }
@@ -400,17 +398,19 @@ export function isSidecarHeartbeatFresh(
 // Re-read this small key on every check, including after a same-size replacement.
 function readLocalSealKeyFastSync(pluginDataDir: string): Buffer | null {
   const keyPath = path.join(pluginDataDir, LOCAL_SEAL_KEY_FILENAME);
-  try {
-    const st = fs.statSync(keyPath);
-    if (!st.isFile() || st.size > 256) return null;
-    const raw = fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(raw)) {
-      return null;
-    }
-    return Buffer.from(raw, "hex");
-  } catch {
+  const content = readBoundedUtf8FileSync(
+    keyPath,
+    256,
+    process.platform === "win32" ? [5, 10] : [],
+  );
+  if (content === null) {
     return null;
   }
+  const raw = content.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(raw)) {
+    return null;
+  }
+  return Buffer.from(raw, "hex");
 }
 
 function readLocalTamperCountFastSync(pluginDataDir: string): {
@@ -420,14 +420,11 @@ function readLocalTamperCountFastSync(pluginDataDir: string): {
 } {
   const filePath = path.join(pluginDataDir, TAMPER_STATE_FILENAME);
   try {
-    if (!fs.existsSync(filePath)) {
+    const content = readBoundedUtf8FileSync(filePath, 16 * 1024);
+    if (content === null) {
       return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > 16 * 1024) {
-      return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
-    }
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
+    const parsed = JSON.parse(content) as Record<
       string,
       unknown
     > | null;
@@ -516,16 +513,14 @@ function hasCompletedSealMigration(pluginDataDir: string): boolean {
   }
   const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
   try {
-    if (fs.existsSync(hbPath)) {
-      const st = fs.statSync(hbPath);
-      if (st.isFile() && st.size <= MAX_HEARTBEAT_FILE_BYTES) {
-        const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<
-          string,
-          unknown
-        > | null;
-        if (parsed && typeof parsed.sealMac === "string" && /^[0-9a-f]{64}$/.test(parsed.sealMac)) {
-          return true;
-        }
+    const content = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    if (content !== null) {
+      const parsed = JSON.parse(content) as Record<
+        string,
+        unknown
+      > | null;
+      if (parsed && typeof parsed.sealMac === "string" && /^[0-9a-f]{64}$/.test(parsed.sealMac)) {
+        return true;
       }
     }
   } catch {
@@ -636,52 +631,50 @@ function recordHookHeartbeatBestEffort(
     let prevSeq = 0;
     let previousWasTurnStart = false;
     let prevLastTriggeredAtMs: number | null = null;
-    if (fs.existsSync(hbPath)) {
+    const prevContent = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    if (prevContent !== null) {
       try {
-        const st = fs.statSync(hbPath);
-        if (st.isFile() && st.size <= MAX_HEARTBEAT_FILE_BYTES) {
-          const prev = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<
-            string,
-            unknown
-          > | null;
-          if (prev && typeof prev === "object" && !Array.isArray(prev)) {
-            const rawSeq =
-              typeof prev.hookSeq === "number" &&
-              Number.isSafeInteger(prev.hookSeq) &&
-              prev.hookSeq >= 0 && prev.hookSeq < Number.MAX_SAFE_INTEGER
-                ? prev.hookSeq
-                : 0;
-            const rawTs =
-              typeof prev.lastTriggeredAtMs === "number" &&
-              Number.isFinite(prev.lastTriggeredAtMs)
-                ? prev.lastTriggeredAtMs
-                : null;
-            previousWasTurnStart = prev.lastEvent === "PreInvocation" && prev.version === HOOK_CLIENT_VERSION;
-            prevLastTriggeredAtMs = sealKey && !prev.sealMac ? null : rawTs;
-            if (sealKey && typeof prev.sealMac === "string") {
-              const validPrev = verifyStateSealMac(
-                sealKey,
-                "hook-heartbeat",
-                extractHookHeartbeatSecurityFields({
-                  version:
-                    typeof prev.version === "string"
-                      ? prev.version
-                      : HOOK_CLIENT_VERSION,
-                  hookSeq: rawSeq,
-                  lastTriggeredAtMs: rawTs ?? 0,
-                  lastEvent:
-                    typeof prev.lastEvent === "string" ? prev.lastEvent : "",
-                }),
-                prev.sealMac,
-              );
-              if (!validPrev) {
-                // Old enrollment keys can leave a stale heartbeat. Never trust its
-                // timestamp to suppress this write. Liveness is checked independently by the hub.
-                prevLastTriggeredAtMs = null;
-              }
+        const prev = JSON.parse(prevContent) as Record<
+          string,
+          unknown
+        > | null;
+        if (prev && typeof prev === "object" && !Array.isArray(prev)) {
+          const rawSeq =
+            typeof prev.hookSeq === "number" &&
+            Number.isSafeInteger(prev.hookSeq) &&
+            prev.hookSeq >= 0 && prev.hookSeq < Number.MAX_SAFE_INTEGER
+              ? prev.hookSeq
+              : 0;
+          const rawTs =
+            typeof prev.lastTriggeredAtMs === "number" &&
+            Number.isFinite(prev.lastTriggeredAtMs)
+              ? prev.lastTriggeredAtMs
+              : null;
+          previousWasTurnStart = prev.lastEvent === "PreInvocation" && prev.version === HOOK_CLIENT_VERSION;
+          prevLastTriggeredAtMs = sealKey && !prev.sealMac ? null : rawTs;
+          if (sealKey && typeof prev.sealMac === "string") {
+            const validPrev = verifyStateSealMac(
+              sealKey,
+              "hook-heartbeat",
+              extractHookHeartbeatSecurityFields({
+                version:
+                  typeof prev.version === "string"
+                    ? prev.version
+                    : HOOK_CLIENT_VERSION,
+                hookSeq: rawSeq,
+                lastTriggeredAtMs: rawTs ?? 0,
+                lastEvent:
+                  typeof prev.lastEvent === "string" ? prev.lastEvent : "",
+              }),
+              prev.sealMac,
+            );
+            if (!validPrev) {
+              // Old enrollment keys can leave a stale heartbeat. Never trust its
+              // timestamp to suppress this write. Liveness is checked independently by the hub.
+              prevLastTriggeredAtMs = null;
             }
-            prevSeq = rawSeq;
           }
+          prevSeq = rawSeq;
         }
       } catch {
         // Ignore corrupt previous heartbeat
@@ -742,14 +735,11 @@ function readLocalActiveLease(
 ): LocalActiveLeaseState | null {
   try {
     const filePath = resolveActiveLeaseFilePath(pluginDataDir);
-    if (!fs.existsSync(filePath)) {
+    const content = readBoundedUtf8FileSync(filePath, MAX_HEARTBEAT_FILE_BYTES);
+    if (content === null) {
       return null;
     }
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
-      return null;
-    }
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
+    const parsed = JSON.parse(content) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
@@ -1904,11 +1894,11 @@ function readLocalEnrollmentSummaryFast(pluginDataDir: string): {
     if (!fs.existsSync(cfgPath)) {
       return { hasConfigFile: false, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
     }
-    const st = fs.statSync(cfgPath);
-    if (!st.isFile() || st.size > 64 * 1024) {
+    const content = readBoundedUtf8FileSync(cfgPath, 64 * 1024);
+    if (content === null) {
       return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
     }
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown> | null;
+    const parsed = JSON.parse(content) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
     }

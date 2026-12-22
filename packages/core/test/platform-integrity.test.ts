@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,8 +7,9 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import {
   computeClientBuildHashFromMap, TRACKED_INTEGRITY_FILES, verifyPluginIntegrity,
-  readLocalSealKeySync, resolveCanonicalPluginDataDir, FamilyControlRuntime,
-  InMemoryVaultProvider, ensureLocalSealKeySync, extractQuotaStateSecurityFields, verifyStateSealMac,
+  readBoundedUtf8FileSync, readLocalSealKeySync, readLocalTamperStateSync,
+  resolveCanonicalPluginDataDir, FamilyControlRuntime, InMemoryVaultProvider,
+  ensureLocalSealKeySync, extractQuotaStateSecurityFields, verifyStateSealMac,
 } from "../src/index.ts";
 
 for (const platform of ["linux","darwin","win32"] as const) {
@@ -88,4 +89,30 @@ test("concurrent local-only workers share one seal key and a build check never r
   fs.writeFileSync(keyPath,"aa".repeat(32)+"\n");
   fs.utimesSync(keyPath,stamp,stamp);
   assert.ok(readLocalSealKeySync(dir)?.equals(Buffer.alloc(32,0xaa)));
+});
+
+test("readLocalSealKeySync and readLocalTamperStateSync ignore inflated statSync filter headers and still enforce fstatSync size caps", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-dlp-header-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const expectedKey = Buffer.alloc(32, 0xab);
+  const keyPath = path.join(dir, "local-seal.key");
+  fs.writeFileSync(keyPath, expectedKey.toString("hex") + "\n", "utf8");
+
+  const tamperPath = path.join(dir, "tamper-state.json");
+  fs.writeFileSync(tamperPath, JSON.stringify({ stateTamperCount: 3, lastTamperAtMs: 123456, lastDetailCode: null }), "utf8");
+
+  const realStatSync = fs.statSync.bind(fs);
+  mock.method(fs, "statSync", ((p: fs.PathLike, opts?: fs.StatOptions) => {
+    const st = realStatSync(p, opts as never) as fs.Stats;
+    return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: Number(st.size) + 4096 });
+  }) as typeof fs.statSync);
+  t.after(() => mock.restoreAll());
+
+  assert.ok(readLocalSealKeySync(dir)?.equals(expectedKey));
+  assert.equal(readLocalTamperStateSync(dir).stateTamperCount, 3);
+
+  const oversizedPath = path.join(dir, "oversized.txt");
+  fs.writeFileSync(oversizedPath, "x".repeat(300), "utf8");
+  assert.equal(readBoundedUtf8FileSync(oversizedPath, 256), null);
 });
