@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.6] - 2026-12-23
+
+### Fixed (Cross-OS Transparent Encryption / DLP Filter-Driver Compatibility & Bounded State Read Hardening — GitHub PR #4)
+- **Eliminated `local_seal_key_missing` False Alarms & Bounded State File Read Failures on Transparent Encryption / DLP Hosts (`Windows` / `Linux` / `macOS`, `U29`, [#4](https://github.com/Cunningham520/agy-family-control/pull/4), thanks `@JunZengz`)**:
+  - Added descriptor-based bounded UTF-8 file readers (`readBoundedUtf8FileSync`, `readBoundedUtf8FileWithMetaSync`, async `readBoundedUtf8File`, and `hasSubstantialDecodedBytesSync`) in `packages/core/src/win32-fs-safe.ts`. Instead of checking path-based `fs.statSync(path).size > maxBytes` (which includes `+4096`-byte transparent-encryption / DLP minifilter headers on corporate Windows hosts and FUSE/eCryptfs layers, e.g., reporting `4161 > 256` for a `65`-byte `local-seal.key`), state reads now open the file descriptor with `O_RDONLY | O_NONBLOCK` on POSIX plus device/named-pipe path guards (`isBlockedWindowsSpecialPath`) on Windows, validate `fstatSync(fd).isFile()`, and enforce `maxBytes` strictly on **actual decoded bytes read** (`EINTR`-safe bounded `readSync` / `fh.read` capped at `maxBytes + 1`, chunked above `64 KiB` to avoid multi-MiB heap spikes, and tolerant of drivers that retain headers on both `statSync` and `fstatSync` until read).
+  - Extended bounded fd-based reads and `[5, 10]ms` Windows transient sharing-violation retry across all client state, identity, keyring-profile, lock, and heartbeat readers: `packages/core/src/integrity.ts` (`readLocalSealKeySync`, `readLocalTamperStateSync`, `readHookHeartbeatSync`, `readUpdateTransactionStateSync`, `sealUnsignedLegacyStateFilesSync`), `packages/core/src/app-storage-fast.ts` (`readActiveIdentityFastSync`, `readAppStorageAccountInfoFastSync`), `packages/core/src/account-profiles.ts`, `packages/core/src/local-account-switcher.ts`, `packages/core/src/ls-client.ts` (`isPresenceLockAlive` fixing `<= 4096` PID lock detection under `+4096` DLP headers, `hub_*.json` discovery, `members.json`, Linux `remote-ls.json`), `packages/hooks/src/hook-runner.ts` (including async `defaultReadStateFileAsync` and `readNotifiedStore`), `packages/hooks/src/sync-detached.ts`, `packages/mcp-app/src/server.ts`, `sidecars/monitor/composer-hud-bridge.mjs` & `main.mjs`, and `packages/cli`.
+- **DLP-Safe Incremental JSONL Transcript Checkpoints & Safety Log Cursors (`Windows` / `Linux` / `macOS`, `U29`)**:
+  - Added non-destructive `logical_eof` tracking and 1-byte decoded EOF / truncation probes in `packages/core/src/transcript-scanner.ts` (`scanner_checkpoints`) so `+4096` `statSync().size` filter headers no longer break O(1) historical `.jsonl` checkpoint skipping, falsely trigger `tailCapped` (`scan_incomplete = 1`) near `maxTailBytes`, or mask `>4 KiB` prefix truncations.
+  - Updated `parseSafetyClassifierLogs` (`packages/core/src/safety-logs.ts`) to inspect opened descriptors and advance cursors by actual decoded bytes read rather than path-based `statSync().size`, preventing post-EOF seeks from dropping incremental `429` / classifier lines.
+- **Transient Windows Lock Protection & Salvage Seal Continuity in `loadOrCreateConfig()` (`U29`)**:
+  - Hardened `FamilyControlRuntime.loadOrCreateConfig()` and `readStoredSnapshot()` (`packages/core/src/runtime.ts`) with Windows retry backoff so transient `EBUSY` / `EPERM` locks from Windows Defender, DLP minifilters, or concurrent atomic renames never trigger corrupt-config salvage or replace an enrolled `deviceId` / `familyId`, and ensured salvaged configs are automatically HMAC-sealed when `local-seal.key` is present.
+
+### Compatibility
+- Zero new Hub database migrations (reuses `v0.8.2` migration `0008`; client `state.sqlite` adds nullable `logical_eof` automatically on startup); 100% wire-compatible with `v0.8.2`–`v0.8.5` Hubs and clients.
+
+---
+
 ## [0.8.5] - 2026-12-21
 
 ### Fixed (Cross-OS HUD Lock Anti-PID-Reuse & Transactional One-Click Updater — GitHub Issue #3)

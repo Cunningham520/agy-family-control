@@ -32,6 +32,11 @@ import type {
   LocalQuotaBucketState,
 } from "./schemas.ts";
 import { readConversationSummariesIndex } from "./sqlite-calibrator.ts";
+import {
+  defaultFastStateRetryDelays,
+  readBoundedUtf8FileSync,
+  readBoundedUtf8FileWithMetaSync,
+} from "./win32-fs-safe.ts";
 
 export type { AppStorageAccountInfo, AppStorageSurface };
 
@@ -351,8 +356,16 @@ function remoteLsHandoff(env: NodeJS.ProcessEnv): LocalLsConnection | null | und
     if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o077) || !entry.isFile()) return null;
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.uid !== uid || (st.mode & 0o077) || st.nlink !== 1 || st.size > 8192) return null;
-    const { pid, address, csrfToken, expiresAtMs, lsVersion } = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (!st.isFile() || st.uid !== uid || (st.mode & 0o077) || st.nlink !== 1) return null;
+    const rawBuf = Buffer.allocUnsafe(8193);
+    let rawLen = 0;
+    while (rawLen <= 8192) {
+      const n = fs.readSync(fd, rawBuf, rawLen, 8193 - rawLen, null);
+      if (n === 0) break;
+      rawLen += n;
+    }
+    if (rawLen > 8192) return null;
+    const { pid, address, csrfToken, expiresAtMs, lsVersion } = JSON.parse(rawBuf.subarray(0, rawLen).toString("utf8"));
     const now = Date.now();
     if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now || expiresAtMs > now + 3600000 ||
         typeof address !== "string" || typeof csrfToken !== "string" || !/^[!-~]{1,4096}$/.test(csrfToken) ||
@@ -425,7 +438,7 @@ export async function discoverLocalLanguageServer(
         if (!file.isFile() || !/^hub_\d+\.json$/i.test(file.name)) continue;
         const fullPath = path.join(daemonDir, file.name);
         const stat = fs.statSync(fullPath);
-        if (stat.size > 65536 || (process.getuid && stat.uid !== process.getuid())) continue;
+        if (process.getuid && stat.uid !== process.getuid()) continue;
         hubFiles.push({fullPath,mtimeMs:stat.mtimeMs});
       }
     } catch { /* not every host has each directory */ }
@@ -434,7 +447,13 @@ export async function discoverLocalLanguageServer(
 
   for (const hf of hubFiles) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(hf.fullPath, "utf8")) as {
+      const content = readBoundedUtf8FileSync(
+        hf.fullPath,
+        65536,
+        defaultFastStateRetryDelays(),
+      );
+      if (content === null) continue;
+      const parsed = JSON.parse(content) as {
         pid?: number;
         httpPort?: number;
         httpsPort?: number;
@@ -1444,15 +1463,19 @@ function scanSwarmMembersJsonFiles(
         "swarm",
         "members.json",
       );
-      if (!fs.existsSync(membersPath)) {
-        continue;
-      }
       try {
-        const membersStat = fs.statSync(membersPath);
-        if (membersStat.mtimeMs > ent.mtimeMs) {
-          parentMtimeById.set(rootConvId, membersStat.mtimeMs);
+        const membersRead = readBoundedUtf8FileWithMetaSync(
+          membersPath,
+          512 * 1024,
+          defaultFastStateRetryDelays(),
+        );
+        if (!membersRead) {
+          continue;
         }
-        const parsed = JSON.parse(fs.readFileSync(membersPath, "utf8")) as
+        if (membersRead.mtimeMs > ent.mtimeMs) {
+          parentMtimeById.set(rootConvId, membersRead.mtimeMs);
+        }
+        const parsed = JSON.parse(membersRead.content) as
           | Array<{ conversationId?: string; sessionId?: string; id?: string }>
           | {
               members?: Array<{
@@ -1482,26 +1505,31 @@ function scanSwarmMembersJsonFiles(
 
 function isPresenceLockAlive(lockPath: string, fileName: string): boolean {
   try {
-    const stat = fs.statSync(lockPath);
+    // Use bounded fd-based read instead of `statSync(lockPath).size <= 4096`:
+    // on Windows DLP hosts (`+4096` filter header), a 6-byte live PID lock reports `stat.size = 4102`,
+    // while a 0-byte leftover `<uuid>.lock` reports `stat.size = 4096`!
+    const raw = readBoundedUtf8FileSync(
+      lockPath,
+      4096,
+      defaultFastStateRetryDelays(),
+    );
     // v0.5.0: Antigravity leaves 0-byte `<uuid>.lock` files behind after closing conversations.
-    // NEVER use a 24h mtime fallback; require an explicit live PID!
-    if (stat.size === 0) {
+    // NEVER use a 24h mtime fallback; require an explicit live PID from non-empty decoded lock content!
+    if (raw === null || raw.length === 0) {
       return false;
     }
     let pid: number | null = null;
-    if (stat.size > 0 && stat.size <= 4096) {
-      const content = fs.readFileSync(lockPath, "utf8").trim();
-      if (/^\d{1,10}$/.test(content)) {
-        pid = Number.parseInt(content, 10);
-      } else if (content.startsWith("{")) {
-        try {
-          const obj = JSON.parse(content) as { pid?: unknown };
-          if (typeof obj.pid === "number" && Number.isInteger(obj.pid) && obj.pid > 0) {
-            pid = obj.pid;
-          }
-        } catch {
-          // Ignore non-JSON lock payload
+    const content = raw.trim();
+    if (/^\d{1,10}$/.test(content)) {
+      pid = Number.parseInt(content, 10);
+    } else if (content.startsWith("{")) {
+      try {
+        const obj = JSON.parse(content) as { pid?: unknown };
+        if (typeof obj.pid === "number" && Number.isInteger(obj.pid) && obj.pid > 0) {
+          pid = obj.pid;
         }
+      } catch {
+        // Ignore non-JSON lock payload
       }
     }
     if (pid === null) {

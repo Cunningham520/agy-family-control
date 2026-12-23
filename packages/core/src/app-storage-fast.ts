@@ -12,6 +12,11 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  defaultFastStateRetryDelays,
+  readBoundedUtf8FileSync,
+  readBoundedUtf8FileWithMetaSync,
+} from "./win32-fs-safe.ts";
 
 export type AppStorageSurface = "desktop" | "ide" | "cli";
 
@@ -385,11 +390,15 @@ export function readAppStorageAccountInfoFastSync(
 
   let desktopFp: string | null = null;
   let desktopMtimeMs: number | null = null;
-  if (fs.existsSync(storagePath)) {
+  const desktopRead = readBoundedUtf8FileWithMetaSync(
+    storagePath,
+    4 * 1024 * 1024,
+    defaultFastStateRetryDelays(),
+  );
+  if (desktopRead !== null) {
     try {
-      const stat = fs.statSync(storagePath);
-      desktopMtimeMs = Number.isFinite(stat.mtimeMs) ? Math.trunc(stat.mtimeMs) : null;
-      const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
+      desktopMtimeMs = desktopRead.mtimeMs;
+      const parsed = JSON.parse(desktopRead.content.replace(/^\uFEFF/, "")) as Record<
         string,
         unknown
       >;
@@ -489,14 +498,15 @@ export function readActiveIdentityFastSync(
 ): { identity: FastActiveIdentitySnapshot | null; tampered: boolean } {
   try {
     const filePath = path.join(pluginDataDir, ACTIVE_IDENTITY_FILE);
-    if (!fs.existsSync(filePath)) {
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      MAX_ACTIVE_IDENTITY_BYTES,
+      defaultFastStateRetryDelays(),
+    );
+    if (content === null) {
       return { identity: null, tampered: false };
     }
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > MAX_ACTIVE_IDENTITY_BYTES) {
-      return { identity: null, tampered: false };
-    }
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
+    const parsed = JSON.parse(content) as Record<
       string,
       unknown
     > | null;

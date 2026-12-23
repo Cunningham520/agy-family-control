@@ -18,7 +18,7 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
@@ -2602,10 +2602,24 @@ export function startComposerHudBridge({
 
   function fileHasSubstantialBytes(filePath) {
     if (!filePath) return false;
+    let fd;
     try {
-      return statSync(filePath).size > 32;
+      fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+      if (!fstatSync(fd).isFile()) return false;
+      const buf = Buffer.allocUnsafe(33);
+      let offset = 0;
+      while (offset < 33) {
+        const n = readSync(fd, buf, offset, 33 - offset, null);
+        if (n === 0) return false;
+        offset += n;
+      }
+      return true;
     } catch {
       return false;
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd); } catch { /* ignore */ }
+      }
     }
   }
 

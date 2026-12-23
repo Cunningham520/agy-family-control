@@ -18,7 +18,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,11 +64,13 @@ import type {
 } from "@agy-family-control/core/src/schemas.ts";
 import {
   atomicWriteFileSync,
+  defaultFastStateRetryDelays,
+  readBoundedUtf8File,
   readBoundedUtf8FileSync,
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.8.5";
+export const HOOK_CLIENT_VERSION = "0.8.6";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -358,7 +359,11 @@ export function isSidecarHeartbeatFresh(
 ): boolean {
   try {
     const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
-    const content = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    const content = readBoundedUtf8FileSync(
+      hbPath,
+      MAX_HEARTBEAT_FILE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return false;
     }
@@ -401,7 +406,7 @@ function readLocalSealKeyFastSync(pluginDataDir: string): Buffer | null {
   const content = readBoundedUtf8FileSync(
     keyPath,
     256,
-    process.platform === "win32" ? [5, 10] : [],
+    defaultFastStateRetryDelays(),
   );
   if (content === null) {
     return null;
@@ -420,7 +425,11 @@ function readLocalTamperCountFastSync(pluginDataDir: string): {
 } {
   const filePath = path.join(pluginDataDir, TAMPER_STATE_FILENAME);
   try {
-    const content = readBoundedUtf8FileSync(filePath, 16 * 1024);
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      16 * 1024,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
@@ -513,7 +522,11 @@ function hasCompletedSealMigration(pluginDataDir: string): boolean {
   }
   const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
   try {
-    const content = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    const content = readBoundedUtf8FileSync(
+      hbPath,
+      MAX_HEARTBEAT_FILE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
     if (content !== null) {
       const parsed = JSON.parse(content) as Record<
         string,
@@ -548,8 +561,13 @@ function migrateUnsignedLegacyQuotaStateOnDiskBestEffort(
 ): void {
   try {
     const statePath = path.join(pluginDataDir, "quota-state.json");
-    if (!fs.existsSync(statePath)) return;
-    const raw = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<
+    const content = readBoundedUtf8FileSync(
+      statePath,
+      MAX_STATE_FILE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
+    if (content === null) return;
+    const raw = JSON.parse(content) as Record<
       string,
       unknown
     > | null;
@@ -631,7 +649,11 @@ function recordHookHeartbeatBestEffort(
     let prevSeq = 0;
     let previousWasTurnStart = false;
     let prevLastTriggeredAtMs: number | null = null;
-    const prevContent = readBoundedUtf8FileSync(hbPath, MAX_HEARTBEAT_FILE_BYTES);
+    const prevContent = readBoundedUtf8FileSync(
+      hbPath,
+      MAX_HEARTBEAT_FILE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
     if (prevContent !== null) {
       try {
         const prev = JSON.parse(prevContent) as Record<
@@ -735,7 +757,11 @@ function readLocalActiveLease(
 ): LocalActiveLeaseState | null {
   try {
     const filePath = resolveActiveLeaseFilePath(pluginDataDir);
-    const content = readBoundedUtf8FileSync(filePath, MAX_HEARTBEAT_FILE_BYTES);
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      MAX_HEARTBEAT_FILE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return null;
     }
@@ -1236,15 +1262,11 @@ async function defaultReadStateFileAsync(
   if (Number.isFinite(simulatedHangMs) && simulatedHangMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, simulatedHangMs));
   }
-  try {
-    const stat = await fsp.stat(stateFilePath);
-    if (!stat.isFile() || stat.size > MAX_STATE_FILE_BYTES) {
-      return null;
-    }
-    return await fsp.readFile(stateFilePath, "utf8");
-  } catch {
-    return null;
-  }
+  return await readBoundedUtf8File(
+    stateFilePath,
+    MAX_STATE_FILE_BYTES,
+    defaultFastStateRetryDelays(),
+  );
 }
 
 const MAX_NOTIFIED_ENTRIES = 200;
@@ -1284,11 +1306,12 @@ function pruneNotifiedStore(store: NotifiedStoreMap, nowMs: number): void {
 
 function readNotifiedStore(notifiedPath: string): NotifiedStoreMap {
   try {
-    if (!fs.existsSync(notifiedPath)) {
-      return {};
-    }
-    const raw = fs.readFileSync(notifiedPath, "utf8");
-    if (!raw || raw.length > 64 * 1024) {
+    const raw = readBoundedUtf8FileSync(
+      notifiedPath,
+      64 * 1024,
+      defaultFastStateRetryDelays(),
+    );
+    if (!raw) {
       return {};
     }
     const parsed = JSON.parse(raw) as unknown;
@@ -1894,11 +1917,20 @@ function readLocalEnrollmentSummaryFast(pluginDataDir: string): {
     if (!fs.existsSync(cfgPath)) {
       return { hasConfigFile: false, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
     }
-    const content = readBoundedUtf8FileSync(cfgPath, 64 * 1024);
+    const content = readBoundedUtf8FileSync(
+      cfgPath,
+      64 * 1024,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
-      return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
+      return {
+        hasConfigFile: fs.existsSync(cfgPath),
+        enrolled: false,
+        dashboardBaseUrl: null,
+        hubApiBaseUrl: null,
+      };
     }
-    const parsed = JSON.parse(content) as Record<string, unknown> | null;
+    const parsed = JSON.parse(content.replace(/^\uFEFF/, "")) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
     }

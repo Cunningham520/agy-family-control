@@ -165,7 +165,7 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   const hb = JSON.parse(
     fs.readFileSync(path.join(dataDir, HOOK_HEARTBEAT_FILENAME), "utf8"),
   ) as { version: string; hookSeq: number; sealMac?: string };
-  assert.equal(hb.version, "0.8.5");
+  assert.equal(hb.version, "0.8.6");
   assert.equal(hb.hookSeq, 2, "hookSeq must increment monotonically across hook calls");
   assert.ok(hb.sealMac && /^[0-9a-f]{64}$/.test(hb.sealMac), "hook-heartbeat.json must be HMAC-sealed");
 
@@ -621,4 +621,48 @@ test("Hook fast seal verification tolerates inflated statSync sizes when fstatSy
   t.after(() => mock.restoreAll());
 
   assert.deepEqual(verifyQuotaStateSealFast(snapshot, dir), { valid: true, detailCode: null });
+});
+
+test("executeHookEvent async state reader tolerates +4096 DLP headers on statSync, fstatSync, and near-128KiB quota-state.json", async t => {
+  const dir = makeTempDir("agy-fc-hook-async-dlp-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const key = Buffer.alloc(32, 0x6d);
+  writeLocalSealKeySync(dir, key);
+  const snapshot = makeSignedSnapshot(key, {
+    identityGeneration: 1,
+    lockedBuckets: ["gemini-5h"],
+  });
+  // Pad non-sealed whitespace so decoded quota-state.json is ~126 KiB (<= 128 KiB cap),
+  // which would exceed 128 KiB (`130 KiB > 128 KiB`) if a +4096 DLP header were counted!
+  const rawJson = JSON.stringify(snapshot) + " ".repeat(125 * 1024);
+  assert.ok(Buffer.byteLength(rawJson, "utf8") <= 128 * 1024);
+  assert.ok(Buffer.byteLength(rawJson, "utf8") + 4096 > 128 * 1024);
+  fs.writeFileSync(path.join(dir, "quota-state.json"), rawJson, "utf8");
+
+  const realStatSync = fs.statSync.bind(fs);
+  const realFstatSync = fs.fstatSync.bind(fs);
+  mock.method(fs, "statSync", ((p: fs.PathLike, opts?: fs.StatOptions) => {
+    const st = realStatSync(p, opts as never) as fs.Stats;
+    return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: Number(st.size) + 4096 });
+  }) as typeof fs.statSync);
+  mock.method(fs, "fstatSync", ((fd: number, opts?: fs.StatOptions) => {
+    const st = realFstatSync(fd, opts as never) as fs.Stats;
+    return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: Number(st.size) + 4096 });
+  }) as typeof fs.fstatSync);
+  t.after(() => mock.restoreAll());
+
+  const res = await executeHookEvent({
+    eventName: "PreInvocation",
+    pluginDataDir: dir,
+    nowMs: NOW_MS,
+    input: {
+      invocationNum: 0,
+      conversationId: "dlp-async-state-test",
+      modelName: "gemini-3.1-pro",
+    },
+    onSpawnDetached: () => {},
+  });
+  assert.equal(res.terminationBehavior, "terminate");
+  assert.equal(readLocalTamperStateSync(dir).stateTamperCount, 0);
 });

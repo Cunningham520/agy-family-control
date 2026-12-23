@@ -13,7 +13,11 @@ import fs from "node:fs";
 import { isFlowBucket } from "./bucket-labels.ts";
 import { sanitizeAvatarDataUrl } from "./ls-client.ts";
 import { maskEmailPrefix3 } from "./schemas.ts";
-import { atomicWriteFileSync } from "./win32-fs-safe.ts";
+import {
+  atomicWriteFileSync,
+  defaultFastStateRetryDelays,
+  readBoundedUtf8FileSync,
+} from "./win32-fs-safe.ts";
 
 export const MAX_LOCAL_ACCOUNT_PROFILES = 16;
 export const MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
@@ -266,15 +270,16 @@ export function deriveLocalProfileKey(email: string): string {
  * Returns an empty v1 store when missing, unreadable, or malformed.
  */
 export function readLocalAccountProfiles(filePath: string): LocalAccountProfilesStore {
-  if (!fs.existsSync(filePath)) {
-    return createEmptyStore();
-  }
   try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile() || stat.size > MAX_PROFILE_STORE_BYTES) {
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      MAX_PROFILE_STORE_BYTES,
+      defaultFastStateRetryDelays(),
+    );
+    if (content === null) {
       return createEmptyStore();
     }
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    const parsed = JSON.parse(content) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return createEmptyStore();
     }

@@ -260,7 +260,7 @@ describe("v0.8.5 Issue #3 — Relaunch HUD Lock Cleanup, Incomplete Update Verif
       "powershell.exe",
     );
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agy-ps-rollback-"));
-    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 }));
 
     const oldSrc = path.join(tmp, "src-old");
     const newSrc = path.join(tmp, "src-new");
@@ -329,9 +329,16 @@ describe("v0.8.5 Issue #3 — Relaunch HUD Lock Cleanup, Incomplete Update Verif
     );
     assert.notEqual(failedUpd.status, 0, "Upgrade must fail when dist/mcp-app/server.mjs is exclusively locked");
 
-    // Release exclusive lock
-    locker.kill();
-    await new Promise((r) => setTimeout(r, 250));
+    // Release exclusive lock and wait for process handle exit
+    await new Promise<void>((resolveExit) => {
+      if (locker.exitCode !== null) {
+        resolveExit();
+        return;
+      }
+      locker.once("exit", () => resolveExit());
+      try { locker.kill(); } catch { resolveExit(); }
+    });
+    await new Promise((r) => setTimeout(r, 100));
 
     // 4. Verify 100% clean rollback to v0.8.3 (ZERO half-replaced files, plugin.json & manifest still 0.8.3!)
     const afterFailIntegrity = await verifyPluginIntegrity(targetDir);
@@ -373,7 +380,14 @@ describe("v0.8.5 Issue #3 — Relaunch HUD Lock Cleanup, Incomplete Update Verif
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(REPO_ROOT, "install.ps1"), "-SourceDir", newSrc, "-TargetDir", targetDir, "-DataDir", dataDir, "-Force", "-SkipHotReload"],
       { encoding: "utf8", windowsHide: true, env: cleanEnv },
     );
-    cwdHolder.kill();
+    await new Promise<void>((resolveExit) => {
+      if (cwdHolder.exitCode !== null) {
+        resolveExit();
+        return;
+      }
+      cwdHolder.once("exit", () => resolveExit());
+      try { cwdHolder.kill(); } catch { resolveExit(); }
+    });
     assert.equal(okUpd.status, 0, `Fallback in-place upgrade failed:\n${okUpd.stdout}\n${okUpd.stderr}`);
     const afterOkIntegrity = await verifyPluginIntegrity(targetDir);
     assert.equal(afterOkIntegrity.status, "verified");

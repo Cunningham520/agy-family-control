@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export const CLI_VERSION = '0.8.5';
+export const CLI_VERSION = '0.8.6';
 export const JOIN_PACKAGE_PREFIX = 'agy-join://v1/';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -100,14 +100,23 @@ export function resolveAuditLogPath(env = process.env, platform = process.platfo
   return join(xdgState, 'agy-family-control', 'audit', 'outbound-audit.jsonl');
 }
 
+const CLI_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
 export function readJsonSafe(filePath) {
-  if (!filePath || !existsSync(filePath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+  if (!filePath) return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const raw = readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      if (attempt < 2) {
+        try { Atomics.wait(CLI_SLEEP_BUF, 0, 0, 6 * (attempt + 1)); } catch { /* ignore */ }
+      }
+    }
   }
+  return null;
 }
 
 export function writeJsonAtomic(filePath, data) {

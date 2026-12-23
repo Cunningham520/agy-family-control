@@ -1,7 +1,7 @@
 import { showViews } from './views.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -346,11 +346,25 @@ export async function cmdDoctor(ctx, argv) {
   // 7. Outbound privacy audit log
   const auditPath = resolveAuditLogPath(ctx.env, ctx.platform);
   const auditExists = existsSync(auditPath);
+  let auditByteSize = 0;
+  if (auditExists) {
+    let auditFd;
+    try {
+      auditFd = openSync(auditPath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+      auditByteSize = fstatSync(auditFd).size;
+    } catch {
+      try { auditByteSize = statSync(auditPath).size; } catch { auditByteSize = 0; }
+    } finally {
+      if (auditFd !== undefined) {
+        try { closeSync(auditFd); } catch { /* ignore */ }
+      }
+    }
+  }
   checks.push({
     id: 'outbound_audit_log',
     status: 'ok',
     detail: auditExists
-      ? `Audit log present (${statSync(auditPath).size} bytes)`
+      ? `Audit log present (${auditByteSize} bytes)`
       : 'Zero outbound traffic recorded yet (audit log not created)',
   });
 

@@ -22,18 +22,18 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.5</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.6</a>
   </p>
 </div>
 
 ---
 
-### [v0.8.5 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.5) 核心更新
+### [v0.8.6 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6) 核心更新
 
-- **跨平台 HUD 锁防 PID 复用与心跳 TTL 自动回收（Windows / macOS / Linux，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）**：为 `composer-hud.lock` 引入 20 秒链式心跳刷新（60 秒 TTL 过期自动回收，零 `setInterval`）、进程启动时间戳/令牌与三平台进程身份核验（Windows `Win32_Process`/`.NET Process`、Linux 零子进程 `/proc`、macOS `LC_ALL=C /bin/ps`），并在后台切号重启排空宿主后主动清理旧锁，彻底消除强杀重启后因 PID 被 `svchost.exe` 等进程复用导致的 HUD 永久不挂载（`waiting_for_previous_sidecar`）。
-- **一键更新原子提交、失败完整回滚与零误报篡改（Windows / macOS / Linux，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）**：修复 Windows 逐文件替换顺序（先提交所有代码与资源文件，倒数第二提交 `integrity-manifest.json`，**最后提交 `plugin.json`**），配合分离式安装进程、单文件重试、逐条容错完整回滚、macOS/Linux `install.sh` 信号保护原子切换，以及成功/失败自动清理 `.agy-stage-*` / `.agy-previous-*` / `.agy-prev-*` 残留目录；通过受 HMAC 封签的 `update-state.json` 核对官方新旧哈希，中断时面板以琥珀色提示「**更新未完成**」并提供「**重试更新**」及空闲自动恢复，**不再向家庭组误报疑似篡改告警**。
-- **完整保留 v0.8.4 / v0.8.3 / v0.8.2 全部能力**：含消除 Hook 误报（`A21`）、1× 精准趋势去重（`Q40`）、满池校准收敛（`Q41`）、策略同步自愈（`Q42`）、满额未用窗与双端整体限额矩阵（`U15`）、Antigravity `2.42.0` Linux `antigravity-app` 适配、4 态 5 小时自助提额、5–6 席整数 `1,000,000 ppm` 分配预览（`0008` 迁移）、Node/Docker 5 态远程刷新与[可选隔离局域网 HTTP](./docs/lan-http.md)。
-- **升级提示**：`v0.8.5` **无新增数据库迁移**（沿用 `v0.8.2` 非破坏性 `0008` 迁移），与 `v0.8.2`–`v0.8.4` 服务端 100% 兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
+- **跨平台透明文件加密 / DLP 过滤驱动兼容与受限状态读取加固（Windows / Linux / macOS，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)，感谢 `@JunZengz`）**：改用已打开文件句柄（POSIX `O_RDONLY | O_NONBLOCK` 防 FIFO 挂起 + Windows 命名管道/保留设备名拦截、`fstatSync(fd).isFile()` 与按**实际解密读取字节**限长的有界 `readSync` / `fh.read` 循环）全面替代基于路径的 `statSync().size` 前置检查，覆盖 `local-seal.key`、`active-identity.json`、`quota-state.json`、`config.json`、`tamper-state.json`、`hook-heartbeat.json`、`sidecar-heartbeat.json`、`update-state.json`、`account-profiles.json`、`app_storage.json` 与 `<uuid>.lock` 会话锁——彻底消除企业透明加密 / DLP 过滤驱动（`+4096` 字节加密头）导致的 `local_seal_key_missing` 虚假篡改告警与 `clearRecoveredTamperState()` 清除失败，同时封堵路径调包 TOCTOU 竞态。
+- **DLP 兼容增量 JSONL 扫描、日志游标与配置锁保护（Windows / Linux / macOS，`U29`）**：`transcript-scanner.ts` 新增 `logical_eof` 真实解密尾点记录与 1 字节截断/尾限探测（在 `+4096` 驱动头环境下保持历史会话 O(1) 快速跳过且不误报 `scan_incomplete = 1`），`safety-logs.ts` 改为按实际读取字节推进游标不丢增量 `429` 记录，`loadOrCreateConfig()` / `readStoredSnapshot()` 增加 Windows 占用重试，绝不因短暂 `EBUSY` / `EPERM` 锁误触发配置自救重置 `deviceId`。
+- **完整保留 v0.8.5 / v0.8.4 / v0.8.3 / v0.8.2 全部能力**：含跨平台 HUD 锁防 PID 复用与事务化一键更新（`U27` / `U28`，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）、消除 Hook 误报（`A21`）、1× 精准趋势去重（`Q40`）、满池校准收敛（`Q41`）、策略同步自愈（`Q42`）、满额未用窗与双端整体限额矩阵（`U15`）、Antigravity `2.42.0` Linux `antigravity-app` 适配、4 态 5 小时自助提额、5–6 席整数 `1,000,000 ppm` 分配预览（`0008` 迁移）、Node/Docker 5 态远程刷新与[可选隔离局域网 HTTP](./docs/lan-http.md)。
+- **升级提示**：`v0.8.6` **无新增服务端数据库迁移**（沿用 `v0.8.2` 非破坏性 `0008` 迁移），与 `v0.8.2`–`v0.8.5` 服务端 100% 兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
 
 ---
 
@@ -513,9 +513,9 @@ bash ./install.sh --from-release --force
   - 浮窗只挂载在已验证的对话输入区（绝不污染设置页或下拉框），按 `Ctrl+N` / `Cmd+N` 打开对话后约 3 秒内自动出现。圆环旁的 `%`（如 `34.8%`）是**当前对话的本机上下文空间占用**，与账号配额 `%` 分开展示。
 - **问：绑定报 `HTTP 409`、看到「本地状态校验异常」或旧版「Hook 异常」刷屏怎么办？**
   - **绑定 `HTTP 409`**：每个邀请只能消费一次，先刷新看是否其实已绑定成功，否则找管理员重发一份。
-  - **本地状态校验异常 / 更新未完成**：若 `v0.8.5+` 一键更新因占用中断，面板会显示温和琥珀色「**更新未完成**」（绝不向家庭组误报篡改）并可点「**重试更新**」或重启 Antigravity 后重试。旧版或仍不匹配时，覆盖安装同版本官方包（保留数据）→ 重新启用插件 → 在「绑定与安全」点「核验并清除误报标记」并刷新，切勿删库或手改文件。
+  - **本地状态校验异常 / 更新未完成**：装有企业透明文件加密 / DLP 过滤驱动（`+4096` 字节 `statSync` 加密头）的设备已在 **`v0.8.6+`**（`U29`，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)）全面兼容并消除 `local_seal_key_missing` 误警。若 `v0.8.5+` 一键更新因占用中断，面板会显示温和琥珀色「**更新未完成**」（绝不向家庭组误报篡改）并可点「**重试更新**」或重启 Antigravity 后重试。旧版或仍不匹配时，覆盖安装同版本官方包（保留数据）→ 重新启用插件 → 在「绑定与安全」点「核验并清除误报标记」并刷新，切勿删库或手改文件。
   - **切号强制重启后输入框浮窗消失**：已在 **`v0.8.5`**（`U27`，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）通过跨平台进程身份核验、60 秒锁心跳 TTL 与切号自动清锁彻底修复。
-  - **Hook 异常刷屏 / `已同步 0/N 台设备` 卡住**：均已在 **`v0.8.4`** 彻底修复（`A21`、`Q42`），请同步升级服务端与客户端插件至 `v0.8.5`。
+  - **Hook 异常刷屏 / `已同步 0/N 台设备` 卡住**：均已在 **`v0.8.4`** 彻底修复（`A21`、`Q42`），请同步升级服务端与客户端插件至 `v0.8.6`。
 - **问：如何彻底卸载插件或清除云端数据？**
   - **清除云端数据**：在「绑定与安全」发起签名的自擦除（`DELETE /api/v1/agent/self-erase`），原子清除该设备在云端的记录。
   - **Windows 卸载**：`powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"`*（加 `-PurgeData -PurgeCredentials` 同步清理本地状态与插件专用凭据，绝不触碰 Antigravity 本身登录）*。

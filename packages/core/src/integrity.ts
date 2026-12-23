@@ -27,13 +27,14 @@ import {
 } from "./schemas.ts";
 import {
   atomicWriteFileSync,
+  defaultFastStateRetryDelays,
   readBoundedUtf8FileSync,
   WIN32_FS_RETRY_DELAYS_MS,
   withWindowsFsRetry,
   withWindowsFsRetrySync,
 } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.8.5";
+export const CORE_CLIENT_VERSION = "0.8.6";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",
@@ -331,7 +332,7 @@ export function readLocalSealKeySync(pluginDataDir: string): Buffer | null {
   const content = readBoundedUtf8FileSync(
     keyPath,
     256,
-    process.platform === "win32" ? [5, 10] : [],
+    defaultFastStateRetryDelays(),
   );
   if (content === null) {
     return null;
@@ -357,10 +358,13 @@ export function sealUnsignedLegacyStateFilesSync(
 
   const snapshotPath = path.join(pluginDataDir, "quota-state.json");
   try {
-    if (fs.existsSync(snapshotPath)) {
-      const parsed = JSON.parse(
-        fs.readFileSync(snapshotPath, "utf8"),
-      ) as Record<string, unknown> | null;
+    const snapshotRaw = readBoundedUtf8FileSync(
+      snapshotPath,
+      512 * 1024,
+      defaultFastStateRetryDelays(),
+    );
+    if (snapshotRaw !== null) {
+      const parsed = JSON.parse(snapshotRaw) as Record<string, unknown> | null;
       if (
         parsed &&
         typeof parsed === "object" &&
@@ -386,10 +390,13 @@ export function sealUnsignedLegacyStateFilesSync(
 
   const configPath = path.join(pluginDataDir, "config.json");
   try {
-    if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(
-        fs.readFileSync(configPath, "utf8"),
-      ) as Record<string, unknown> | null;
+    const configRaw = readBoundedUtf8FileSync(
+      configPath,
+      64 * 1024,
+      defaultFastStateRetryDelays(),
+    );
+    if (configRaw !== null) {
+      const parsed = JSON.parse(configRaw) as Record<string, unknown> | null;
       if (
         parsed &&
         typeof parsed === "object" &&
@@ -480,7 +487,11 @@ export function resolveTamperStatePath(pluginDataDir: string): string {
 export function readLocalTamperStateSync(pluginDataDir: string): LocalTamperState {
   const filePath = resolveTamperStatePath(pluginDataDir);
   try {
-    const content = readBoundedUtf8FileSync(filePath, 16 * 1024);
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      16 * 1024,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
@@ -562,7 +573,11 @@ export function readHookHeartbeatSync(
 ): PersistedHookHeartbeat | null {
   const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
   try {
-    const content = readBoundedUtf8FileSync(hbPath, 16 * 1024);
+    const content = readBoundedUtf8FileSync(
+      hbPath,
+      16 * 1024,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return null;
     }

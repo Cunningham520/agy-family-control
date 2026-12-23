@@ -18,6 +18,8 @@ import {
   auditedFetch,
   ProxyAuthenticationError,
   atomicWriteFileSync,
+  defaultFastStateRetryDelays,
+  hasSubstantialDecodedBytesSync,
   readBoundedUtf8FileSync,
   readLocalAccountProfiles,
   switchLocalAccount,
@@ -741,7 +743,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.8.5，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.8.6，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -2921,7 +2923,11 @@ export function isSidecarHeartbeatFreshForOwnership(
 ): boolean {
   try {
     const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
-    const content = readBoundedUtf8FileSync(hbPath, 16 * 1024);
+    const content = readBoundedUtf8FileSync(
+      hbPath,
+      16 * 1024,
+      defaultFastStateRetryDelays(),
+    );
     if (content === null) {
       return false;
     }
@@ -3085,17 +3091,14 @@ export async function startStdioMcpServer(
         const statePath = path.join(pluginDataDir, "quota-state.json");
         const profilesPath = path.join(pluginDataDir, "account-profiles.json");
         const waitBuf = new Int32Array(new SharedArrayBuffer(4));
-        const hasDiskBytes = (p: string): boolean => {
-          try {
-            return fs.statSync(p).size > 32;
-          } catch {
-            return false;
-          }
-        };
+        const hasDiskBytes = (p: string): boolean =>
+          hasSubstantialDecodedBytesSync(p, 33);
         const readJsonSafe = (p: string): unknown => {
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              return JSON.parse(fs.readFileSync(p, "utf8"));
+              const content = readBoundedUtf8FileSync(p, 4 * 1024 * 1024);
+              if (content === null) return null;
+              return JSON.parse(content.replace(/^\uFEFF/, ""));
             } catch {
               if (attempt < 2) {
                 try {

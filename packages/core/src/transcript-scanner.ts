@@ -184,6 +184,7 @@ export interface SwarmTreeBillingSummary {
 
 export interface FastCheckpointEntry {
   readonly fileLen: number;
+  readonly logicalEof?: number;
   readonly mtimeMs: number;
   readonly safeNewlineOffset: number;
   readonly inheritedModel?: string;
@@ -748,6 +749,7 @@ export class LocalStateDatabase {
         session_id               TEXT NOT NULL,
         root_session_id          TEXT,
         file_len                 INTEGER NOT NULL DEFAULT 0,
+        logical_eof              INTEGER,
         mtime_ms                 INTEGER NOT NULL DEFAULT 0,
         head_sha256              TEXT NOT NULL DEFAULT '',
         safe_newline_offset      INTEGER NOT NULL DEFAULT 0,
@@ -893,6 +895,11 @@ export class LocalStateDatabase {
       if (!cols.has("step_repeat_counts_json")) {
         this.db.exec(
           "ALTER TABLE scanner_checkpoints ADD COLUMN step_repeat_counts_json TEXT NOT NULL DEFAULT '{}';",
+        );
+      }
+      if (!cols.has("logical_eof")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN logical_eof INTEGER;",
         );
       }
     } catch {
@@ -1164,7 +1171,7 @@ export class LocalStateDatabase {
   public preloadCheckpointFastIndex(): Map<string, FastCheckpointEntry> {
     const rows = this.db
       .prepare(
-        `SELECT path_hash, file_len, mtime_ms, safe_newline_offset,
+        `SELECT path_hash, file_len, logical_eof, mtime_ms, safe_newline_offset,
                 current_inherited_model, wal_mtime_ms, wal_size,
                 last_context_tokens, last_cache_hit_ratio
          FROM scanner_checkpoints`,
@@ -1172,6 +1179,7 @@ export class LocalStateDatabase {
       .all() as Array<{
       path_hash: string;
       file_len: number;
+      logical_eof?: number | null;
       mtime_ms: number;
       safe_newline_offset: number;
       current_inherited_model?: string;
@@ -1185,6 +1193,10 @@ export class LocalStateDatabase {
     for (const r of rows) {
       map.set(r.path_hash, {
         fileLen: r.file_len,
+        logicalEof:
+          typeof r.logical_eof === "number" && Number.isFinite(r.logical_eof)
+            ? r.logical_eof
+            : r.file_len,
         mtimeMs: r.mtime_ms,
         safeNewlineOffset: r.safe_newline_offset,
         inheritedModel: r.current_inherited_model ?? "unknown",
@@ -1963,6 +1975,7 @@ interface PreParsedJsonlBatch {
   readonly fullRescanned: boolean;
   readonly checkpointHeadSha256: string;
   readonly newSafeNewlineOffset: number;
+  readonly logicalEof: number;
   readonly inheritedModel: string;
   readonly parsedStepsInBatch: ReadonlyMap<number, RawParsedStep>;
   readonly oversizedLinesSkipped: number;
@@ -1976,6 +1989,7 @@ function readJsonlBatchBounded(params: {
   readonly nowMs: number;
   readonly existingCp?: {
     readonly file_len: number;
+    readonly logical_eof?: number | null;
     readonly mtime_ms: number;
     readonly head_sha256: string;
     readonly safe_newline_offset: number;
@@ -1993,44 +2007,59 @@ function readJsonlBatchBounded(params: {
     maxLineBytes,
     maxTailBytes,
   } = params;
-  const fd = fs.openSync(resolvedPath, "r");
+  const fd = fs.openSync(
+    resolvedPath,
+    fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
+  );
   let headSha256 = "";
   let headBuf = Buffer.alloc(0);
   let fullRescanned = false;
   let readStartOffset = 0;
   let inheritedModel = "unknown";
   let safeOffsetInRead = 0;
+  let logicalEof = 0;
   let oversizedLinesSkipped = 0;
   let tailCapped = false;
   const parsedStepsInBatch = new Map<number, RawParsedStep>();
 
   try {
-    const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
-    headBuf = Buffer.allocUnsafe(headLen);
-    if (headLen > 0) {
-      let headRead = 0;
-      while (headRead < headLen) {
-        const n = fs.readSync(fd, headBuf, headRead, headLen - headRead, headRead);
-        if (n <= 0) break;
-        headRead += n;
-      }
-      if (headRead < headLen) {
-        headBuf = headBuf.subarray(0, headRead);
-      }
-      if (headBuf.length > 0) {
-        headSha256 = fastSha256Hex(headBuf);
-      }
+    const fdStat = fs.fstatSync(fd);
+    headBuf = Buffer.allocUnsafe(HEAD_HASH_BYTES);
+    let headRead = 0;
+    while (headRead < HEAD_HASH_BYTES) {
+      const n = fs.readSync(fd, headBuf, headRead, HEAD_HASH_BYTES - headRead, headRead);
+      if (n <= 0) break;
+      headRead += n;
+    }
+    headBuf = headBuf.subarray(0, headRead);
+    if (headBuf.length > 0) {
+      headSha256 = fastSha256Hex(headBuf);
     }
 
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
     const prevHeadLen = Math.min(HEAD_HASH_BYTES, prevSafeOffset);
+    // Probe actual decoded EOF at `prevSafeOffset - 1` so truncation is detected reliably even when
+    // Windows DLP filter headers (`+4096`) keep `statSync().size` (and/or `fstatSync().size`) >= `prevSafeOffset`!
+    let decodedShorterThanPrevOffset = false;
+    if (existingCp !== undefined && prevSafeOffset > 0) {
+      if (prevSafeOffset <= HEAD_HASH_BYTES) {
+        decodedShorterThanPrevOffset = headBuf.length < prevSafeOffset;
+      } else if (fdStat.size >= 0 && fdStat.size < prevSafeOffset && fileLen === fdStat.size) {
+        decodedShorterThanPrevOffset = true;
+      } else {
+        const probeBuf = Buffer.allocUnsafe(1);
+        const probeRead = fs.readSync(fd, probeBuf, 0, 1, prevSafeOffset - 1);
+        decodedShorterThanPrevOffset = probeRead === 0;
+      }
+    }
+
     // Fix `B-39`: compare hash of first `min(4096, prevSafeOffset)` bytes against stored `existingCp.head_sha256`,
     // catching BOTH same-size AND grown `<4KB` in-place rewrites without any tautology!
     const sub4kHeadChanged =
       existingCp !== undefined &&
       prevSafeOffset > 0 &&
       prevSafeOffset < HEAD_HASH_BYTES &&
-      fileLen >= prevSafeOffset &&
+      headBuf.length >= prevSafeOffset &&
       existingCp.head_sha256 !== "" &&
       fastSha256Hex(headBuf.subarray(0, prevSafeOffset)) !==
         existingCp.head_sha256;
@@ -2038,6 +2067,7 @@ function readJsonlBatchBounded(params: {
     const truncatedOrRewritten =
       existingCp !== undefined &&
       (fileLen < prevSafeOffset ||
+        decodedShorterThanPrevOffset ||
         (prevHeadLen >= HEAD_HASH_BYTES &&
           headSha256 !== existingCp.head_sha256) ||
         sub4kHeadChanged);
@@ -2051,20 +2081,25 @@ function readJsonlBatchBounded(params: {
       inheritedModel = existingCp.current_inherited_model || "unknown";
     }
 
-    // An unchanged partial JSON line cannot yield a new event. Never checkpoint past it.
+    const prevLogicalEof =
+      typeof existingCp?.logical_eof === "number" && Number.isFinite(existingCp.logical_eof)
+        ? existingCp.logical_eof
+        : existingCp?.file_len ?? 0;
+
+    // An unchanged short partial JSON line cannot yield a new event. Never checkpoint past it.
+    // (Do not short-circuit if the previous tail exceeded `maxLineBytes` / `maxTailBytes`, so `tailCapped` remains accurate.)
     const unchangedTail =
       !fullRescanned &&
       existingCp !== undefined &&
       existingCp.file_len === fileLen &&
       existingCp.mtime_ms === mtimeMs &&
-      readStartOffset < fileLen;
+      readStartOffset <= prevLogicalEof &&
+      prevLogicalEof - readStartOffset <= maxLineBytes &&
+      prevLogicalEof - readStartOffset <= maxTailBytes;
 
-    const availableBytes = unchangedTail
-      ? 0
-      : Math.max(0, fileLen - readStartOffset);
-    const bytesToRead = Math.min(availableBytes, maxTailBytes);
-    if (availableBytes > maxTailBytes) {
-      tailCapped = true;
+    const bytesToRead = unchangedTail ? 0 : maxTailBytes;
+    if (unchangedTail) {
+      logicalEof = prevLogicalEof;
     }
 
     if (bytesToRead > 0) {
@@ -2191,6 +2226,7 @@ function readJsonlBatchBounded(params: {
         }
       };
 
+      let hitDecodedEof = false;
       while (totalRead < bytesToRead) {
         const want = Math.min(chunkBuf.length, bytesToRead - totalRead);
         const n = fs.readSync(
@@ -2201,6 +2237,7 @@ function readJsonlBatchBounded(params: {
           readStartOffset + totalRead,
         );
         if (n <= 0) {
+          hitDecodedEof = true;
           break;
         }
         let segStart = 0;
@@ -2249,6 +2286,20 @@ function readJsonlBatchBounded(params: {
         totalRead += n;
       }
 
+      if (!hitDecodedEof) {
+        const eofProbe = Buffer.allocUnsafe(1);
+        const more = fs.readSync(fd, eofProbe, 0, 1, readStartOffset + totalRead);
+        if (more > 0) {
+          tailCapped = true;
+          logicalEof = Math.max(fdStat.size, readStartOffset + totalRead + more);
+        } else {
+          hitDecodedEof = true;
+        }
+      }
+      if (hitDecodedEof) {
+        logicalEof = readStartOffset + totalRead;
+      }
+
       if (currentLineOversized && currentLineBytes > 0) {
         // Unterminated line already exceeded `maxLineBytes`: never buffer unbounded tail bytes.
         tailCapped = true;
@@ -2273,6 +2324,7 @@ function readJsonlBatchBounded(params: {
     fullRescanned,
     checkpointHeadSha256,
     newSafeNewlineOffset,
+    logicalEof,
     inheritedModel,
     parsedStepsInBatch,
     oversizedLinesSkipped,
@@ -2394,7 +2446,7 @@ async function scanTranscriptIncrementalAttempt(
   if (
     fastCp &&
     fastCp.fileLen === fileLen &&
-    fastCp.safeNewlineOffset === fileLen &&
+    fastCp.safeNewlineOffset === (fastCp.logicalEof ?? fastCp.fileLen) &&
     fastCp.mtimeMs === mtimeMs
   ) {
     return {
@@ -2423,7 +2475,7 @@ async function scanTranscriptIncrementalAttempt(
 
   const readCheckpoint = () => params.stateDb.db
     .prepare(
-      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
+      `SELECT file_len, logical_eof, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
               step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio,
               event_id_seed, step_repeat_counts_json
        FROM scanner_checkpoints WHERE path_hash = ?`,
@@ -2431,6 +2483,7 @@ async function scanTranscriptIncrementalAttempt(
     .get(pHash) as
     | {
         file_len: number;
+        logical_eof?: number | null;
         mtime_ms: number;
         head_sha256: string;
         safe_newline_offset: number;
@@ -2449,7 +2502,10 @@ async function scanTranscriptIncrementalAttempt(
   if (
     existingCp &&
     existingCp.file_len === fileLen &&
-    existingCp.safe_newline_offset === fileLen &&
+    existingCp.safe_newline_offset ===
+      (typeof existingCp.logical_eof === "number" && Number.isFinite(existingCp.logical_eof)
+        ? existingCp.logical_eof
+        : existingCp.file_len) &&
     existingCp.mtime_ms === mtimeMs
   ) {
     return {
@@ -2521,6 +2577,7 @@ async function scanTranscriptIncrementalAttempt(
     fullRescanned,
     checkpointHeadSha256,
     newSafeNewlineOffset,
+    logicalEof,
     inheritedModel,
     parsedStepsInBatch,
     oversizedLinesSkipped,
@@ -3138,16 +3195,17 @@ async function scanTranscriptIncrementalAttempt(
   const upsertCpStmt = params.stateDb.db.prepare(`
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
-      file_len, mtime_ms, head_sha256, safe_newline_offset,
+      file_len, logical_eof, mtime_ms, head_sha256, safe_newline_offset,
       current_inherited_model, step_digests_json, compaction_tokens_recorded,
       last_context_tokens, last_cache_hit_ratio,
       surface, root_id, event_id_seed, step_repeat_counts_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
       root_session_id = excluded.root_session_id,
       file_len = excluded.file_len,
+      logical_eof = excluded.logical_eof,
       mtime_ms = excluded.mtime_ms,
       head_sha256 = excluded.head_sha256,
       safe_newline_offset = excluded.safe_newline_offset,
@@ -3271,6 +3329,7 @@ async function scanTranscriptIncrementalAttempt(
       sessionId,
       rootSessionId,
       fileLen,
+      logicalEof,
       mtimeMs,
       checkpointHeadSha256,
       newSafeNewlineOffset,
@@ -4413,7 +4472,7 @@ export async function scanBrainDirectoryIncremental(params: {
         const isUnchanged = Boolean(
           fastCp &&
             fastCp.fileLen === fileLen &&
-            fastCp.safeNewlineOffset === fileLen &&
+            fastCp.safeNewlineOffset === (fastCp.logicalEof ?? fastCp.fileLen) &&
             fastCp.mtimeMs === mtimeMs,
         );
 
@@ -4567,7 +4626,7 @@ export async function scanBrainDirectoryIncremental(params: {
       Math.trunc(params.maxTailBytes ?? MAX_JSONL_TAIL_BYTES),
     );
     const readCpMetaStmt = params.stateDb.db.prepare(
-      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+      `SELECT file_len, logical_eof, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
        FROM scanner_checkpoints WHERE path_hash = ?`,
     );
 
@@ -4593,6 +4652,7 @@ export async function scanBrainDirectoryIncremental(params: {
           const cpRow = readCpMetaStmt.get(cand.pathHash) as
             | {
                 file_len: number;
+                logical_eof?: number | null;
                 mtime_ms: number;
                 head_sha256: string;
                 safe_newline_offset: number;

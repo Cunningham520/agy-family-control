@@ -183,8 +183,12 @@ import {
 } from "./win32-dpapi.ts";
 import {
   atomicWriteFileSync,
+  defaultFastStateRetryDelays,
   ensureDirSync,
+  readBoundedUtf8FileSync,
   safeCopyFileSync,
+  WIN32_FS_RETRY_DELAYS_MS,
+  withWindowsFsRetrySync,
 } from "./win32-fs-safe.ts";
 
 export const MAX_CHAT_PLAINTEXT_CHARS = 1_000;
@@ -755,22 +759,29 @@ export class FamilyControlRuntime {
     deviceId: string,
     fallbackNonce: string | null,
   ): string | null {
-    if (familyId && fs.existsSync(this.attestNoncePath)) {
+    if (familyId) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(this.attestNoncePath, "utf8")) as {
-          familyId?: unknown;
-          deviceId?: unknown;
-          nonce?: unknown;
-        } | null;
-        if (
-          parsed &&
-          parsed.familyId === familyId &&
-          parsed.deviceId === deviceId &&
-          typeof parsed.nonce === "string" &&
-          parsed.nonce.length > 0 &&
-          parsed.nonce.length <= 128
-        ) {
-          return parsed.nonce;
+        const content = readBoundedUtf8FileSync(
+          this.attestNoncePath,
+          16 * 1024,
+          defaultFastStateRetryDelays(),
+        );
+        if (content !== null) {
+          const parsed = JSON.parse(content) as {
+            familyId?: unknown;
+            deviceId?: unknown;
+            nonce?: unknown;
+          } | null;
+          if (
+            parsed &&
+            parsed.familyId === familyId &&
+            parsed.deviceId === deviceId &&
+            typeof parsed.nonce === "string" &&
+            parsed.nonce.length > 0 &&
+            parsed.nonce.length <= 128
+          ) {
+            return parsed.nonce;
+          }
         }
       } catch {
         // Fall through to stored snapshot fallback
@@ -981,9 +992,26 @@ export class FamilyControlRuntime {
    * (`deviceId`, `familyId`, `hubApiBaseUrl`, etc.) with a visible warning instead of silently unbinding (`B-20`)!
    */
   public loadOrCreateConfig(): LocalConfig {
-    if (fs.existsSync(this.configPath)) {
+    let configText: string | null = null;
+    let configMissing = false;
+    try {
+      configText = withWindowsFsRetrySync(
+        () => fs.readFileSync(this.configPath, "utf8"),
+        process.platform === "win32" ? WIN32_FS_RETRY_DELAYS_MS : [],
+      );
+    } catch (readErr) {
+      const code = (readErr as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT") {
+        configMissing = true;
+      } else {
+        // Never overwrite an enrolled `config.json` with a fresh random `deviceId` when an OS/AV/DLP lock prevented reading it!
+        throw readErr;
+      }
+    }
+
+    if (!configMissing && configText !== null) {
       try {
-        const raw = JSON.parse(fs.readFileSync(this.configPath, "utf8"));
+        const raw = JSON.parse(configText.replace(/^\uFEFF/, ""));
         const parsed = LocalConfigSchema.parse(raw);
         if (parsed.knownPolicyRevision > this.knownPolicyRevision) {
           this.knownPolicyRevision = parsed.knownPolicyRevision;
@@ -998,7 +1026,7 @@ export class FamilyControlRuntime {
         }
         let rawObj: Record<string, unknown> | null = null;
         try {
-          const parsedAny = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as unknown;
+          const parsedAny = JSON.parse(configText.replace(/^\uFEFF/, "")) as unknown;
           if (parsedAny && typeof parsedAny === "object" && !Array.isArray(parsedAny)) {
             rawObj = parsedAny as Record<string, unknown>;
           }
@@ -1056,16 +1084,38 @@ export class FamilyControlRuntime {
           proxyUrl: salvagedProxyUrl,
           lastConfigSalvageWarning: warningMsg,
         });
-        atomicWriteFileSync(this.configPath, JSON.stringify(salvaged, null, 2));
-        return salvaged;
+        const sealKey = this.getCachedOrDiskSealKey();
+        const toWrite = sealKey
+          ? LocalConfigSchema.parse({
+              ...salvaged,
+              sealMac: computeStateSealMac(
+                sealKey,
+                "config",
+                extractConfigSecurityFields(salvaged),
+              ),
+            })
+          : salvaged;
+        atomicWriteFileSync(this.configPath, JSON.stringify(toWrite, null, 2));
+        return toWrite;
       }
     }
     const fresh = LocalConfigSchema.parse({
       schemaVersion: 2,
       deviceId: randomUUID(),
     });
-    atomicWriteFileSync(this.configPath, JSON.stringify(fresh, null, 2));
-    return fresh;
+    const sealKey = this.getCachedOrDiskSealKey();
+    const freshToWrite = sealKey
+      ? LocalConfigSchema.parse({
+          ...fresh,
+          sealMac: computeStateSealMac(
+            sealKey,
+            "config",
+            extractConfigSecurityFields(fresh),
+          ),
+        })
+      : fresh;
+    atomicWriteFileSync(this.configPath, JSON.stringify(freshToWrite, null, 2));
+    return freshToWrite;
   }
 
   private rememberAccount(config: LocalConfig, fingerprint: string, blind: string, authorized: boolean) {
@@ -1142,20 +1192,26 @@ export class FamilyControlRuntime {
   }
 
   private readStoredSnapshot(): QuotaStateSnapshot | null {
-    if (fs.existsSync(this.snapshotPath)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(this.snapshotPath, "utf8")) as Record<
-          string,
-          unknown
-        >;
-        if (raw && typeof raw === "object" && raw.locale === undefined) {
-          const cfg = this.loadOrCreateConfig();
-          return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
-        }
-        return QuotaStateSnapshotSchema.parse(raw);
-      } catch {
-        // Verification callers must be able to inspect without rebuilding.
+    try {
+      const content = readBoundedUtf8FileSync(
+        this.snapshotPath,
+        512 * 1024,
+        process.platform === "win32" ? WIN32_FS_RETRY_DELAYS_MS : [],
+      );
+      if (content === null) {
+        return null;
       }
+      const raw = JSON.parse(content.replace(/^\uFEFF/, "")) as Record<
+        string,
+        unknown
+      >;
+      if (raw && typeof raw === "object" && raw.locale === undefined) {
+        const cfg = this.loadOrCreateConfig();
+        return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
+      }
+      return QuotaStateSnapshotSchema.parse(raw);
+    } catch {
+      // Verification callers must be able to inspect without rebuilding.
     }
     return null;
   }
@@ -1189,10 +1245,15 @@ export class FamilyControlRuntime {
 
   public readActiveIdentitySnapshot(): ActiveIdentitySnapshot | null {
     try {
-      if (!fs.existsSync(this.activeIdentityPath)) {
+      const content = readBoundedUtf8FileSync(
+        this.activeIdentityPath,
+        16 * 1024,
+        defaultFastStateRetryDelays(),
+      );
+      if (content === null) {
         return null;
       }
-      const parsed = JSON.parse(fs.readFileSync(this.activeIdentityPath, "utf8")) as unknown;
+      const parsed = JSON.parse(content) as unknown;
       const validated = ActiveIdentitySnapshotSchema.safeParse(parsed);
       return validated.success ? validated.data : null;
     } catch {
@@ -4556,7 +4617,11 @@ export class FamilyControlRuntime {
     }
 
     const stat = fs.statSync(keyFile);
-    const raw = this.vault.unprotectBytes(fs.readFileSync(keyFile), entropy);
+    const encryptedBytes = withWindowsFsRetrySync(
+      () => fs.readFileSync(keyFile),
+      process.platform === "win32" ? WIN32_FS_RETRY_DELAYS_MS : [],
+    );
+    const raw = this.vault.unprotectBytes(encryptedBytes, entropy);
     try {
       const data = JSON.parse(Buffer.from(raw).toString("utf8"));
       const privateKey = await webcrypto.subtle.importKey("pkcs8", Buffer.from(data.pkcs8, "base64"), { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);

@@ -61,7 +61,11 @@ import type {
   AccountRuntimeMode,
   QuotaStateSnapshot,
 } from "@agy-family-control/core/src/schemas.ts";
-import { atomicWriteFileSync } from "@agy-family-control/core/src/win32-fs-safe.ts";
+import {
+  atomicWriteFileSync,
+  defaultFastStateRetryDelays,
+  readBoundedUtf8FileSync,
+} from "@agy-family-control/core/src/win32-fs-safe.ts";
 
 import {
   type DetachedLeaseOp,
@@ -87,11 +91,16 @@ function resolveWorkerUserHomeDir(env: NodeJS.ProcessEnv): string {
 
 function readExistingSnapshotFast(pluginDataDir: string): QuotaStateSnapshot | null {
   const statePath = path.join(pluginDataDir, "quota-state.json");
-  if (!fs.existsSync(statePath)) {
-    return null;
-  }
   try {
-    return parseQuotaStateSnapshotFast(fs.readFileSync(statePath, "utf8"));
+    const content = readBoundedUtf8FileSync(
+      statePath,
+      512 * 1024,
+      defaultFastStateRetryDelays(),
+    );
+    if (content === null) {
+      return null;
+    }
+    return parseQuotaStateSnapshotFast(content);
   } catch {
     return null;
   }

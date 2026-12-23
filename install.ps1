@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.5).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.6).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -813,11 +813,11 @@ function Write-NextEnrollmentInstructions {
     )
     Write-Host ""
     if ($IsUpgrade) {
-        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.5 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已安全升级至 agy-family-control v0.8.5（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.6 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已安全升级至 agy-family-control v0.8.6（Node.js v$NodeVer）。" -ForegroundColor Green
     } else {
-        Write-Host "[Install] Successfully installed agy-family-control v0.8.5 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已成功安装 agy-family-control v0.8.5（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Successfully installed agy-family-control v0.8.6 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已成功安装 agy-family-control v0.8.6（Node.js v$NodeVer）。" -ForegroundColor Green
     }
     Write-Host "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
     Write-Host "             打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"

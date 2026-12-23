@@ -133,27 +133,71 @@ function discoverDefaultLanguageServerLogs(opts?: ParseSafetyClassifierLogsOptio
   return found.slice(0, MAX_DISCOVERED_LOG_FILES).map((item) => item.fullPath);
 }
 
-function readChunkFromOffset(
-  filePath: string,
-  offset: number,
-  bytesToRead: number,
-): string {
-  if (bytesToRead <= 0) {
-    return "";
+function readTailWindowFromFd(
+  fd: number,
+  prevOffset: number | null,
+  fstatSize: number,
+  maxBytesPerFile: number,
+): { chunk: string; endOffset: number; logicalSize: number } {
+  // Determine actual decoded size safely even on Windows DLP minifilter hosts where
+  // path-based `statSync().size` (and on some drivers `fstatSync().size`) includes a +4096 header.
+  let startOffset =
+    prevOffset !== null && prevOffset >= 0 && fstatSize >= prevOffset ? prevOffset : 0;
+  if (fstatSize - startOffset > maxBytesPerFile) {
+    startOffset = Math.max(0, fstatSize - maxBytesPerFile);
   }
-  const fd = fs.openSync(filePath, "r");
-  try {
-    const buf = Buffer.allocUnsafe(bytesToRead);
-    let totalRead = 0;
-    while (totalRead < bytesToRead) {
-      const n = fs.readSync(fd, buf, totalRead, bytesToRead - totalRead, offset + totalRead);
+
+  const readAt = (pos: number, maxLen: number): Buffer => {
+    if (maxLen <= 0) return Buffer.alloc(0);
+    const buf = Buffer.allocUnsafe(maxLen);
+    let total = 0;
+    while (total < maxLen) {
+      let n = 0;
+      try {
+        n = fs.readSync(fd, buf, total, maxLen - total, pos + total);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EINTR") continue;
+        throw err;
+      }
       if (n <= 0) break;
-      totalRead += n;
+      total += n;
     }
-    return buf.subarray(0, totalRead).toString("utf8");
-  } finally {
-    fs.closeSync(fd);
+    return buf.subarray(0, total);
+  };
+
+  let data = readAt(startOffset, maxBytesPerFile);
+  if (data.length === 0 && startOffset > 0) {
+    // Verify whether `startOffset` overshot actual decoded EOF (e.g. legacy DLP-inflated cursor or log truncation).
+    const probe = readAt(startOffset - 1, 1);
+    if (probe.length === 0) {
+      startOffset = 0;
+      data = readAt(0, maxBytesPerFile);
+    }
   }
+
+  let endOffset = startOffset + data.length;
+  if (data.length === maxBytesPerFile) {
+    // Drain/advance in 64 KiB steps if fstatSize underestimated or was exact; usually 0 extra bytes when tail-windowed.
+    const extraProbe = readAt(endOffset, 1);
+    if (extraProbe.length > 0 && fstatSize > endOffset) {
+      // Re-anchor to the actual last `maxBytesPerFile` window up to fstatSize when file exceeded cap on first read.
+      const tailStart = Math.max(startOffset, fstatSize - maxBytesPerFile);
+      if (tailStart > startOffset) {
+        const tailData = readAt(tailStart, maxBytesPerFile);
+        if (tailData.length > 0) {
+          startOffset = tailStart;
+          data = tailData;
+          endOffset = startOffset + data.length;
+        }
+      }
+    }
+  }
+
+  return {
+    chunk: data.toString("utf8"),
+    endOffset,
+    logicalSize: endOffset,
+  };
 }
 
 export function createEmptySafetyLogCursorState(): SafetyLogCursorState {
@@ -200,37 +244,59 @@ export function parseSafetyClassifierLogs(
   let deltaRateLimitedClassifierCount = 0;
   let lastEventAtMs = prevState.lastEventAtMs;
 
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+
   for (const filePath of targetPaths) {
-    let stat: fs.Stats;
+    let fd: number;
     try {
-      stat = fs.statSync(filePath);
-      if (!stat.isFile()) {
-        continue;
-      }
+      fd = fs.openSync(filePath, openFlags);
     } catch {
       continue;
     }
 
-    const fileId = hashOpaqueFileId(filePath);
-    const prevCursor = nextFiles[fileId];
-    let startOffset =
-      prevCursor && stat.size >= prevCursor.offset ? prevCursor.offset : 0;
-
-    // If a fresh/rotated file is larger than maxBytesPerFile, scan its tail window
-    if (stat.size - startOffset > maxBytesPerFile) {
-      startOffset = Math.max(0, stat.size - maxBytesPerFile);
-    }
-
-    const bytesToRead = Math.max(0, stat.size - startOffset);
-    scannedFilesCount += 1;
-
-    if (bytesToRead > 0) {
-      let chunk = "";
-      try {
-        chunk = readChunkFromOffset(filePath, startOffset, bytesToRead);
-      } catch {
+    let stat: fs.Stats;
+    let chunk = "";
+    let endOffset = 0;
+    let logicalSize = 0;
+    try {
+      stat = fs.fstatSync(fd);
+      if (!stat.isFile()) {
         continue;
       }
+      const fileId = hashOpaqueFileId(filePath);
+      const prevCursor = nextFiles[fileId];
+      const mtimeRounded = Math.round(stat.mtimeMs);
+      if (
+        prevCursor &&
+        prevCursor.mtimeMs === mtimeRounded &&
+        prevCursor.size === stat.size
+      ) {
+        scannedFilesCount += 1;
+        continue;
+      }
+      const readRes = readTailWindowFromFd(
+        fd,
+        prevCursor ? prevCursor.offset : null,
+        stat.size,
+        maxBytesPerFile,
+      );
+      chunk = readRes.chunk;
+      endOffset = readRes.endOffset;
+      logicalSize = readRes.logicalSize;
+    } catch {
+      continue;
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error
+      }
+    }
+
+    const fileId = hashOpaqueFileId(filePath);
+    scannedFilesCount += 1;
+
+    if (chunk.length > 0) {
       scannedBytes += Buffer.byteLength(chunk, "utf8");
 
       const lines = chunk.split(/\r?\n/);
@@ -272,8 +338,8 @@ export function parseSafetyClassifierLogs(
     }
 
     nextFiles[fileId] = {
-      offset: stat.size,
-      size: stat.size,
+      offset: endOffset,
+      size: stat.size > 0 ? stat.size : logicalSize,
       mtimeMs: Math.round(stat.mtimeMs),
     };
   }

@@ -8,6 +8,17 @@ import path from "node:path";
  */
 export const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120] as const;
 
+/**
+ * Ultra-short backoff delays (`5ms -> 10ms`) for `<280ms` synchronous/async Hook and fast state file reads on Windows.
+ */
+export const WIN32_FAST_STATE_RETRY_DELAYS_MS = [5, 10] as const;
+
+export function defaultFastStateRetryDelays(
+  platform: NodeJS.Platform = process.platform,
+): readonly number[] {
+  return platform === "win32" ? WIN32_FAST_STATE_RETRY_DELAYS_MS : [];
+}
+
 const TRANSIENT_FS_CODES = new Set([
   "EPERM",
   "EBUSY",
@@ -188,36 +199,121 @@ export function safeCopyFileSync(srcPath: string, destPath: string): void {
   });
 }
 
+const WIN32_RESERVED_DEVICE_BASENAME_RE =
+  /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
+const BOUNDED_READ_CHUNK_BYTES = 64 * 1024;
+
+export function isBlockedWindowsSpecialPath(filePath: string): boolean {
+  const trimmed = filePath.trim();
+  if (!trimmed) return true;
+  if (/^\\\\[.?]\\/i.test(trimmed)) {
+    // Allow extended-length drive paths (`\\?\C:\...`) and UNC shares (`\\?\UNC\...`),
+    // while blocking named pipes (`\\.\pipe\...`, `\\?\pipe\...`) and raw device namespaces.
+    if (!/^\\\\\?\\(?:[A-Za-z]:\\|UNC\\)/i.test(trimmed)) {
+      return true;
+    }
+  }
+  const base = path.win32.basename(trimmed);
+  return WIN32_RESERVED_DEVICE_BASENAME_RE.test(base);
+}
+
+export interface BoundedUtf8FileReadResult {
+  readonly content: string;
+  readonly mtimeMs: number;
+  readonly byteLength: number;
+}
+
 /**
- * Reads a small UTF-8 control/state file using an opened descriptor (`fstatSync(fd)`)
- * instead of path-based `statSync(path)`, avoiding Windows transparent-encryption / DLP
- * filter header offsets on `statSync().size` and preventing path-swap TOCTOU races.
+ * Reads a bounded UTF-8 control/state file together with descriptor `mtimeMs` using an opened
+ * descriptor (`fstatSync(fd)` + bounded `readSync` loop) instead of path-based `statSync(path)`:
+ *   - Eliminates Windows transparent-encryption / DLP filter header offsets (`+4096` bytes on
+ *     `statSync().size`, as well as drivers that retain filter headers on `fstatSync().size`
+ *     until `IRP_MJ_READ`) and Linux/macOS FUSE/virtual size discrepancies.
+ *   - Prevents FIFO/device hangs via `O_NONBLOCK` on POSIX and device/pipe path guards on Windows.
+ *   - Eliminates path-swap TOCTOU races and avoids multi-MiB upfront allocations on large caps.
  */
-export function readBoundedUtf8FileSync(
+export function readBoundedUtf8FileWithMetaSync(
   filePath: string,
   maxBytes: number,
   retryDelaysMs: readonly number[] = [],
-): string | null {
-  if (!Number.isFinite(maxBytes) || maxBytes < 0) {
+): BoundedUtf8FileReadResult | null {
+  if (!filePath || !Number.isFinite(maxBytes) || maxBytes < 0) {
+    return null;
+  }
+  if (process.platform === "win32" && isBlockedWindowsSpecialPath(filePath)) {
     return null;
   }
   const limit = Math.floor(maxBytes);
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+  const readNoIntrSync = (
+    fd: number,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+  ): number => {
+    for (;;) {
+      try {
+        return fs.readSync(fd, buffer, offset, length, null);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EINTR") {
+          continue;
+        }
+        throw err;
+      }
+    }
+  };
+
   try {
-    const readOnce = (): string | null => {
-      const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    const readOnce = (): BoundedUtf8FileReadResult | null => {
+      const fd = fs.openSync(filePath, openFlags);
       try {
         const st = fs.fstatSync(fd);
-        if (!st.isFile() || st.size > limit) {
+        if (!st.isFile()) {
           return null;
         }
-        const buf = Buffer.allocUnsafe(limit + 1);
-        let offset = 0;
-        while (offset <= limit) {
-          const bytesRead = fs.readSync(fd, buf, offset, limit + 1 - offset, null);
-          if (bytesRead === 0) {
-            return buf.subarray(0, offset).toString("utf8");
+        const mtimeMs = Number.isFinite(st.mtimeMs) ? Math.trunc(st.mtimeMs) : 0;
+
+        if (limit <= BOUNDED_READ_CHUNK_BYTES) {
+          const buf = Buffer.allocUnsafe(limit + 1);
+          let offset = 0;
+          while (offset <= limit) {
+            const bytesRead = readNoIntrSync(fd, buf, offset, limit + 1 - offset);
+            if (bytesRead === 0) {
+              return {
+                content: buf.subarray(0, offset).toString("utf8"),
+                mtimeMs,
+                byteLength: offset,
+              };
+            }
+            offset += bytesRead;
           }
-          offset += bytesRead;
+          return null;
+        }
+
+        const chunks: Buffer[] = [];
+        let totalRead = 0;
+        while (totalRead <= limit) {
+          const want = Math.min(BOUNDED_READ_CHUNK_BYTES, limit + 1 - totalRead);
+          const chunk = Buffer.allocUnsafe(want);
+          const bytesRead = readNoIntrSync(fd, chunk, 0, want);
+          if (bytesRead === 0) {
+            const content =
+              totalRead === 0
+                ? ""
+                : chunks.length === 1
+                  ? chunks[0]!.toString("utf8")
+                  : Buffer.concat(chunks, totalRead).toString("utf8");
+            return {
+              content,
+              mtimeMs,
+              byteLength: totalRead,
+            };
+          }
+          totalRead += bytesRead;
+          if (totalRead > limit) {
+            return null;
+          }
+          chunks.push(bytesRead === want ? chunk : chunk.subarray(0, bytesRead));
         }
         return null;
       } finally {
@@ -229,6 +325,144 @@ export function readBoundedUtf8FileSync(
       : readOnce();
   } catch {
     return null;
+  }
+}
+
+/**
+ * Reads a bounded UTF-8 control/state file using an opened descriptor (`fstatSync(fd)` +
+ * bounded `readSync`), avoiding Windows transparent-encryption / DLP filter header offsets
+ * and preventing path-swap TOCTOU races across Windows, Linux, and macOS.
+ */
+export function readBoundedUtf8FileSync(
+  filePath: string,
+  maxBytes: number,
+  retryDelaysMs: readonly number[] = [],
+): string | null {
+  return readBoundedUtf8FileWithMetaSync(filePath, maxBytes, retryDelaysMs)?.content ?? null;
+}
+
+/**
+ * Asynchronous counterpart to `readBoundedUtf8FileSync` for Hook / runtime state reads.
+ */
+export async function readBoundedUtf8File(
+  filePath: string,
+  maxBytes: number,
+  retryDelaysMs: readonly number[] = [],
+): Promise<string | null> {
+  if (!filePath || !Number.isFinite(maxBytes) || maxBytes < 0) {
+    return null;
+  }
+  if (process.platform === "win32" && isBlockedWindowsSpecialPath(filePath)) {
+    return null;
+  }
+  const limit = Math.floor(maxBytes);
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+
+  try {
+    const readOnce = async (): Promise<string | null> => {
+      const fh = await fsp.open(filePath, openFlags);
+      try {
+        const st = await fh.stat();
+        if (!st.isFile()) {
+          return null;
+        }
+        if (limit <= BOUNDED_READ_CHUNK_BYTES) {
+          const buf = Buffer.allocUnsafe(limit + 1);
+          let offset = 0;
+          while (offset <= limit) {
+            const { bytesRead } = await fh.read(buf, offset, limit + 1 - offset, null);
+            if (bytesRead === 0) {
+              return buf.subarray(0, offset).toString("utf8");
+            }
+            offset += bytesRead;
+          }
+          return null;
+        }
+        const chunks: Buffer[] = [];
+        let totalRead = 0;
+        while (totalRead <= limit) {
+          const want = Math.min(BOUNDED_READ_CHUNK_BYTES, limit + 1 - totalRead);
+          const chunk = Buffer.allocUnsafe(want);
+          const { bytesRead } = await fh.read(chunk, 0, want, null);
+          if (bytesRead === 0) {
+            return totalRead === 0
+              ? ""
+              : chunks.length === 1
+                ? chunks[0]!.toString("utf8")
+                : Buffer.concat(chunks, totalRead).toString("utf8");
+          }
+          totalRead += bytesRead;
+          if (totalRead > limit) {
+            return null;
+          }
+          chunks.push(bytesRead === want ? chunk : chunk.subarray(0, bytesRead));
+        }
+        return null;
+      } finally {
+        await fh.close();
+      }
+    };
+    return retryDelaysMs.length > 0
+      ? await withWindowsFsRetry(readOnce, retryDelaysMs)
+      : await readOnce();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a regular file contains at least `minDecodedBytes` of actual readable payload
+ * (immune to `+4096` DLP encryption headers that would falsely satisfy `statSync(path).size > 32`
+ * on empty or `{}` files).
+ */
+export function hasSubstantialDecodedBytesSync(
+  filePath: string,
+  minDecodedBytes: number = 33,
+  retryDelaysMs: readonly number[] = defaultFastStateRetryDelays(),
+): boolean {
+  if (!filePath || !Number.isFinite(minDecodedBytes) || minDecodedBytes <= 0) {
+    return false;
+  }
+  if (process.platform === "win32" && isBlockedWindowsSpecialPath(filePath)) {
+    return false;
+  }
+  const target = Math.max(1, Math.min(4096, Math.floor(minDecodedBytes)));
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+  try {
+    const checkOnce = (): boolean => {
+      const fd = fs.openSync(filePath, openFlags);
+      try {
+        const st = fs.fstatSync(fd);
+        if (!st.isFile()) {
+          return false;
+        }
+        const buf = Buffer.allocUnsafe(target);
+        let offset = 0;
+        while (offset < target) {
+          let bytesRead = 0;
+          try {
+            bytesRead = fs.readSync(fd, buf, offset, target - offset, null);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === "EINTR") {
+              continue;
+            }
+            throw err;
+          }
+          if (bytesRead === 0) {
+            return false;
+          }
+          offset += bytesRead;
+        }
+        return true;
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    return retryDelaysMs.length > 0
+      ? withWindowsFsRetrySync(checkOnce, retryDelaysMs)
+      : checkOnce();
+  } catch {
+    return false;
   }
 }
 

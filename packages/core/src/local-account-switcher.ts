@@ -42,7 +42,11 @@ import {
   type LsClientOptions,
   type RawUserTierLike,
 } from "./ls-client.ts";
-import { atomicWriteFileSync } from "./win32-fs-safe.ts";
+import {
+  atomicWriteFileSync,
+  defaultFastStateRetryDelays,
+  readBoundedUtf8FileSync,
+} from "./win32-fs-safe.ts";
 
 export const ACTIVE_ANTIGRAVITY_CRED_TARGET = "gemini:antigravity";
 export const ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET = "gemini:antigravity-unified";
@@ -1986,10 +1990,13 @@ function extractPowertoolsSnapshotsByEmail(
 
 function readJsonObjectSafe(filePath: string, maxBytes = 8 * 1024 * 1024): Record<string, unknown> | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    const content = readBoundedUtf8FileSync(
+      filePath,
+      maxBytes,
+      defaultFastStateRetryDelays(),
+    );
+    if (content === null) return null;
+    const parsed = JSON.parse(content.replace(/^\uFEFF/, "")) as unknown;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
