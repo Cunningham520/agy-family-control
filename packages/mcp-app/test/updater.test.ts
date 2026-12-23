@@ -4,9 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
+import {spawn} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {zipSync} from "fflate";
 import {APP_VERSION} from "../src/types.ts";
-import {compareStableVersions, newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
+import {applyRelease, compareStableVersions, newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
 
 test("stable releases are compared numerically; no downgrade, prerelease, or invalid-version coercion",()=>{
   assert.ok(newer("0.10.0","0.9.9"));
@@ -320,4 +322,136 @@ test("interrupted update reports incomplete (not tampering), cleans leftover tem
   const cleanView = await readLocalPluginIntegrity(root, { stateTamperDetected: false } as any, state);
   assert.equal(cleanView?.status, "verified");
   assert.equal(cleanView?.updateIncomplete, undefined);
+});
+
+test("U30: no-op installer exiting 0 without changing plugin.json reports retryable install failure instead of integrity", async t => {
+  const {
+    TRACKED_INTEGRITY_FILES,
+    computeClientBuildHashFromMap,
+  } = await import("@agy-family-control/core");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fc-noop-apply-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, "plugin");
+  const state = path.join(tmp, "state");
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+
+  const writeBundle = (dest: string, version: string) => {
+    const files: Record<string, string> = {};
+    for (const rel of TRACKED_INTEGRITY_FILES) {
+      const abs = path.join(dest, ...rel.split("/"));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      const content = rel === "plugin.json"
+        ? JSON.stringify({ name: "agy-family-control", version })
+        : `// ${rel} ${version}\n`;
+      fs.writeFileSync(abs, content, "utf8");
+      files[rel] = createHash("sha256").update(content, "utf8").digest("hex");
+    }
+    const clientBuildHash = computeClientBuildHashFromMap(files);
+    fs.writeFileSync(
+      path.join(dest, "integrity-manifest.json"),
+      JSON.stringify({ version, generatedAtMs: 1_798_000_000_000, files, clientBuildHash }),
+      "utf8",
+    );
+  };
+
+  writeBundle(root, APP_VERSION);
+  const updater = new PluginUpdater(root, state, {
+    latestVersion: async () => "9.9.9",
+    notify: async () => true,
+    downloadRelease: async () => ({ checks: "", bytes: Buffer.alloc(0) }),
+    prepareRelease: async (stage, version) => { writeBundle(stage, version); },
+    applyRelease: async () => { /* Simulates silent exit-0 no-op without modifying root */ },
+    safeToSwitch: async () => true,
+    sleep: async () => {},
+  }, root);
+
+  assert.equal((await updater.check(true)).phase, "available");
+  updater.install("9.9.9");
+  for (let i = 0; i < 40 && !["failed", "installed"].includes(updater.get().phase); i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.deepEqual(updater.get(), { phase: "failed", reason: "install", version: "9.9.9" });
+});
+
+test("U30: real applyRelease upgrades an existing installation on Windows (detached Node->PowerShell) and POSIX", async t => {
+  const { verifyPluginIntegrity } = await import("@agy-family-control/core");
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  if (!fs.existsSync(path.join(repoRoot, "integrity-manifest.json")) || !fs.existsSync(path.join(repoRoot, "dist/mcp-app/server.mjs"))) {
+    t.skip("Built repository artifacts required for real applyRelease integration test");
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fc-real-apply-"));
+  const holders: Array<ReturnType<typeof spawn>> = [];
+  t.after(async () => {
+    for (const h of holders) {
+      if (h.exitCode === null && h.signalCode === null) {
+        const exited = new Promise<void>((resolve) => h.once("exit", () => resolve()));
+        try { h.kill(); } catch {}
+        await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+      }
+    }
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 15, retryDelay: 60 });
+  });
+
+  const stage = path.join(tmp, "stage");
+  const configDir = path.join(tmp, ".gemini", "config");
+  const root = path.join(configDir, "plugins", "agy-family-control");
+  const state = path.join(tmp, "state");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+
+  const copyRuntimeFiles = (dest: string) => {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const f of ["plugin.json", "hooks.json", "mcp_config.json", "integrity-manifest.json", "LICENSE", "PRIVACY.md", "README.md", "install.ps1", "uninstall.ps1"]) {
+      const src = path.join(repoRoot, f);
+      if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dest, f));
+    }
+    if (fs.existsSync(path.join(repoRoot, "scripts/install.sh"))) {
+      fs.copyFileSync(path.join(repoRoot, "scripts/install.sh"), path.join(dest, "install.sh"));
+    }
+    for (const d of ["assets", "dist", "rules", "sidecars", "skills"]) {
+      const srcDir = path.join(repoRoot, d);
+      if (fs.existsSync(srcDir)) {
+        fs.cpSync(srcDir, path.join(dest, d), {
+          recursive: true,
+          filter: (p) => !path.basename(p).startsWith("preview-") && !p.endsWith(".map"),
+        });
+      }
+    }
+  };
+
+  // Stage contains the current built release (APP_VERSION)
+  copyRuntimeFiles(stage);
+
+  // Target simulates an existing v0.8.5 installation
+  copyRuntimeFiles(root);
+  const oldPkg = JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8"));
+  oldPkg.version = "0.8.5";
+  fs.writeFileSync(path.join(root, "plugin.json"), JSON.stringify(oldPkg, null, 2) + "\n", "utf8");
+
+  // 1. Atomic directory swap upgrade via real applyRelease
+  await applyRelease(stage, root, state);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8")).version, APP_VERSION);
+  const v1 = await verifyPluginIntegrity(root);
+  assert.equal(v1.status, "verified");
+  assert.equal(v1.version, APP_VERSION);
+  assert.equal(fs.readdirSync(configDir).some((n) => n.startsWith(".agy-stage-") || n.startsWith(".agy-previous-") || n.startsWith(".agy-prev-")), false);
+
+  // 2. On Windows, also verify in-place fallback path when a child process holds root as CWD
+  if (process.platform === "win32") {
+    const oldPkg2 = JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8"));
+    oldPkg2.version = "0.8.5";
+    fs.writeFileSync(path.join(root, "plugin.json"), JSON.stringify(oldPkg2, null, 2) + "\n", "utf8");
+    const holder = spawn(process.execPath, ["-e", "setInterval(()=>{}, 1000)"], { cwd: root, windowsHide: true });
+    holders.push(holder);
+    await new Promise((r) => setTimeout(r, 250));
+
+    await applyRelease(stage, root, state);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8")).version, APP_VERSION);
+    const v2 = await verifyPluginIntegrity(root);
+    assert.equal(v2.status, "verified");
+    assert.equal(v2.version, APP_VERSION);
+  }
 });

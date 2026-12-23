@@ -137,20 +137,62 @@ export async function prepareRelease(dir: string, version: string, checks: strin
 export async function applyRelease(dir: string, root: string, state: string) {
   const win = process.platform === "win32";
   const pwsh = path.join(process.env.ProgramFiles || "C:\\Program Files","PowerShell","7","pwsh.exe");
-  const exe = win ? fs.existsSync(pwsh) ? pwsh : path.join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe") : "/bin/bash";
-  const args = win
+  const psExe = win
+    ? (fs.existsSync(pwsh) ? pwsh : path.join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe"))
+    : "/bin/bash";
+  const installerArgs = win
     ? ["-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-File",path.join(dir,"install.ps1"),"-SourceDir",dir,
        "-TargetDir",root,"-DataDir",state,"-Force","-SkipHotReload"]
     : [path.join(dir,"install.sh"),"--source",dir,"--target",root,"--data-dir",state,"--force"];
+  // Ensure the active Node.js runtime directory is visible on PATH for install.ps1 / install.sh
+  // even when the desktop host launches MCP with a minimal PATH.
+  const nodeDir = path.dirname(process.execPath);
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const currentPath = process.env[pathKey] ?? "";
+  const hasNodeDir = currentPath
+    .split(path.delimiter)
+    .some((p) => p && (win ? p.toLowerCase() === nodeDir.toLowerCase() : p === nodeDir));
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...(nodeDir && !hasNodeDir ? { [pathKey]: currentPath ? `${nodeDir}${path.delimiter}${currentPath}` : nodeDir } : {}),
+    ...(win && process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+  };
   // Spawn detached so a host-initiated MCP restart when plugin.json changes cannot terminate
   // the installer mid-swap; still await completion and enforce a 180s timeout.
+  // On Windows, spawning pwsh.exe / powershell.exe directly with `detached: true` + `windowsHide: true`
+  // sets DETACHED_PROCESS (no console), causing PowerShell ConsoleHost.Start to crash or silently
+  // exit 0 in ~150ms without running install.ps1 (U30). Trampoline through a detached Node process
+  // that invokes PowerShell attached with `windowsHide: true` (CREATE_NO_WINDOW hidden console).
+  const spawnExe = win ? process.execPath : psExe;
+  const spawnArgs = win
+    ? [
+        "-e",
+        [
+          'const { spawnSync } = require("node:child_process");',
+          'const r = spawnSync(process.argv[1], process.argv.slice(2), {',
+          '  cwd: process.cwd(),',
+          '  windowsHide: true,',
+          '  timeout: 175000,',
+          '  stdio: ["ignore", "ignore", "pipe"],',
+          '  encoding: "utf8",',
+          '});',
+          'try { if (r.stderr) process.stderr.write(r.stderr); } catch {}',
+          'if (r.error) { try { process.stderr.write(String(r.error) + "\\n"); } catch {} process.exit(1); }',
+          'process.exit(typeof r.status === "number" ? r.status : 1);',
+        ].join(" "),
+        "--",
+        psExe,
+        ...installerArgs,
+      ]
+    : installerArgs;
   await new Promise<void>((resolveApply, rejectApply) => {
     let settled = false;
     let stderrTail = "";
-    const child = spawn(exe, args, {
+    const child = spawn(spawnExe, spawnArgs, {
       detached: true,
       windowsHide: true,
       cwd: dir,
+      env: childEnv,
       stdio: ["ignore", "ignore", "pipe"],
     });
     const finish = (err?: Error) => {
@@ -161,7 +203,10 @@ export async function applyRelease(dir: string, root: string, state: string) {
       else resolveApply();
     };
     const timer = setTimeout(() => {
-      try { child.kill(); } catch {}
+      try {
+        if (!win && child.pid) process.kill(-child.pid, "SIGTERM");
+        else child.kill();
+      } catch {}
       finish(new Error("Installer timed out"));
     }, 180_000);
     child.stderr?.on("data", (chunk: Buffer | string) => {
@@ -513,7 +558,12 @@ export class PluginUpdater {
       this.status = {phase:"installing",version};
       await this.ops.applyRelease(stage,this.root,this.state);
       reason = "integrity";
-      if (await this.diskVersion() !== version || (expected && this.verifiedBuild !== expected.clientBuildHash)) throw Error("Invalid installed version");
+      const installedVersion = await this.diskVersion();
+      if (installedVersion === APP_VERSION && (!expected || !this.verifiedBuild)) {
+        reason = "install";
+        throw Error("Installer exited without updating plugin files");
+      }
+      if (installedVersion !== version || (expected && this.verifiedBuild !== expected.clientBuildHash)) throw Error("Invalid installed version");
       clearUpdateTransactionStateSync(this.state);
       cleanupStaleUpgradeTempDirs(this.root, { forceCleanPluginDirs: true });
       await this.reloadWhenIdle(version);
