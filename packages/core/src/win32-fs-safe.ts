@@ -200,7 +200,7 @@ export function readBoundedUtf8FileSync(
 ): string | null {
   try {
     const readOnce = (): string | null => {
-      const fd = fs.openSync(filePath, "r");
+      const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
       try {
         const st = fs.fstatSync(fd);
         if (!st.isFile() || st.size > maxBytes) {
