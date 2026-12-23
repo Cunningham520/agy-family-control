@@ -198,15 +198,28 @@ export function readBoundedUtf8FileSync(
   maxBytes: number,
   retryDelaysMs: readonly number[] = [],
 ): string | null {
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) {
+    return null;
+  }
+  const limit = Math.floor(maxBytes);
   try {
     const readOnce = (): string | null => {
       const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
       try {
         const st = fs.fstatSync(fd);
-        if (!st.isFile() || st.size > maxBytes) {
+        if (!st.isFile() || st.size > limit) {
           return null;
         }
-        return fs.readFileSync(fd, "utf8");
+        const buf = Buffer.allocUnsafe(limit + 1);
+        let offset = 0;
+        while (offset <= limit) {
+          const bytesRead = fs.readSync(fd, buf, offset, limit + 1 - offset, null);
+          if (bytesRead === 0) {
+            return buf.subarray(0, offset).toString("utf8");
+          }
+          offset += bytesRead;
+        }
+        return null;
       } finally {
         fs.closeSync(fd);
       }

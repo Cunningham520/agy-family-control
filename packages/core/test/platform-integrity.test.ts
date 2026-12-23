@@ -112,7 +112,11 @@ test("readLocalSealKeySync and readLocalTamperStateSync ignore inflated statSync
   assert.ok(readLocalSealKeySync(dir)?.equals(expectedKey));
   assert.equal(readLocalTamperStateSync(dir).stateTamperCount, 3);
 
+  const exactPath = path.join(dir, "exact.txt");
+  fs.writeFileSync(exactPath, "a".repeat(256), "utf8");
+  assert.equal(readBoundedUtf8FileSync(exactPath, 256)?.length, 256);
+
   const oversizedPath = path.join(dir, "oversized.txt");
-  fs.writeFileSync(oversizedPath, "x".repeat(300), "utf8");
+  fs.writeFileSync(oversizedPath, "x".repeat(257), "utf8");
   assert.equal(readBoundedUtf8FileSync(oversizedPath, 256), null);
 });
