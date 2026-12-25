@@ -6600,6 +6600,7 @@ async function handleDashboardHost(
         op: parsed.data.op,
         bucketId: parsed.data.bucketId,
         fullPoolMicroUsd: parsed.data.fullPoolMicroUsd,
+        preserveSamples: parsed.data.preserveSamples,
         actorBlindId: member.accountBlindId || null,
       }),
     });

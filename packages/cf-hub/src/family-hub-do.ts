@@ -368,6 +368,7 @@ export interface InternalCalibratePoolRequest {
   op: "set" | "reset";
   bucketId: string;
   fullPoolMicroUsd?: number;
+  preserveSamples?: boolean;
   actorBlindId?: string | null;
 }
 
@@ -3292,7 +3293,8 @@ export class FamilyHubDO implements DurableObject {
     sourceMode: "solo_verified" | "full_coverage_verified",
     nowMs: number,
     verifiedThroughAtMs = 0,
-  ): Promise<void> {
+    allowImmediateDownward = false,
+  ): Promise<boolean> {
     const sql = this.ctx.storage.sql;
     const catalogVer = policySnap.priceCatalogVersion ?? 1;
     const minSampledAtMs = nowMs - CALIBRATION_SAMPLE_MAX_AGE_MS;
@@ -3349,7 +3351,7 @@ export class FamilyHubDO implements DurableObject {
 
     // Full scan coverage cannot establish that in-flight requests have landed.
     const minSamples = 4;
-    if (rows.length < minSamples) return;
+    if (rows.length < minSamples) return false;
 
     if (sourceMode === "solo_verified") {
       const byDevice = new Map<string, number[]>();
@@ -3368,26 +3370,26 @@ export class FamilyHubDO implements DurableObject {
         const minM = Math.min(...devMedians);
         const maxM = Math.max(...devMedians);
         if (minM > 0 && (maxM - minM) / minM > 0.55) {
-          return;
+          return false;
         }
       }
     }
 
     const allValues = rows.map((r) => r.implied_full_micro_usd);
     const rawMedian = computeNumericMedian(allValues);
-    if (rawMedian <= 0) return;
+    if (rawMedian <= 0) return false;
 
     // Allow up to 55% dispersion around the median to accommodate real cache-hit variance
     // across sessions (e.g. 90% cache-read vs 30% fresh input on Gemini/Claude).
     const cleanValues = allValues.filter(
       (v) => Math.abs(v - rawMedian) / rawMedian <= 0.55,
     );
-    if (cleanValues.length < minSamples) return;
+    if (cleanValues.length < minSamples) return false;
 
     const finalMedian = computeNumericMedian(cleanValues);
-    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return;
+    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return false;
     const current = policySnap.poolFullMicroUsd.get(bucketId) ?? defaultFullPoolMicroUsd(bucketId);
-    if (finalMedian < current) {
+    if (!allowImmediateDownward && finalMedian < current) {
       const reset = sql.exec<{ r: number }>(
         "SELECT MAX(window_reset_at_ms) r FROM window_ledger_live WHERE bucket_id=? AND used_cost_micro_usd>0",
         bucketId,
@@ -3412,7 +3414,7 @@ export class FamilyHubDO implements DurableObject {
           cleanValues.length,
           catalogVer,
         );
-        return;
+        return false;
       }
     }
     const prevMeta = policySnap.poolCalibrationMeta.get(bucketId);
@@ -3434,7 +3436,7 @@ export class FamilyHubDO implements DurableObject {
     });
 
     // Re-check manual override after async D1 write so a concurrent admin override is never clobbered!
-    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return;
+    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return false;
 
     sql.exec("DELETE FROM deferred_calibrations WHERE bucket_id=?", bucketId);
     policySnap.poolFullMicroUsd.set(bucketId, finalMedian);
@@ -3459,6 +3461,7 @@ export class FamilyHubDO implements DurableObject {
 
     // Immediately heal raw `window_ledger_live.used_estimated_ppm` (#10 Anomaly #5a)
     this.healLiveWindowEstimatedPpmForBucketSync(bucketId, finalMedian);
+    return true;
   }
 
   // ============================================================================
@@ -6409,9 +6412,17 @@ export class FamilyHubDO implements DurableObject {
     const firstHigh = state?.first_high_ms ?? 0;
     if (candidate) {
       if (Math.floor(sampled / 60_000) <= Math.floor(candidate / 60_000)) return false;
-      const sustainedHigh =
-        rem >= 980_000 ||
-        (rem >= 900_000 && preRem >= 0 && rem - preRem >= 100_000);
+      // For small top-up refills (100% - preRem < 15% jumping back to 100%), require strict
+      // sustained elevation above `preRem` to prevent transient spikes or rolling drift.
+      const isSmallTopUpCandidate =
+        preRem >= 0 && 1_000_000 - preRem < 150_000;
+      const sustainedHigh = isSmallTopUpCandidate
+        ? rem > preRem &&
+          (rem >= 995_000 ||
+            rem - preRem >=
+              Math.max(15_000, Math.floor((1_000_000 - preRem) * 0.5)))
+        : rem >= 980_000 ||
+          (rem >= 900_000 && preRem >= 0 && rem - preRem >= 100_000);
       if (sustainedHigh) {
         // Retain events from the first full minute (preserving across brief peer cache skew).
         const anchor =
@@ -6444,7 +6455,10 @@ export class FamilyHubDO implements DurableObject {
       sql.exec("DELETE FROM pool_coverage_watermarks WHERE bucket_id=?", bucket);
       return false;
     }
-    if (rem >= 980_000 && rem - previous.remaining >= 150_000) {
+    const isLargeRefill = rem >= 980_000 && rem - previous.remaining >= 150_000;
+    const isSmallCeilingRefill =
+      rem >= 999_000 && rem - previous.remaining >= 20_000;
+    if (isLargeRefill || isSmallCeilingRefill) {
       const nextFirstHigh =
         firstHigh > 0 && sampled - firstHigh <= REFILL_PEER_SKEW_MS ? firstHigh : sampled;
       sql.exec(
@@ -8056,6 +8070,7 @@ export class FamilyHubDO implements DurableObject {
       let effectiveMicroUsd = defMicroUsd;
       let sampleCount = 0;
 
+      let calibratedAfterOp = body.op === "set";
       if (body.op === "set") {
         if (
           typeof body.fullPoolMicroUsd !== "number" ||
@@ -8086,6 +8101,45 @@ export class FamilyHubDO implements DurableObject {
           calibrationMode: "manual_override",
           nowMs,
         });
+        this.healLiveWindowEstimatedPpmForBucketSync(bucketId, effectiveMicroUsd);
+      } else if (body.preserveSamples === true) {
+        this.ctx.storage.sql.exec("DELETE FROM deferred_calibrations WHERE bucket_id=?", bucketId);
+        await clearPoolCalibrationOverride(this.env.DB, {
+          familyId: body.familyId,
+          bucketId,
+          nowMs,
+        });
+        const snapAfterClear = await this.loadPolicySnapshot(body.familyId, true);
+        let promoted = await this.recomputePoolCalibrationFromBuffer(
+          body.familyId,
+          bucketId,
+          snapAfterClear,
+          "full_coverage_verified",
+          nowMs,
+          0,
+          true,
+        );
+        if (!promoted) {
+          promoted = await this.recomputePoolCalibrationFromBuffer(
+            body.familyId,
+            bucketId,
+            snapAfterClear,
+            "solo_verified",
+            nowMs,
+            0,
+            true,
+          );
+        }
+        calibratedAfterOp = promoted;
+        effectiveMicroUsd =
+          snapAfterClear.poolFullMicroUsd.get(bucketId) ?? defMicroUsd;
+        sampleCount =
+          this.ctx.storage.sql
+            .exec<{ cnt: number }>(
+              `SELECT COUNT(*) AS cnt FROM calibration_samples_buffer WHERE bucket_id = ?`,
+              bucketId,
+            )
+            .toArray()[0]?.cnt ?? 0;
         this.healLiveWindowEstimatedPpmForBucketSync(bucketId, effectiveMicroUsd);
       } else {
         this.ctx.storage.sql.exec(
@@ -8140,7 +8194,7 @@ export class FamilyHubDO implements DurableObject {
             refreshedSnap.poolFullMicroUsd.get(bucketId) ?? defMicroUsd,
           defaultFullPoolMicroUsd: defMicroUsd,
           manualOverride: body.op === "set",
-          calibrated: body.op === "set",
+          calibrated: calibratedAfterOp,
           sampleCount,
           policyRevision: refreshedSnap.policyRevision,
           serverTimeMs: nowMs,

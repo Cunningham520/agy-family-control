@@ -26,6 +26,7 @@ class NodeDurableObjectEntry {
     this.scheduledAlarmMs = null;
     this.sockets = new Map();
     this.waitUntils = [];
+    this._gate = Promise.resolve();
 
     // Persistent KV table for `ctx.storage.get/put/delete`
     this.sqlite.exec(`
@@ -160,6 +161,15 @@ class NodeDurableObjectEntry {
     this.instance = new FamilyHubDOClass(state, env);
   }
 
+  runExclusive(fn) {
+    const next = this._gate.then(fn, fn);
+    this._gate = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async drainWaitUntils() {
     while (this.waitUntils.length > 0) {
       const batch = this.waitUntils.splice(0);
@@ -172,20 +182,26 @@ class NodeDurableObjectEntry {
       return false;
     }
     if (this.runningAlarm) return false;
-    this.runningAlarm = true;
-    this.scheduledAlarmMs = null;
-    try {
-      await this.instance.alarm();
-      await this.drainWaitUntils();
-      if (this.scheduledAlarmMs === null) this.sqlite.exec("DELETE FROM _agy_do_kv WHERE k='alarm:due'");
-      return true;
-    } catch (error) {
-      this.scheduledAlarmMs = Math.min(this.scheduledAlarmMs ?? Infinity, nowMs + 30_000);
-      this.sqlite.prepare("INSERT OR REPLACE INTO _agy_do_kv(k,v) VALUES('alarm:due',?)").run(String(this.scheduledAlarmMs));
-      throw error;
-    } finally {
-      this.runningAlarm = false;
-    }
+    return await this.runExclusive(async () => {
+      if (!force && (this.scheduledAlarmMs === null || this.scheduledAlarmMs > nowMs)) {
+        return false;
+      }
+      if (this.runningAlarm) return false;
+      this.runningAlarm = true;
+      this.scheduledAlarmMs = null;
+      try {
+        await this.instance.alarm();
+        await this.drainWaitUntils();
+        if (this.scheduledAlarmMs === null) this.sqlite.exec("DELETE FROM _agy_do_kv WHERE k='alarm:due'");
+        return true;
+      } catch (error) {
+        this.scheduledAlarmMs = Math.min(this.scheduledAlarmMs ?? Infinity, nowMs + 30_000);
+        this.sqlite.prepare("INSERT OR REPLACE INTO _agy_do_kv(k,v) VALUES('alarm:due',?)").run(String(this.scheduledAlarmMs));
+        throw error;
+      } finally {
+        this.runningAlarm = false;
+      }
+    });
   }
 
   close() {
@@ -276,7 +292,7 @@ export async function createNodeFamilyHubNamespace({
         fetch: async (input, init) => {
           const req =
             input instanceof Request ? input : new Request(String(input), init);
-          return await entry.instance.fetch(req);
+          return await entry.runExclusive(() => entry.instance.fetch(req));
         },
       };
     },

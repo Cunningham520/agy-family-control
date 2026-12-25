@@ -10,7 +10,11 @@ import {
   computePseudonymousSessionKey,
   encryptE2eeBlob,
 } from "./crypto-e2ee.ts";
-import { priceTokenUsage, type PriceCatalogEntry } from "./pricing-catalog.ts";
+import {
+  priceTokenUsage,
+  resolveCanonicalPricingPattern,
+  type PriceCatalogEntry,
+} from "./pricing-catalog.ts";
 import { loadSqliteSync } from "./quiet-sqlite-warning.ts";
 import {
   assertZeroForbiddenOutboundData,
@@ -125,6 +129,7 @@ export interface StepDigestSnapshot {
   readonly totalTokens: number;
   readonly costMicroUsd: number;
   readonly isProvisional: number; // 0 | 1
+  readonly isCompaction?: 0 | 1;
   readonly createdAtMs?: number;
   readonly hasExplicitTimestamp?: boolean;
   readonly requestId?: string;
@@ -536,11 +541,27 @@ function extractModelSelectionFromUserInput(
     if (typeof cand !== "string" || !cand.includes("Model Selection")) {
       continue;
     }
-    const match = cand.match(
-      /Model Selection[^\r\n]*?(?:\bto\s+|:\s*)["'`]?([A-Za-z0-9][A-Za-z0-9._:/-]{1,96})["'`]?/i,
+    // Prefer structured `<USER_SETTINGS_CHANGE>` block when present, and require an explicit
+    // settings-change phrase or header line so casual prose mentioning "Model Selection" is ignored.
+    let searchTarget = cand;
+    const settingsBlock = cand.match(
+      /<USER_SETTINGS_CHANGE>([\s\S]*?)<\/USER_SETTINGS_CHANGE>/i,
     );
+    const explicitHeaderOrChangeRe =
+      /(?:changed\s+setting\s+[`'"]?Model Selection[`'"]?(?:\s+from\s+[^\r\n]+?\s+to|\s+to|\s*:)|^\s*Model Selection\s*(?:changed(?:\s+from\s+[^\r\n]+?)?\s+to|:))\s*["'`]?([A-Za-z0-9][A-Za-z0-9._:/-]*(?:[ \t]+[A-Za-z0-9._:/-]+|[ \t]*\([A-Za-z0-9._:/ -]+\))*)/im;
+    if (settingsBlock?.[1]) {
+      searchTarget = settingsBlock[1];
+    }
+    const match = searchTarget.match(explicitHeaderOrChangeRe);
     if (match?.[1]) {
-      return match[1].replace(/[.,;]+$/, "");
+      const cleaned = match[1].replace(/[.,;]+$/, "").trim();
+      if (
+        cleaned.length > 0 &&
+        cleaned.toLowerCase() !== "auto" &&
+        cleaned.toLowerCase() !== "unknown"
+      ) {
+        return cleaned;
+      }
     }
   }
   return null;
@@ -551,9 +572,11 @@ interface RawParsedStep {
   readonly explicitModel: string | null;
   readonly inheritedModelAtStep: string;
   readonly createdAtMs: number;
+  readonly completedAtMs?: number;
   readonly hasExplicitTimestamp: boolean;
   readonly explicitRequestId?: string;
   readonly checkpointEpoch: number;
+  readonly isCompaction?: boolean;
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
@@ -683,6 +706,7 @@ export function computeJsonlStepBaseFingerprint(input: {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  readonly stepKind?: "PLANNER_RESPONSE" | "CHECKPOINT";
 }): { readonly baseDigest: string; readonly kind: StepFingerprintKind } {
   const strongPairs: Array<[string, unknown]> = [];
   for (const key of STRONG_JSONL_IDENTITY_KEYS) {
@@ -698,33 +722,64 @@ export function computeJsonlStepBaseFingerprint(input: {
     }
   }
 
+  const kindTag =
+    input.stepKind === "CHECKPOINT" ? "checkpoint:v1" : null;
+
   if (strongPairs.length > 0) {
-    const payload = JSON.stringify([
-      "jsonl:v1",
-      input.modelHint,
-      input.createdAtMs,
-      input.inputTokens,
-      input.outputTokens,
-      input.cacheReadTokens,
-      input.cacheWriteTokens,
-      strongPairs,
-    ]);
+    const payload = JSON.stringify(
+      kindTag
+        ? [
+            "jsonl:v1",
+            kindTag,
+            input.modelHint,
+            input.createdAtMs,
+            input.inputTokens,
+            input.outputTokens,
+            input.cacheReadTokens,
+            input.cacheWriteTokens,
+            strongPairs,
+          ]
+        : [
+            "jsonl:v1",
+            input.modelHint,
+            input.createdAtMs,
+            input.inputTokens,
+            input.outputTokens,
+            input.cacheReadTokens,
+            input.cacheWriteTokens,
+            strongPairs,
+          ],
+    );
     return {
       baseDigest: computeMetadataBlobDigest(Buffer.from(payload, "utf8")),
       kind: "strong",
     };
   }
 
-  const coarsePayload = JSON.stringify([
-    "coarse:v1",
-    input.stepIndex,
-    input.modelHint,
-    input.createdAtMs,
-    input.inputTokens,
-    input.outputTokens,
-    input.cacheReadTokens,
-    input.cacheWriteTokens,
-  ]);
+  const coarsePayload = JSON.stringify(
+    kindTag
+      ? [
+          "coarse:v1",
+          kindTag,
+          input.stepIndex,
+          input.modelHint,
+          input.createdAtMs,
+          input.inputTokens,
+          input.outputTokens,
+          input.cacheReadTokens,
+          input.cacheWriteTokens,
+        ]
+      : [
+          "coarse:v1",
+          input.stepIndex,
+          input.modelHint,
+          input.createdAtMs,
+          input.inputTokens,
+          input.outputTokens,
+          input.cacheReadTokens,
+          input.cacheWriteTokens,
+        ],
+  );
   return {
     baseDigest: computeMetadataBlobDigest(Buffer.from(coarsePayload, "utf8")),
     kind: "coarse",
@@ -1717,12 +1772,32 @@ export class LocalStateDatabase {
           provisional_count = MAX(0, provisional_count + ?)
       WHERE hour_key_ms = ? AND account_blind_id = ? AND root_session_key = ? AND bucket_id = ? AND model_normalized = ?
     `);
+    const upsertRollupMigrationStmt = this.db.prepare(`
+      INSERT INTO local_hourly_rollups (
+        hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
+        steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+        thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized)
+      DO UPDATE SET
+        steps_count = MAX(0, steps_count + excluded.steps_count),
+        input_tokens = MAX(0, input_tokens + excluded.input_tokens),
+        output_tokens = MAX(0, output_tokens + excluded.output_tokens),
+        cache_read_tokens = MAX(0, cache_read_tokens + excluded.cache_read_tokens),
+        cache_write_tokens = MAX(0, cache_write_tokens + excluded.cache_write_tokens),
+        thinking_tokens = MAX(0, thinking_tokens + excluded.thinking_tokens),
+        compaction_tokens = MAX(0, compaction_tokens + excluded.compaction_tokens),
+        total_tokens = MAX(0, total_tokens + excluded.total_tokens),
+        cost_micro_usd = MAX(0, cost_micro_usd + excluded.cost_micro_usd),
+        provisional_count = MAX(0, provisional_count + excluded.provisional_count)
+    `);
     const upsertQueueStmt = this.db.prepare(`
       INSERT INTO outbound_events_queue (
         event_id, account_blind_id, bucket_id, occurred_minute_ms,
         payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
       ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
       ON CONFLICT(event_id) DO UPDATE SET
+        bucket_id = excluded.bucket_id,
         payload_json = excluded.payload_json,
         payload_hash = excluded.payload_hash,
         retry_count = 0,
@@ -1753,6 +1828,22 @@ export class LocalStateDatabase {
         bucketId: string;
         model: string;
       }> = [];
+      const rollupBucketMigrations: Array<{
+        hourKeyMs: number;
+        accountBlindId: string;
+        bucketId: string;
+        model: string;
+        dSteps: number;
+        dIn: number;
+        dOut: number;
+        dCr: number;
+        dCw: number;
+        dThinking: number;
+        dCompaction: number;
+        dTotal: number;
+        dCost: number;
+        dProv: number;
+      }> = [];
       const queueUpdates: Array<{ event: OutboundUsageEvent; payloadJson: string }> =
         [];
 
@@ -1771,17 +1862,23 @@ export class LocalStateDatabase {
             thinkingAlreadyInOutput: dig.thinkingTokens === 0,
           },
         });
+        const nextBucketId = repriced.defaultFiveHourBucketId;
+        const nextWeeklyBucketId = dig.weeklyBucketId
+          ? repriced.defaultWeeklyBucketId
+          : null;
         if (
           repriced.pricingStatus === "provisional_priced" &&
-          repriced.costMicroUsd === dig.costMicroUsd
+          repriced.costMicroUsd === dig.costMicroUsd &&
+          nextBucketId === dig.bucketId &&
+          nextWeeklyBucketId === (dig.weeklyBucketId ?? null)
         ) {
           continue;
         }
         const nextIsProv = repriced.pricingStatus === "provisional_priced" ? 1 : 0;
         const nextHash = await computePayloadHash({
           accountBlindId: dig.accountBlindId,
-          bucketId: dig.bucketId,
-          weeklyBucketId: dig.weeklyBucketId ?? null,
+          bucketId: nextBucketId,
+          weeklyBucketId: nextWeeklyBucketId,
           model: repriced.normalizedModel,
           in: dig.inTokens,
           out: dig.outTokens,
@@ -1798,6 +1895,8 @@ export class LocalStateDatabase {
         digests[idxKey] = {
           ...dig,
           hash: nextHash,
+          bucketId: nextBucketId,
+          weeklyBucketId: nextWeeklyBucketId,
           costMicroUsd: repriced.costMicroUsd,
           totalTokens: repriced.totalTokens,
           isProvisional: nextIsProv,
@@ -1805,14 +1904,53 @@ export class LocalStateDatabase {
         changed = true;
         repricedStepsCount += 1;
 
-        rollupAdjustments.push({
-          dCost: repriced.costMicroUsd - dig.costMicroUsd,
-          dProv: nextIsProv - dig.isProvisional,
-          hourKeyMs: dig.hourKeyMs,
-          accountBlindId: dig.accountBlindId,
-          bucketId: dig.bucketId,
-          model: dig.model,
-        });
+        if (nextBucketId === dig.bucketId) {
+          rollupAdjustments.push({
+            dCost: repriced.costMicroUsd - dig.costMicroUsd,
+            dProv: nextIsProv - dig.isProvisional,
+            hourKeyMs: dig.hourKeyMs,
+            accountBlindId: dig.accountBlindId,
+            bucketId: dig.bucketId,
+            model: dig.model,
+          });
+        } else {
+          const oldComp = dig.isCompaction ? dig.totalTokens : 0;
+          const nextComp = dig.isCompaction ? repriced.totalTokens : 0;
+          rollupBucketMigrations.push(
+            {
+              hourKeyMs: dig.hourKeyMs,
+              accountBlindId: dig.accountBlindId,
+              bucketId: dig.bucketId,
+              model: dig.model,
+              dSteps: -1,
+              dIn: -dig.inTokens,
+              dOut: -dig.outTokens,
+              dCr: -dig.crTokens,
+              dCw: -dig.cwTokens,
+              dThinking: -dig.thinkingTokens,
+              dCompaction: -oldComp,
+              dTotal: -dig.totalTokens,
+              dCost: -dig.costMicroUsd,
+              dProv: -dig.isProvisional,
+            },
+            {
+              hourKeyMs: dig.hourKeyMs,
+              accountBlindId: dig.accountBlindId,
+              bucketId: nextBucketId,
+              model: dig.model,
+              dSteps: 1,
+              dIn: dig.inTokens,
+              dOut: dig.outTokens,
+              dCr: dig.crTokens,
+              dCw: dig.cwTokens,
+              dThinking: dig.thinkingTokens,
+              dCompaction: nextComp,
+              dTotal: repriced.totalTokens,
+              dCost: repriced.costMicroUsd,
+              dProv: nextIsProv,
+            },
+          );
+        }
 
         if (params.familyId && /^[0-9a-f]{64}$/.test(dig.accountBlindId)) {
           const targets: Array<{
@@ -1822,14 +1960,14 @@ export class LocalStateDatabase {
           }> = [
             {
               eventId: dig.eventId,
-              bucketId: dig.bucketId,
+              bucketId: nextBucketId,
               windowResetAtMs: dig.windowResetAtMs,
             },
           ];
-          if (dig.weeklyEventId && dig.weeklyBucketId) {
+          if (dig.weeklyEventId && nextWeeklyBucketId) {
             targets.push({
               eventId: dig.weeklyEventId,
-              bucketId: dig.weeklyBucketId,
+              bucketId: nextWeeklyBucketId,
               windowResetAtMs:
                 dig.weeklyWindowResetAtMs ??
                 dig.occurredMinuteMs + 7 * 86_400_000,
@@ -1903,6 +2041,25 @@ export class LocalStateDatabase {
               rootSessionKey,
               adj.bucketId,
               adj.model,
+            );
+          }
+          for (const mig of rollupBucketMigrations) {
+            upsertRollupMigrationStmt.run(
+              mig.hourKeyMs,
+              mig.accountBlindId,
+              rootSessionKey,
+              mig.bucketId,
+              mig.model,
+              mig.dSteps,
+              mig.dIn,
+              mig.dOut,
+              mig.dCr,
+              mig.dCw,
+              mig.dThinking,
+              mig.dCompaction,
+              mig.dTotal,
+              mig.dCost,
+              mig.dProv,
             );
           }
           for (const q of queueUpdates) {
@@ -2063,6 +2220,8 @@ function compareStepSlotKeysDesc(aKey: string, bKey: string): number {
 }
 
 interface StepSlotSnapshotComparable {
+  readonly model?: string;
+  readonly isCompaction?: boolean;
   readonly inTokens: number;
   readonly outTokens: number;
   readonly crTokens: number;
@@ -2079,6 +2238,20 @@ function isSameStepStreamingAmendment(
   step: RawParsedStep,
   intervenedByOtherStep: boolean,
 ): boolean {
+  // 0. Compaction checkpoints and planner responses never amend one another, and a
+  //    mid-turn streaming update never switches canonical models (rewind + model switch -> `#rN`).
+  if (Boolean(prior.isCompaction) !== Boolean(step.isCompaction)) {
+    return false;
+  }
+  if (
+    step.explicitModel &&
+    prior.model &&
+    prior.model !== "unknown" &&
+    resolveCanonicalPricingPattern(step.explicitModel) !==
+      resolveCanonicalPricingPattern(prior.model)
+  ) {
+    return false;
+  }
   // 1. All 4 JSONL token counters must be non-decreasing (never depend on Tier-B thinking tokens!)
   if (
     step.inputTokens < prior.inTokens ||
@@ -2295,6 +2468,104 @@ function readJsonlBatchBounded(params: {
 
         if (rowType === "CHECKPOINT") {
           checkpointEpoch += 1;
+          if (
+            typeof parsedRow.status === "string" &&
+            parsedRow.status.toUpperCase() !== "DONE"
+          ) {
+            return;
+          }
+          const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
+          if (
+            typeof rawStepIdx !== "number" ||
+            !Number.isInteger(rawStepIdx) ||
+            rawStepIdx < 0
+          ) {
+            return;
+          }
+          const usageNode =
+            parsedRow.usage && typeof parsedRow.usage === "object"
+              ? (parsedRow.usage as Record<string, unknown>)
+              : null;
+          const inputTokens = toNonNegInt(
+            parsedRow.input_tokens ??
+              parsedRow.inputTokens ??
+              usageNode?.input_tokens ??
+              usageNode?.inputTokens,
+          );
+          const outputTokens = toNonNegInt(
+            parsedRow.output_tokens ??
+              parsedRow.outputTokens ??
+              usageNode?.output_tokens ??
+              usageNode?.outputTokens,
+          );
+          const cacheReadTokens = toNonNegInt(
+            parsedRow.cache_read_tokens ??
+              parsedRow.cacheReadTokens ??
+              usageNode?.cache_read_tokens ??
+              usageNode?.cacheReadTokens,
+          );
+          const cacheWriteTokens = toNonNegInt(
+            parsedRow.cache_write_tokens ??
+              parsedRow.cacheWriteTokens ??
+              usageNode?.cache_write_tokens ??
+              usageNode?.cacheWriteTokens,
+          );
+          if (
+            inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0
+          ) {
+            return;
+          }
+          const explicitModel =
+            typeof parsedRow.model === "string" &&
+            parsedRow.model.trim().length > 0 &&
+            parsedRow.model.trim().toLowerCase() !== "auto" &&
+            parsedRow.model.trim().toLowerCase() !== "unknown"
+              ? parsedRow.model.trim()
+              : null;
+          const rawTs =
+            parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp;
+          const explicitTsMs = parseTimestampMs(rawTs, -1);
+          const hasExplicitTimestamp = explicitTsMs > 0;
+          const createdAtMs = hasExplicitTimestamp
+            ? explicitTsMs
+            : mtimeMs || nowMs;
+          const rawCompletedTs =
+            parsedRow.completed_at ??
+            parsedRow.completedAt ??
+            parsedRow.finished_at ??
+            parsedRow.finishedAt;
+          const completedTsMs = parseTimestampMs(rawCompletedTs, -1);
+          const explicitRequestId = extractExplicitStepRequestId(parsedRow);
+          const fpInfo = computeJsonlStepBaseFingerprint({
+            row: parsedRow,
+            stepIndex: rawStepIdx,
+            modelHint: explicitModel ?? inheritedModel,
+            createdAtMs,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            stepKind: "CHECKPOINT",
+          });
+          parsedStepsInBatch.push({
+            stepIndex: rawStepIdx,
+            explicitModel,
+            inheritedModelAtStep: inheritedModel,
+            createdAtMs,
+            ...(completedTsMs > 0 ? { completedAtMs: completedTsMs } : {}),
+            hasExplicitTimestamp,
+            explicitRequestId,
+            checkpointEpoch,
+            isCompaction: true,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            baseDigest: fpInfo.baseDigest,
+            fingerprintKind: fpInfo.kind,
+          });
+          // Advance epoch again so post-compact `PLANNER_RESPONSE` turns also sit across a barrier
+          checkpointEpoch += 1;
           return;
         }
 
@@ -2361,6 +2632,9 @@ function readJsonlBatchBounded(params: {
             parsedRow.model.trim().toLowerCase() !== "unknown"
               ? parsedRow.model.trim()
               : null;
+          if (explicitModel) {
+            inheritedModel = explicitModel;
+          }
 
           const rawTs =
             parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp;
@@ -2369,6 +2643,12 @@ function readJsonlBatchBounded(params: {
           const createdAtMs = hasExplicitTimestamp
             ? explicitTsMs
             : mtimeMs || nowMs;
+          const rawCompletedTs =
+            parsedRow.completed_at ??
+            parsedRow.completedAt ??
+            parsedRow.finished_at ??
+            parsedRow.finishedAt;
+          const completedTsMs = parseTimestampMs(rawCompletedTs, -1);
           const explicitRequestId = extractExplicitStepRequestId(parsedRow);
 
           const fpInfo = computeJsonlStepBaseFingerprint({
@@ -2389,6 +2669,7 @@ function readJsonlBatchBounded(params: {
             explicitModel,
             inheritedModelAtStep: inheritedModel,
             createdAtMs,
+            ...(completedTsMs > 0 ? { completedAtMs: completedTsMs } : {}),
             hasExplicitTimestamp,
             explicitRequestId,
             checkpointEpoch,
@@ -2953,6 +3234,8 @@ async function scanTranscriptIncrementalAttempt(
           batchTurnIndex: -1,
           slotKey,
           revision: parsed.revision,
+          model: dig.model,
+          isCompaction: dig.isCompaction === 1,
           inTokens: dig.inTokens,
           outTokens: dig.outTokens,
           crTokens: dig.crTokens,
@@ -3036,6 +3319,8 @@ async function scanTranscriptIncrementalAttempt(
         targetTurn.resolvedAccount = resolvedAccount;
         latestSlotByStep.set(stepIdx, {
           ...latest,
+          model: rawStep.explicitModel ?? latest.model,
+          isCompaction: Boolean(rawStep.isCompaction),
           inTokens: rawStep.inputTokens,
           outTokens: rawStep.outputTokens,
           crTokens: rawStep.cacheReadTokens,
@@ -3061,6 +3346,8 @@ async function scanTranscriptIncrementalAttempt(
           batchTurnIndex: turnIdx,
           slotKey: latest.slotKey,
           revision: latest.revision,
+          model: rawStep.explicitModel ?? latest.model,
+          isCompaction: Boolean(rawStep.isCompaction),
           inTokens: rawStep.inputTokens,
           outTokens: rawStep.outputTokens,
           crTokens: rawStep.cacheReadTokens,
@@ -3092,6 +3379,8 @@ async function scanTranscriptIncrementalAttempt(
         batchTurnIndex: turnIdx,
         slotKey,
         revision: nextRevision,
+        model: rawStep.explicitModel ?? (rawStep.inheritedModelAtStep !== "unknown" ? rawStep.inheritedModelAtStep : undefined),
+        isCompaction: Boolean(rawStep.isCompaction),
         inTokens: rawStep.inputTokens,
         outTokens: rawStep.outputTokens,
         crTokens: rawStep.cacheReadTokens,
@@ -3305,15 +3594,17 @@ async function scanTranscriptIncrementalAttempt(
     }
 
     // 3-Tier Historical Model Resolution + Anti-Regression (`audit/01` §4.1)
+    // Prefer exact per-step binary `.db` `tierBModel` ahead of coarse session-level `inheritedModelAtStep`
+    // so `CHECKPOINT` steps without JSONL `model` resolve to their true engine `modelEnum` even across switches.
     const tierBModel = canUseSqliteCalForSlot
       ? (sqliteCal?.stepModels.get(stepIdx) ?? null)
       : null;
     const rawResolvedModel =
       step.explicitModel ??
+      tierBModel ??
       (step.inheritedModelAtStep !== "unknown"
         ? step.inheritedModelAtStep
         : null) ??
-      tierBModel ??
       (oldDig && oldDig.model !== "unknown" ? oldDig.model : null) ??
       "unknown";
 
@@ -3367,16 +3658,32 @@ async function scanTranscriptIncrementalAttempt(
 
     const occurredMinuteMs = Math.floor(step.createdAtMs / 60_000) * 60_000;
     const hourKeyMs = Math.floor(step.createdAtMs / 3_600_000) * 3_600_000;
+    // Use finalized completion instant (`steps.metadata` `tag 8` / `tag 7` or JSONL `completed_at`)
+    // when available for half-open quota window membership, since Antigravity starts a rolling 5h
+    // window upon LLM turn completion rather than turn creation (`created_at` may precede reset by 1-45s).
+    const rawCompletedAtMs =
+      (canUseSqliteCalForSlot
+        ? (sqliteCal?.stepCompletedAtMs.get(stepIdx) ?? null)
+        : null) ??
+      step.completedAtMs ??
+      null;
+    const billingInstantMs =
+      typeof rawCompletedAtMs === "number" &&
+      Number.isFinite(rawCompletedAtMs) &&
+      rawCompletedAtMs >= step.createdAtMs &&
+      rawCompletedAtMs - step.createdAtMs <= 30 * 60_000
+        ? rawCompletedAtMs
+        : step.createdAtMs;
     const windowResetAtMs = resolveStepWindowResetAtMs(
       occurredMinuteMs,
-      step.createdAtMs,
+      billingInstantMs,
       params.windowResetByBucketId?.get(bucketId),
       FIVE_HOUR_WINDOW_MS,
     );
     const weeklyWindowResetAtMs = weeklyBucketId
       ? resolveStepWindowResetAtMs(
           occurredMinuteMs,
-          step.createdAtMs,
+          billingInstantMs,
           params.windowResetByBucketId?.get(weeklyBucketId),
           WEEKLY_WINDOW_MS,
         )
@@ -3430,6 +3737,7 @@ async function scanTranscriptIncrementalAttempt(
       totalTokens: priced.totalTokens,
       costMicroUsd: priced.costMicroUsd,
       isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
+      ...(step.isCompaction ? { isCompaction: 1 as const } : {}),
       createdAtMs: step.createdAtMs,
       hasExplicitTimestamp: step.hasExplicitTimestamp,
       ...(step.explicitRequestId ? { requestId: step.explicitRequestId } : {}),
@@ -3502,7 +3810,7 @@ async function scanTranscriptIncrementalAttempt(
         dCr: -oldDig.crTokens,
         dCw: -oldDig.cwTokens,
         dThinking: -oldDig.thinkingTokens,
-        dCompaction: 0,
+        dCompaction: oldDig.isCompaction ? -oldDig.totalTokens : 0,
         dTotal: -oldDig.totalTokens,
         dCost: -oldDig.costMicroUsd,
         dProv: -oldDig.isProvisional,
@@ -3520,7 +3828,7 @@ async function scanTranscriptIncrementalAttempt(
       dCr: newDig.crTokens,
       dCw: newDig.cwTokens,
       dThinking: newDig.thinkingTokens,
-      dCompaction: 0,
+      dCompaction: newDig.isCompaction ? newDig.totalTokens : 0,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional,
@@ -3631,7 +3939,7 @@ async function scanTranscriptIncrementalAttempt(
           dCr: -oldDig.crTokens,
           dCw: -oldDig.cwTokens,
           dThinking: -oldDig.thinkingTokens,
-          dCompaction: 0,
+          dCompaction: oldDig.isCompaction ? -oldDig.totalTokens : 0,
           dTotal: -oldDig.totalTokens,
           dCost: -oldDig.costMicroUsd,
           dProv: -oldDig.isProvisional,
@@ -4391,6 +4699,7 @@ async function scanConversationDbIncrementalAttempt(
       totalTokens: priced.totalTokens,
       costMicroUsd: priced.costMicroUsd,
       isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
+      ...(step.stepType === 23 ? { isCompaction: 1 as const } : {}),
       occurredMinuteMs,
       hourKeyMs,
       windowResetAtMs,
@@ -4458,7 +4767,7 @@ async function scanConversationDbIncrementalAttempt(
         dCr: -oldDig.crTokens,
         dCw: -oldDig.cwTokens,
         dThinking: -oldDig.thinkingTokens,
-        dCompaction: 0,
+        dCompaction: oldDig.isCompaction ? -oldDig.totalTokens : 0,
         dTotal: -oldDig.totalTokens,
         dCost: -oldDig.costMicroUsd,
         dProv: -oldDig.isProvisional,
@@ -4476,7 +4785,7 @@ async function scanConversationDbIncrementalAttempt(
       dCr: newDig.crTokens,
       dCw: 0,
       dThinking: newDig.thinkingTokens,
-      dCompaction: 0,
+      dCompaction: newDig.isCompaction ? newDig.totalTokens : 0,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional,
@@ -5273,6 +5582,8 @@ export async function scanBrainDirectoryIncremental(params: {
                     slotTrackers.set(parsed.stepIndex, {
                       slotKey: k,
                       revision: parsed.revision,
+                      model: d.model,
+                      isCompaction: d.isCompaction === 1,
                       inTokens: d.inTokens,
                       outTokens: d.outTokens,
                       crTokens: d.crTokens,
@@ -5313,6 +5624,8 @@ export async function scanBrainDirectoryIncremental(params: {
             ) {
               slotTrackers.set(st.stepIndex, {
                 ...latest,
+                model: st.explicitModel ?? latest.model,
+                isCompaction: Boolean(st.isCompaction),
                 inTokens: st.inputTokens,
                 outTokens: st.outputTokens,
                 crTokens: st.cacheReadTokens,
@@ -5330,6 +5643,12 @@ export async function scanBrainDirectoryIncremental(params: {
               slotTrackers.set(st.stepIndex, {
                 slotKey: nextKey,
                 revision: nextRev,
+                model:
+                  st.explicitModel ??
+                  (st.inheritedModelAtStep !== "unknown"
+                    ? st.inheritedModelAtStep
+                    : undefined),
+                isCompaction: Boolean(st.isCompaction),
                 inTokens: st.inputTokens,
                 outTokens: st.outputTokens,
                 crTokens: st.cacheReadTokens,

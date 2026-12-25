@@ -78,6 +78,11 @@ export const PRICING_MODEL_ALIASES: Readonly<Record<string, string>> = Object.fr
   "orchestrator-carbon": "gemini-4-carbon",
   "orchestrator-argon": "gemini-4-argon",
   "orchestrator-hydrogen": "gemini-4-hydrogen",
+  "orchestrator-helium": "gemini-helium",
+  "gemini-4-helium": "gemini-helium",
+  "gemini-pro-orchestrator": "orchestrator",
+  "gemini-pro-orchestrator-neon": "gemini-4-neon",
+  "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
   m537: "gemini-4-neon",
   m667: "gemini-4-carbon",
   m668: "gemini-4-argon",
@@ -283,6 +288,16 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
   },
   {
     modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "gemini-helium",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
@@ -759,9 +774,13 @@ export function classifyModelBucketGroup(
     norm.includes("/gemini") ||
     norm.includes("orchestrator") ||
     norm.includes("hydrogen") ||
+    norm.includes("helium") ||
     norm.includes("carbon") ||
     norm.includes("neon") ||
     norm.includes("flash") ||
+    norm.includes("imagen") ||
+    norm.includes("nano-banana") ||
+    norm === "image-generator" ||
     /(?:^|[^a-z0-9])m(?:537|667|669)(?:$|[^a-z0-9])/.test(norm)
   ) {
     return "gemini";

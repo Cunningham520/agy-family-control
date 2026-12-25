@@ -24,7 +24,7 @@ export const PRICING_SOURCES: Record<"models.dev" | "litellm", string> = {
 const SKIP_MODEL_RE =
   /(?:audio|tts|embedding|live-translate|live-preview|computer-use|vision-only|customtools|20\d{6})/i;
 const KEEP_MODEL_RE =
-  /(?:gemini|claude|gpt-oss|gpt-5|gpt-4|o3|o4|orchestrator|m537|m667|m668|m669|fable|neon|carbon|hydrogen|argon)/i;
+  /(?:gemini|claude|gpt-oss|gpt-5|gpt-4|o3|o4|orchestrator|m537|m667|m668|m669|fable|neon|carbon|hydrogen|helium|argon)/i;
 
 /**
  * Canonical model-pattern aliases for Q39 & live LS model identifiers
@@ -47,6 +47,11 @@ export const PRICING_MODEL_ALIASES: Readonly<Record<string, string>> = Object.fr
   "orchestrator-carbon": "gemini-4-carbon",
   "orchestrator-argon": "gemini-4-argon",
   "orchestrator-hydrogen": "gemini-4-hydrogen",
+  "orchestrator-helium": "gemini-helium",
+  "gemini-4-helium": "gemini-helium",
+  "gemini-pro-orchestrator": "orchestrator",
+  "gemini-pro-orchestrator-neon": "gemini-4-neon",
+  "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
   m537: "gemini-4-neon",
   m667: "gemini-4-carbon",
   m668: "gemini-4-argon",
@@ -85,6 +90,7 @@ export const BUILTIN_FALLBACK_PRICING_RATES: readonly ExtractedPricingRate[] = O
   { modelPattern: "orchestrator-carbon", bucketGroup: "gemini", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
   { modelPattern: "m667", bucketGroup: "gemini", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
   { modelPattern: "gemini-4-hydrogen", bucketGroup: "gemini", inMicroPer1M: 1_500_000, outMicroPer1M: 7_500_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 1_500_000 },
+  { modelPattern: "gemini-helium", bucketGroup: "gemini", inMicroPer1M: 1_500_000, outMicroPer1M: 7_500_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 1_500_000 },
   { modelPattern: "gemini-4-argon", bucketGroup: "argon", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
   { modelPattern: "orchestrator-argon", bucketGroup: "argon", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
   // 3P Claude & GPT frontier pool
@@ -547,9 +553,67 @@ export async function syncPricingCatalogWithD1(
       // Filter out admin manual override patterns so manual edits are NEVER clobbered!
       const toUpsert = extracted.filter((r) => !manualSet.has(r.modelPattern));
       const effectiveFromMs = 1735689600000;
+
+      // Diff against existing rows so an upstream ETag change on unrelated models does NOT
+      // spuriously bump `price_catalog_version` and wipe `calibration_samples_buffer` every 24h.
+      const existingByPattern = new Map<
+        string,
+        {
+          bucket_group: string;
+          is_flagship_fallback: number;
+          in_micro_per_1m: number;
+          out_micro_per_1m: number;
+          cache_read_micro_per_1m: number;
+          cache_write_micro_per_1m: number;
+        }
+      >();
+      try {
+        const existingRows = await env.DB.prepare(
+          `SELECT model_pattern, bucket_group, is_flagship_fallback,
+                  in_micro_per_1m, out_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m
+           FROM price_catalog
+           WHERE effective_from_ms = ?`,
+        )
+          .bind(effectiveFromMs)
+          .all<{
+            model_pattern: string;
+            bucket_group: string;
+            is_flagship_fallback: number;
+            in_micro_per_1m: number;
+            out_micro_per_1m: number;
+            cache_read_micro_per_1m: number;
+            cache_write_micro_per_1m: number;
+          }>();
+        for (const row of existingRows.results ?? []) {
+          existingByPattern.set(String(row.model_pattern), {
+            bucket_group: String(row.bucket_group),
+            is_flagship_fallback: Number(row.is_flagship_fallback ?? 0),
+            in_micro_per_1m: Number(row.in_micro_per_1m),
+            out_micro_per_1m: Number(row.out_micro_per_1m),
+            cache_read_micro_per_1m: Number(row.cache_read_micro_per_1m),
+            cache_write_micro_per_1m: Number(row.cache_write_micro_per_1m),
+          });
+        }
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+      }
+
+      const changedToUpsert = toUpsert.filter((r) => {
+        const cur = existingByPattern.get(r.modelPattern);
+        if (!cur) return true;
+        return (
+          cur.bucket_group !== r.bucketGroup ||
+          cur.is_flagship_fallback !== 0 ||
+          cur.in_micro_per_1m !== r.inMicroPer1M ||
+          cur.out_micro_per_1m !== r.outMicroPer1M ||
+          cur.cache_read_micro_per_1m !== r.cacheReadMicroPer1M ||
+          cur.cache_write_micro_per_1m !== r.cacheWriteMicroPer1M
+        );
+      });
+
       const CHUNK_SIZE = 40;
-      for (let i = 0; i < toUpsert.length; i += CHUNK_SIZE) {
-        const chunk = toUpsert.slice(i, i + CHUNK_SIZE);
+      for (let i = 0; i < changedToUpsert.length; i += CHUNK_SIZE) {
+        const chunk = changedToUpsert.slice(i, i + CHUNK_SIZE);
         const stmts = chunk.map((r) =>
           env.DB.prepare(
             `INSERT INTO price_catalog (
@@ -558,6 +622,7 @@ export async function syncPricingCatalogWithD1(
              ) VALUES (?, ?, ?, 0, ?, ?, ?, ?)
              ON CONFLICT(model_pattern, effective_from_ms) DO UPDATE SET
                bucket_group = excluded.bucket_group,
+               is_flagship_fallback = 0,
                in_micro_per_1m = excluded.in_micro_per_1m,
                out_micro_per_1m = excluded.out_micro_per_1m,
                cache_read_micro_per_1m = excluded.cache_read_micro_per_1m,
@@ -575,7 +640,7 @@ export async function syncPricingCatalogWithD1(
         await env.DB.batch(stmts);
       }
 
-      if (toUpsert.length > 0) {
+      if (changedToUpsert.length > 0) {
         try {
           if (opts?.familyId) {
             await env.DB.prepare(
@@ -610,7 +675,7 @@ export async function syncPricingCatalogWithD1(
 
       return {
         ok: true,
-        updated: toUpsert.length > 0,
+        updated: changedToUpsert.length > 0,
         notModified: false,
         source: srcName,
         syncedModelsCount: toUpsert.length,

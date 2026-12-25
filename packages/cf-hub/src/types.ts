@@ -1280,6 +1280,7 @@ export const DashboardPoolCalibrationSchema = z
       .min(500_000)
       .max(50_000_000_000)
       .optional(),
+    preserveSamples: z.boolean().optional(),
   })
   .strict()
   .refine(

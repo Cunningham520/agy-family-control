@@ -195,7 +195,7 @@ function tryDecodeModelString(bytes: Uint8Array | undefined): string | null {
   }
   try {
     const str = textDecoder.decode(bytes).trim();
-    if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{1,120}$/.test(str)) {
+    if (/^[A-Za-z0-9][A-Za-z0-9._:/ ()-]{1,120}$/.test(str)) {
       return str;
     }
     return null;
@@ -396,6 +396,8 @@ export const KNOWN_AGY_MODEL_ENUMS: ReadonlyMap<number, string> = new Map([
   [1534, "Gemini 4 Neon"],
   [1535, "Gemini 4 Neon (XHigh)"],
   [1537, "Orchestrator (Neon)"],
+  [1556, "Gemini Helium (High)"],
+  [1557, "Gemini Helium (Medium)"],
   [1578, "Gemini 4 Hydrogen"],
   [1667, "Orchestrator (Carbon)"],
   [1668, "Orchestrator (Argon)"],
@@ -445,6 +447,25 @@ export function decodeToolExecutionMs(blob: Uint8Array): number | null {
   if (start === null || finish === null || !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(finish) || finish < start) return null;
   return finish - start;
+}
+
+/**
+ * Decodes the step completion timestamp (`field 8` finish / `field 7` settled) from
+ * `steps.metadata` without falling back to `field 1` (`created_at`).
+ */
+export function decodeStepCompletionTimestampMs(
+  blob: Uint8Array,
+): number | null {
+  if (!blob || blob.byteLength === 0) return null;
+  const topFields = scanProtoFields(blob, 256);
+  if (!topFields) return null;
+  const ts8 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 8 && f.wireType === 2)?.bytesValue,
+  );
+  if (ts8 !== null) return ts8;
+  return decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 7 && f.wireType === 2)?.bytesValue,
+  );
 }
 
 /**
