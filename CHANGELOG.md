@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.7] - 2026-12-25
+
+### Fixed (Same-Reset Refill Isolation, Stale 5h Reset Recovery, Concurrent Calibration Guardrails & Reset-Drift Resilience)
+- **Same-Reset Quota Refill Cost Isolation & `quota_reset` Alignment (`Q43`)**:
+  - Added two-step confirmation (`pool_refills`) in `packages/cf-hub/src/family-hub-do.ts` for official quota refills that return to `>= 98%` (`>= +15%` jump) without advancing `window_reset_at_ms` (preventing pre-refill historical spend from misallocating post-refill usage proportionally across idle members).
+  - Supports idle gaps `> 10m`, immediate post-refill consumption (`> 2%` drop before confirmation while remaining `>= 90%` and `>= +10%` above pre-refill), brief peer-cache skew (`<= 5m`), and transient single-pulse spike rejection without tainting `pool_coverage_watermarks`.
+  - Upon confirmation, rebuilds live per-member window costs strictly from events with `occurred_minute_ms >= cutoff_ms` (preserving pre-refill events for daily/30d rollups and preventing late pre-refill backfills/amendments from clearing post-refill watermarks), resets reconciliation state, and aligns `quotaRebounded` so confirmed same-reset refills emit the `quota_reset` Zero-PII webhook cleanly.
+- **Corrupted Far-Future 5h Reset Rejection & Recovery (`Q44`)**:
+  - Ignores impossible `*-5h` reset timestamps more than `5h + 15m` beyond `sampledAtMinuteMs` (accommodating minute flooring, clock skew, and legacy 5-minute reset rounding), recovers legacy poisoned far-future 5h rows (including cost-only displaced rows and untouched 100% null-reset windows) when valid fresher samples arrive, and restores already-ingested events for the recovered window without double-counting while protecting plausible newer 5h windows against stale rollbacks.
+- **Hardened Concurrent Auto-Calibration, Heavy-Lease Cooldown, Deferred Downward Re-Estimation & Cross-Peer Solo Fence (`Q37`)**:
+  - Raised `full_coverage_verified` minimum clean sample threshold from `2` to `4` (30-day freshness window, independent 30-sample retention per source so `solo_verified` and `full_coverage_verified` never cross-evict each other), blocked same-member multi-device concurrent `solo_verified` halving, prevented stale solo buffers from overwriting newer full-coverage baselines, and gated solo ingestion on complete `syncCoverage` + `!reportingPaused`.
+  - Added `calibration_holds` pausing automatic calibration during active `heavy_swarm` / `heavy_goal` leases plus a 2-minute post-expiry/release cooldown, and added `pool_device_spend_clock` + per-`(bucket_id, device_id)` `solo_checkpoint_clears` so a member's first solo sample bridging a peer's recent spend (even `> 30m` after the peer went offline without a heavy lease) is skipped once to advance the local checkpoint before solo learning resumes.
+  - Retracts closed `full_coverage_verified` samples whose interval spans newly arrived late/amended costs and resets watermarks cleanly.
+  - Stages automatic **downward** pool baseline reductions in `deferred_calibrations` whenever the active window already has recorded usage (surfacing pending adjustments in `/internal/live-state`), adopting them at the next window rollover or confirmed refill before new samples arrive while preserving immediate manual admin overrides (and protecting concurrent admin overrides across async D1 writes).
+- **Weekly Cross-Device Reset Drift Tolerance (`Q45`) & High-Water Reset-Jitter False `bucket.rollback` Fix (`F1`)**:
+  - Introduced bucket-aware hysteresis `quotaWindowHysteresisMs(bucketId)` (`±60m` `WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS` for `*-weekly` / `*-7d` buckets vs strict `±150s` `RESET_ROLLOVER_HYSTERESIS_MS` for `*-5h` buckets) across both `@agy-family-control/core` and `packages/cf-hub`, eliminating permanent `alert_ghost_drop` loops when members' weekly reset timestamps drift by 10–30 minutes across devices while keeping 5h rollover detection strict.
+  - Fixed `F1` high-water `ingested_events` aggregation in `packages/cf-hub/src/family-hub-do.ts` to match `upsertBucketHighWaterMonotonic`'s reset hysteresis range (`BETWEEN reset - tol AND reset + tol`), eliminating false high-severity `bucket.rollback (monotonic_floor_breach)` forensics alerts triggered by routine `±52s` provider reset jitter while keeping genuine `event_tokens_shrunk` rollback detection intact.
+
+### Compatibility
+- Zero new main/D1 database migrations (reuses `v0.8.2` migration `0008`; Durable Object / Node `do-state` SQLite tables `pool_refills`, `calibration_holds`, `deferred_calibrations`, `pool_device_spend_clock`, and `solo_checkpoint_clears` are created and seeded non-destructively on first wake); 100% wire-compatible with `v0.8.2`–`v0.8.6` Hubs and clients.
+
+---
+
 ## [0.8.6] - 2026-12-23
 
 ### Fixed (Cross-OS Transparent Encryption / DLP Filter-Driver Compatibility & Bounded State Read Hardening — GitHub PR #4)

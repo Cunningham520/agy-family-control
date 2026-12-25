@@ -19,7 +19,9 @@ import {
   normalizeWindowResetAtMs,
   priceTokenUsage,
   QuotaStateSnapshotSchema,
+  quotaWindowHysteresisMs,
   RESET_ROLLOVER_HYSTERESIS_MS,
+  WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS,
   resolveCanonicalPricingPattern,
   resolvePriceCatalogEntry,
   type LocalQuotaBucketState,
@@ -790,5 +792,18 @@ describe("v0.8.2 W1 — Calibration Solo Precondition (Q37) & Reset Hysteresis (
     assert.equal(verifiedSolo.soloGateBlocked, false);
     assert.equal(verifiedSolo.eligibleForLocalCalibration, true);
     assert.equal(verifiedSolo.estimatedFullPoolMicroUsd, 400_000_000);
+  });
+
+  it("applies ±60m weekly reset drift tolerance while keeping ±150s strict 5h hysteresis (Q45)", () => {
+    assert.equal(quotaWindowHysteresisMs("3p-weekly"), WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS);
+    assert.equal(quotaWindowHysteresisMs("gemini-7d"), WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS);
+    assert.equal(quotaWindowHysteresisMs("gemini-5h"), RESET_ROLLOVER_HYSTERESIS_MS);
+    const tWeek = Date.parse("2026-12-29T04:31:25.000Z");
+    const tDrift14m41s = Date.parse("2026-12-29T04:16:44.000Z");
+    assert.equal(isSameQuotaWindow(tWeek, tDrift14m41s, "3p-weekly"), true);
+    assert.equal(isNewQuotaWindow(tWeek, tDrift14m41s, "3p-weekly"), false);
+    assert.equal(isNewQuotaWindow(tWeek + 7 * 86_400_000, tWeek, "3p-weekly"), true);
+    assert.equal(isSameQuotaWindow(tWeek, tDrift14m41s, "gemini-5h"), false);
+    assert.equal(isNewQuotaWindow(tWeek, tDrift14m41s, "gemini-5h"), true);
   });
 });

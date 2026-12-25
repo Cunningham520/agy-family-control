@@ -841,9 +841,9 @@ describe("v0.8.2 Section 6 (#1–#6) Cross-Package E2E Acceptance Suite", () => 
       assert.equal(r.status, 200);
     }
 
-    // Two concurrent rounds: each member spends $4 during 1% drop ($8 total / 1% = $800 pool)
+    // Four concurrent rounds: each member spends $4 during 1% drop ($8 total / 1% = $800 pool)
     // while both naively send local $4/1% calibrationSamples -> MUST stay $800, NEVER $400!
-    for (let round = 1; round <= 2; round++) {
+    for (let round = 1; round <= 4; round++) {
       h.advanceMs(120_000);
       const rem = 1_000_000 - round * 10_000;
       for (const [tag, dev, acct] of [
@@ -941,7 +941,7 @@ describe("v0.8.2 Section 6 (#1–#6) Cross-Package E2E Acceptance Suite", () => 
     const p3pJson = (await p3pLocked.json()) as { lockedBuckets?: string[] };
     assert.ok((p3pJson.lockedBuckets ?? []).includes("3p-weekly"), "Already-confirmed verified exhaustion must lock");
 
-    // Now Alice goes offline (missing $88 backfill); 3 min later Bob crosses 28% on gemini-weekly
+    // Now Alice goes offline (missing $80 backfill); 3 min later Bob crosses 28% on gemini-weekly
     h.advanceMs(3 * 60_000);
     const pBobLag = await devB.signedFetch({
       method: "POST",
@@ -964,7 +964,7 @@ describe("v0.8.2 Section 6 (#1–#6) Cross-Package E2E Acceptance Suite", () => 
             occurredMinuteMs: h.getNowMs(),
             windowResetAtMs: weekReset,
             totalTokens: 500_000,
-            costMicroUsd: 216_000_000, // Total Bob = $224 = 28% (>25% frozen cap)
+            costMicroUsd: 208_000_000, // $16 + $208 = $224 = 28% (>25% frozen cap)
             pricingStatus: "priced",
             payloadHash: "d".repeat(64),
           },
@@ -1034,7 +1034,7 @@ describe("v0.8.2 Section 6 (#1–#6) Cross-Package E2E Acceptance Suite", () => 
     );
     assert.ok((pPoolZeroJson.lockedBuckets ?? []).includes("gemini-weekly"));
 
-    // Alice returns online and backfills her $88 with official pool at 60% ($320 total / 40% = $800 pool) -> Bob stays 28% and provisional state clears cleanly!
+    // Alice returns online and backfills her $80 with official pool at 60% ($320 total / 40% = $800 pool) -> Bob stays 28% and provisional state clears cleanly!
     h.advanceMs(30_000);
     const pBackfill = await devA.signedFetch({
       method: "POST",
@@ -1057,7 +1057,7 @@ describe("v0.8.2 Section 6 (#1–#6) Cross-Package E2E Acceptance Suite", () => 
             occurredMinuteMs: h.getNowMs() - 120_000,
             windowResetAtMs: weekReset,
             totalTokens: 200_000,
-            costMicroUsd: 88_000_000,
+            costMicroUsd: 80_000_000,
             pricingStatus: "priced",
             payloadHash: "8".repeat(64),
           },

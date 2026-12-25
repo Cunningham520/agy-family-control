@@ -15,7 +15,7 @@ import {
   DEFAULT_TAIL_POOL_FLOOR_PPM,
   DEFAULT_TAIL_WINDOW_MINUTES_5H,
   DEFAULT_TAIL_WINDOW_MINUTES_WEEKLY,
-  RESET_ROLLOVER_HYSTERESIS_MS,
+  quotaWindowHysteresisMs,
   type BucketLimitStatus,
   type MyBucketBudgetView,
   type OutboundUsageEvent,
@@ -788,7 +788,7 @@ export async function upsertBucketHighWaterMonotonic(
         params.accountBlindId,
         params.bucketId,
         params.windowResetAtMs,
-        RESET_ROLLOVER_HYSTERESIS_MS,
+        quotaWindowHysteresisMs(params.bucketId),
       )
       .first<{
         window_reset_at_ms: number;

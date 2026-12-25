@@ -16,7 +16,7 @@
   powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.6 -Force
+  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.7 -Force
 #>
 [CmdletBinding()]
 param(
@@ -308,7 +308,7 @@ if ($Version -ieq 'latest') {
 } else {
     $normalizedTag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
     if ($normalizedTag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9_.-]+)?$') {
-        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.6'."
+        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.7'."
     }
     $baseReleaseUrl = "https://github.com/$Repo/releases/download/$normalizedTag"
 }
@@ -317,7 +317,7 @@ $zipUrl = "$baseReleaseUrl/$assetName"
 $checksumsUrl = "$baseReleaseUrl/$checksumFileName"
 
 Write-Host "==================================================================" -ForegroundColor DarkCyan
-Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.6)" -ForegroundColor White
+Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.7)" -ForegroundColor White
 Write-Host " Windows 免编译发行包安装器（SHA-256 严格校验 · 零管理员权限）" -ForegroundColor Gray
 Write-Host "==================================================================" -ForegroundColor DarkCyan
 

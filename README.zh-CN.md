@@ -22,13 +22,23 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.6</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.7</a>
   </p>
 </div>
 
 ---
 
-### [v0.8.6 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6) 核心更新
+### [v0.8.7 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.7) 核心更新
+
+- **同重置点官方回满成本隔离（`Q43`）与异常远期 5 小时重置恢复（`Q44`）**：同一重置时间下官方配额显著回满至 `≥ 98%`（增幅 `≥ 15%`）时经二次确认切分实时成本（防止停手成员被按回满前历史美元比例错摊同伴新消耗，并对齐触发 `quota_reset` 通知）；忽略超过 `5h + 15m` 的异常远期 5 小时重置时间，并在收到合理读数时自动恢复已入库事件且不重复计费。
+- **并发自动校准防污染、跨同伴单机检查点围栏与向下校准延后生效（`Q37`）**：将全覆盖校准最低有效样本提升至 `4` 条（近 30 天、按来源独立保留 30 条），在活跃 `heavy_swarm` / `heavy_goal` 租约及结束后 2 分钟冷却期内暂停采样，按 `(bucket, device)` 跳过同伴停手后首条跨界残留单机样本，撤回受迟到事件污染的已闭合区间样本，并在当前窗口已有用量时将自动向下校准推迟至下个窗口生效（避免中途改写全员历史占比；管理员手动校准仍即时生效）。
+- **周池跨端重置漂移容差（`Q45`）与重置抖动假阳性 `bucket.rollback` 消除（`F1`）**：为 `*-weekly` / `*-7d` 周池引入 `±60 分钟` 跨端重置漂移容差（`*-5h` 保持严格 `±150 秒`），解决周池跨设备十几分钟偏移导致的永久 `alert_ghost_drop`；同时统一 `ingested_events` 高水位聚合容差，彻底消除 `±52 秒` 正常重置抖动误报高危 `bucket.rollback (monotonic_floor_breach)`。
+- **完整保留 v0.8.6 / v0.8.5 / v0.8.4 / v0.8.3 / v0.8.2 全部能力**：含跨平台透明文件加密 / DLP 过滤驱动状态读取加固（`U29`，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)）、Windows 面板一键更新静默退出修复（`U30`）、跨平台 HUD 锁防 PID 复用与事务化一键更新（`U27` / `U28`，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）、消除 Hook 误报（`A21`）、1× 精准趋势去重（`Q40`）、策略同步自愈（`Q42`）、满额未用窗与双端整体限额矩阵（`U15`）、Antigravity `2.42.0` Linux `antigravity-app` 适配与[可选隔离局域网 HTTP](./docs/lan-http.md)。
+- **升级提示**：`v0.8.7` **无新增主库/D1 迁移**（沿用 `v0.8.2` 非破坏性 `0008` 迁移，家庭账本 DO 新表启动自动无损初始化），与 `v0.8.2`–`v0.8.6` 服务端/客户端 100% 协议兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
+
+---
+
+### 上版核心更新（[v0.8.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6)）
 
 - **跨平台透明文件加密 / DLP 过滤驱动兼容与受限状态读取加固（Windows / Linux / macOS，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)，感谢 `@JunZengz`）**：改用已打开文件句柄（POSIX `O_RDONLY | O_NONBLOCK` 防 FIFO 挂起 + Windows 命名管道/保留设备名拦截、`fstatSync(fd).isFile()` 与按**实际解密读取字节**限长的有界 `readSync` / `fh.read` 循环）全面替代基于路径的 `statSync().size` 前置检查，覆盖 `local-seal.key`、`active-identity.json`、`quota-state.json`、`config.json`、`tamper-state.json`、`hook-heartbeat.json`、`sidecar-heartbeat.json`、`update-state.json`、`account-profiles.json`、`app_storage.json` 与 `<uuid>.lock` 会话锁——彻底消除企业透明加密 / DLP 过滤驱动（`+4096` 字节加密头）导致的 `local_seal_key_missing` 虚假篡改告警与 `clearRecoveredTamperState()` 清除失败，同时封堵路径调包 TOCTOU 竞态。
 - **DLP 兼容增量 JSONL 扫描、日志游标与配置锁保护（Windows / Linux / macOS，`U29`）**：`transcript-scanner.ts` 新增 `logical_eof` 真实解密尾点记录与 1 字节截断/尾限探测（在 `+4096` 驱动头环境下保持历史会话 O(1) 快速跳过且不误报 `scan_incomplete = 1`），`safety-logs.ts` 改为按实际读取字节推进游标不丢增量 `429` 记录，`loadOrCreateConfig()` / `readStoredSnapshot()` 增加 Windows 占用重试，绝不因短暂 `EBUSY` / `EPERM` 锁误触发配置自救重置 `deviceId`。
@@ -523,6 +533,8 @@ bash ./install.sh --from-release --force
 
 </details>
 
+> **同窗回满与自动校准行为（`v0.8.7`）：** 确认同重置回满后按发生分钟重新划分实时成本（`Q43`），恢复错位的 5 小时窗口（`Q44`），周池兼容 `±60 分钟` 跨端重置漂移（`Q45`），并将可能抬高已有用量的自动向下校准推迟到下个窗口生效（`Q37`）。参见 [v0.8.7 处理规则与验证记录](./docs/07-问题记录与排查.md#v087-同窗回满隔离远期重置恢复与校准防漂移加固)。
+>
 > 更多深度排查请查看 **[完整问题记录与排查](./docs/07-问题记录与排查.md)**、**[完整操作手册](./docs/04-操作手册-功能介绍与已知限制.md)** 与 **[中文图解成员指南 PDF](./docs/guides/member-zh-CN.pdf)**。
 
 ---

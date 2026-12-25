@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Interactive Windows PowerShell wizard for self-hosting the agy-family-control v0.8.6
+  Interactive Windows PowerShell wizard for self-hosting the agy-family-control v0.8.7
   Zero-Knowledge Cloudflare Hub (Worker + SQLite FamilyHubDO + D1 + Rate Limiters).
 
 .DESCRIPTION
@@ -132,7 +132,7 @@ if (-not (Test-Path -LiteralPath $TemplatePath -PathType Leaf)) {
 }
 
 Write-Host '========================================================================' -ForegroundColor DarkCyan
-Write-Host ' agy-family-control v0.8.6 · Zero-Knowledge Cloudflare Setup Wizard' -ForegroundColor White
+Write-Host ' agy-family-control v0.8.7 · Zero-Knowledge Cloudflare Setup Wizard' -ForegroundColor White
 Write-Host ' 零知识 Cloudflare 家庭中枢自托管向导（支持轻量双密钥 / Access 双层模式）' -ForegroundColor Gray
 Write-Host '========================================================================' -ForegroundColor DarkCyan
 

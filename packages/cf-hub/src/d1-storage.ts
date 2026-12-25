@@ -64,7 +64,7 @@ import {
   type ZeroPiiWebhookEvent,
   bytesToBase64Url,
   formatZeroPiiWebhookPayload,
-  RESET_ROLLOVER_HYSTERESIS_MS,
+  quotaWindowHysteresisMs,
   maskWebhookTargetUrl,
   normalizeWindowResetAtMs,
   sha256Hex,
@@ -4556,7 +4556,7 @@ export async function createMajorityGrant(
         params.nowMs,
         initialDecidedAt,
         params.familyId, params.accountBlindId, params.bucketId, normalizedResetMs,
-        RESET_ROLLOVER_HYSTERESIS_MS, GRANT_VOTE_TIMEOUT_MS, params.nowMs,
+        quotaWindowHysteresisMs(params.bucketId), GRANT_VOTE_TIMEOUT_MS, params.nowMs,
       ),
   ];
 

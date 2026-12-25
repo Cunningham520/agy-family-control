@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.8.6';
+export const SIDECAR_VERSION = '0.8.7';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -1498,7 +1498,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.6' : '配额简栏 · v0.8.6'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.7' : '配额简栏 · v0.8.7'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1611,7 +1611,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.8.6',
+          subTag: '配额简栏 · v0.8.7',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1703,7 +1703,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.8.6',
+          subTag: 'Quota Mini · v0.8.7',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',

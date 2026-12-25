@@ -22,13 +22,23 @@
     <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
     <a href="#4-user-guide-step-by-step">User Guide</a> ·
     <a href="#5-faq--troubleshooting">FAQ</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.8.6</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.8.7</a>
   </p>
 </div>
 
 ---
 
-### What's New in [v0.8.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6)
+### What's New in [v0.8.7](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.7)
+
+- **Same-Reset Quota Refill Cost Isolation (`Q43`) & Stale 5h Reset Recovery (`Q44`)**: Confirms official refills back to `>= 98%` (`>= +15%` jump) under an unchanged `window_reset_at_ms` via a two-step guard (`pool_refills`), isolating pre-refill historical spend so idle members never absorb post-refill peer usage while emitting `quota_reset` webhooks cleanly; rejects impossible `> 5h + 15m` future 5h resets and recovers poisoned 5h windows without losing or double-counting already-ingested events.
+- **Concurrent Auto-Calibration Guardrails & Deferred Downward Re-Estimation (`Q37`)**: Requires `>= 4` clean 30-day samples per source, pauses calibration during active `heavy_swarm` / `heavy_goal` leases plus a 2-minute cooldown, fences per-`(bucket, device)` solo checkpoints that bridge a peer's recent spend (even `> 30m` after the peer went offline), retracts closed intervals hit by late events, and defers automatic downward full-pool recalibrations to the next window (`deferred_calibrations`) so active-window personal shares are never inflated retroactively.
+- **Weekly Cross-Device Reset Drift (`Q45`) & Zero False `bucket.rollback` on Reset Jitter (`F1`)**: Applies `±60m` cross-device reset-drift tolerance to `*-weekly`/`*-7d` buckets (keeping strict `±150s` for `*-5h`) so 10–30 minute provider weekly reset skew no longer splits a family window into permanent `alert_ghost_drop`, and aligns `ingested_events` high-water aggregation with reset hysteresis to eliminate false `bucket.rollback (monotonic_floor_breach)` alerts on routine `±52s` reset jitter.
+- **Includes All v0.8.6 / v0.8.5 / v0.8.4 / v0.8.3 / v0.8.2 Capabilities**: Cross-OS transparent encryption / DLP filter-driver compatibility (`U29`, [#4](https://github.com/Cunningham520/agy-family-control/pull/4)), Windows one-click updater detached-PowerShell fix (`U30`), cross-OS `composer-hud.lock` anti-PID-reuse & transactional updates (`U27` / `U28`, [#3](https://github.com/Cunningham520/agy-family-control/issues/3)), zero false Hook alarms (`A21`), exact `1×` deduplicated trends (`Q40`), self-healing `policy_revision` receipts (`Q42`), untouched `Unused (Full)` windows & Overall Quotas matrices (`U15`), Antigravity `2.42.0` Linux `antigravity-app` support, and [optional isolated LAN HTTP](./docs/lan-http.md).
+- **Upgrade Note**: `v0.8.7` adds **no new Hub D1/main database migrations** (reuses `v0.8.2` migration `0008`; DO ledger state tables initialize non-destructively on startup) and is 100% wire-compatible with `v0.8.2`–`v0.8.6` clients and self-hosted Hubs. Existing users can upgrade directly via the plugin panel's **Check → Update now** button or release installers. Always back up your main database and `do-state` family ledger together when upgrading a self-hosted Hub.
+
+---
+
+### Previous Highlights ([v0.8.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6))
 
 - **Cross-OS Transparent Encryption / DLP Filter-Driver Compatibility & Bounded State Read Hardening (`Windows` / `Linux` / `macOS`, [#4](https://github.com/Cunningham520/agy-family-control/pull/4), thanks `@JunZengz`)**: Replaced path-based `statSync().size` prechecks with opened-descriptor (`O_RDONLY | O_NONBLOCK` on POSIX + Windows named-pipe/DOS-device guards, `fstatSync(fd).isFile()`, and `EINTR`-safe bounded `readSync` / `fh.read` capped on **actual decoded bytes**) across `local-seal.key`, `active-identity.json`, `quota-state.json`, `config.json`, `tamper-state.json`, `hook-heartbeat.json`, `sidecar-heartbeat.json`, `update-state.json`, `account-profiles.json`, `app_storage.json`, and `<uuid>.lock` presence files — eliminating false-positive `local_seal_key_missing` tamper alarms and `clearRecoveredTamperState()` failures on hosts with transparent file encryption / DLP minifilter drivers (`+4096`-byte filter headers) while closing path-swap TOCTOU windows.
 - **DLP-Safe Incremental JSONL Scanner, Log Cursors & Config Lock Resilience (`Windows` / `Linux` / `macOS`, `U29`)**: Added `logical_eof` checkpoint tracking and decoded EOF/truncation probes in `transcript-scanner.ts` (preserving O(1) historical `.jsonl` skipping and preventing false `scan_incomplete` under `+4096` `statSync` headers), fixed `safety-logs.ts` cursors to advance by actual decoded bytes read, and hardened `loadOrCreateConfig()` / `readStoredSnapshot()` so transient Windows `EBUSY` / `EPERM` locks never trigger corrupt-config salvage or unbind an enrolled device.
@@ -530,6 +540,8 @@ When a new release arrives (the plugin checks GitHub Releases every 6 hours and 
 
 </details>
 
+> **Quota Refill & Calibration Behavior (`v0.8.7`):** The hub isolates usage after a confirmed same-reset refill (`Q43`), recovers misaligned five-hour windows (`Q44`), tolerates `±60m` weekly cross-device reset drift (`Q45`), and defers automatic downward pool recalibrations until the next window (`Q37`). See the [v0.8.7 verification notes](./docs/07-问题记录与排查.md#v087-同窗回满隔离远期重置恢复与校准防漂移加固).
+>
 > Need deeper diagnostics? See the full **[Troubleshooting & Incident History](./docs/07-问题记录与排查.md)**, **[Operations Manual](./docs/04-操作手册-功能介绍与已知限制.md)**, and **[Illustrated Member Guide PDF](./docs/guides/member-en.pdf)**.
 
 ---

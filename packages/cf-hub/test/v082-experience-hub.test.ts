@@ -372,6 +372,816 @@ async function createV082Harness(opts?: {
   };
 }
 
+async function quotaFixture(cfg?: { members?: number; extraDeviceForFirst?: boolean }) {
+  const h = await createV082Harness();
+  const familyId = "00000000-0000-4000-8000-000000008601";
+  const memberCount = cfg?.members ?? 2;
+  const accounts = ["a".repeat(64), "b".repeat(64)].slice(0, memberCount);
+  await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+    headers: h.adminHdr, body: { familyId, adminAccountBlindId: accounts[0], privacyMode: "e2ee_strict" },
+  });
+  for (let i = 1; i < accounts.length; i++) {
+    await h.dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: h.adminHdr, body: { accountBlindId: accounts[i], role: "member", accessPolicy: "authorized" },
+    });
+  }
+  const devices: Array<{ dev: Awaited<ReturnType<typeof h.enrollDevice>>; account: string }> = [];
+  for (const [i, id] of accounts.entries()) {
+    devices.push({
+      dev: await h.enrollDevice({
+        deviceId: "11111111-1111-4111-8111-00000000861" + i, boundAccountBlindId: id,
+      }),
+      account: id,
+    });
+  }
+  if (cfg?.extraDeviceForFirst) {
+    devices.push({
+      dev: await h.enrollDevice({
+        deviceId: "11111111-1111-4111-8111-000000008620", boundAccountBlindId: accounts[0]!,
+      }),
+      account: accounts[0]!,
+    });
+  }
+  const db = () => h.doNs.getEntry(familyId)!.sqlite;
+  let seq = 0;
+  const pulseFull = async (
+    i: number,
+    bucketId: string,
+    reset: number | null,
+    rem: number | null,
+    cost = 0,
+    opt: {
+      event?: number;
+      at?: number;
+      sample?: number;
+      heavy?: string;
+      lag?: number;
+      eventReset?: number;
+      tokens?: number;
+      scanCompleted?: boolean;
+      batchComplete?: boolean;
+      reportingPaused?: boolean;
+      calibrationSamples?: Array<{
+        bucketId: string;
+        windowResetAtMs: number;
+        deltaRemainingPpm: number;
+        deltaCostMicroUsd: number;
+        sampledAtMinuteMs: number;
+      }>;
+    } = {},
+  ) => {
+    const now = h.getNowMs();
+    const n = ++seq;
+    const target = devices[i]!;
+    const res = await target.dev.signedFetch({
+      method: "POST", path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2, familyId, activeAccountBlindId: target.account, knownPolicyRevision: 1,
+        quotaSample: rem !== null
+          ? { sampledAtMinuteMs: opt.sample ?? now, buckets: [{bucketId, remainingPpm: rem, resetAtMs: reset}] }
+          : null,
+        syncCoverage: {
+          scanCompleted: opt.scanCompleted ?? true,
+          batchComplete: opt.batchComplete ?? true,
+          usageThroughAtMs: now - (opt.lag ?? 0),
+        },
+        ...(opt.heavy ? {leaseAction: {op: "acquire", bucketId: opt.heavy, workloadKind: "heavy_swarm",
+          leaseId: "44444444-2222-4333-8444-555555555555", estBurnPpmPerMin: 9000, ttlMs: 60000}} : {}),
+        ...(opt.calibrationSamples ? { calibrationSamples: opt.calibrationSamples } : {}),
+        ...(opt.reportingPaused !== undefined ? { reportingPaused: opt.reportingPaused } : {}),
+        eventsBatch: cost ? [{
+          accountBlindId: target.account, bucketId,
+          occurredMinuteMs: opt.at ?? now,
+          windowResetAtMs: opt.eventReset ?? reset ?? now + 5 * 3_600_000,
+          costMicroUsd: cost, totalTokens: opt.tokens ?? 1000, pricingStatus: "priced",
+          eventId: (opt.event ?? n).toString(16).padStart(64,"0"), payloadHash: n.toString(16).padStart(64,"0"),
+        }] : [],
+      },
+    });
+    assert.equal(res.status, 200);
+    return await res.json() as {
+      ack: { inserted: number; updated: number; unchanged: number };
+      myBucketBudgets: Array<{ bucketId: string; myUsedPpm: number; poolOfficialRemainingPpm: number | null; windowResetAtMs: number; limitStatus?: string }>;
+    };
+  };
+  const pulse = async (
+    i: number,
+    bucketId: string,
+    reset: number,
+    rem: number,
+    cost = 0,
+    opt: Parameters<typeof pulseFull>[5] = {},
+  ) => {
+    const data = await pulseFull(i, bucketId, reset, rem, cost, opt);
+    return data.myBucketBudgets.find(b=>b.bucketId===bucketId)?.myUsedPpm;
+  };
+  return {h, db, pulse, pulseFull, accounts, familyId};
+}
+
+describe("Quota accounting across refills, stale resets and calibration", () => {
+  const week = "gemini-weekly", short = "gemini-5h";
+  it("Q37 rejects lagging and late costs, retracts tainted closed samples, and resumes cleanly", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const t0 = h.getNowMs();
+    const end = t0 + 4 * 86400000;
+    const count = () => db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer").get()?.n;
+    await pulse(0,week,end,1000000);
+    h.advanceMs(120000);
+    await pulse(0,week,end,990000,8000000,{lag:40000});
+    assert.equal(count(),0);
+    await pulse(0,week,end,990000);
+    assert.equal(count(),1);
+    // Late cost whose timestamp falls inside [t0, t0+2m] retracts the tainted closed sample and resets watermark
+    h.advanceMs(120000);
+    await pulse(0,week,end,980000,12000000,{at:t0});
+    assert.equal(count(),0);
+    // Next clean interval [t0+4m, t0+6m] records cleanly
+    h.advanceMs(120000);
+    await pulse(0,week,end,970000,8000000);
+    assert.equal(count(),1);
+    // Late cost strictly predating [t0+4m, t0+6m] preserves the clean sample while resetting the open watermark
+    h.advanceMs(120000);
+    await pulse(0,week,end,960000,2000000,{at:t0});
+    assert.equal(count(),1);
+    // Same-minute in-flight event (at == floor(verified_through_at_ms)) also resets the open watermark
+    h.advanceMs(120000);
+    await pulse(0,week,end,950000,8000000);
+    assert.equal(count(),2);
+    const closedMinute = Math.floor(h.getNowMs() / 60_000) * 60_000;
+    h.advanceMs(90000);
+    await pulse(0,week,end,940000,20000000,{at:closedMinute});
+    assert.equal(count(),1);
+  });
+
+  it("Q43 confirms refills after >10m idle or >2% immediate spend, survives peer cache skew, and avoids spike calibration poisoning", async () => {
+    // 1) Idle > 10 minutes after first 100% reading
+    {
+      const {h,pulse} = await quotaFixture();
+      const end = h.getNowMs() + 5 * 86400000;
+      await pulse(0,week,end,600000,120000000);
+      await pulse(1,week,end,600000,160000000);
+      h.advanceMs(120000);
+      await pulse(0,week,end,1000000);
+      h.advanceMs(11 * 60000);
+      await pulse(0,week,end,1000000);
+      h.advanceMs(120000);
+      await pulse(1,week,end,990000,8000000);
+      assert.equal(await pulse(0,week,end,990000), 0);
+    }
+    // 2) >2% post-refill spend before 2nd pulse
+    {
+      const {h,pulse} = await quotaFixture();
+      const end = h.getNowMs() + 5 * 86400000;
+      await pulse(0,week,end,600000,120000000);
+      await pulse(1,week,end,600000,160000000);
+      h.advanceMs(120000);
+      await pulse(0,week,end,1000000);
+      h.advanceMs(120000);
+      await pulse(1,week,end,975000,20000000);
+      assert.equal(await pulse(0,week,end,975000), 0);
+    }
+    // 3) Transient 100% spike does not poison full_coverage_verified calibration buffer on snap-back
+    {
+      const {h,db,pulse} = await quotaFixture();
+      const end = h.getNowMs() + 4 * 3600000;
+      await pulse(0,short,end,600000,40000000);
+      await pulse(1,short,end,600000,40000000);
+      h.advanceMs(120000);
+      await pulse(0,short,end,1000000);
+      await pulse(1,short,end,1000000);
+      h.advanceMs(120000);
+      await pulse(0,short,end,580000,4000000);
+      await pulse(1,short,end,580000);
+      assert.equal(db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer").get()?.n, 0);
+    }
+    // 4) Interleaved stale peer reading preserves earlier post-refill $8 spend
+    {
+      const {h,db,pulse,accounts} = await quotaFixture();
+      const end = h.getNowMs() + 5 * 86400000;
+      await pulse(0,week,end,600000,120000000);
+      await pulse(1,week,end,600000,160000000);
+      h.advanceMs(120000);
+      await pulse(0,week,end,1000000,8000000);
+      h.advanceMs(60000);
+      await pulse(1,week,end,600000);
+      h.advanceMs(60000);
+      await pulse(0,week,end,990000);
+      h.advanceMs(60000);
+      await pulse(1,week,end,990000);
+      assert.equal(
+        db().prepare("SELECT used_cost_micro_usd c FROM window_ledger_live WHERE bucket_id=? AND account_blind_id=?").get(week, accounts[0])?.c,
+        8000000,
+      );
+    }
+  });
+
+  it("Q44 recovers untouched 100% null-reset, cost-only displaced rows, and 5m-rounded resets without undercounting", async () => {
+    // 1) Poisoned rem=0 far-future 5h row recovers cleanly on untouched 100% (resetAtMs: null)
+    {
+      const {h,db,pulse,pulseFull} = await quotaFixture({ members: 1 });
+      const t0 = h.getNowMs();
+      await pulse(0,short,t0 + 4 * 3600000,0,4000000);
+      db().prepare(
+        `UPDATE window_ledger_live SET window_reset_at_ms=?, used_cost_micro_usd=0, used_estimated_ppm=0,
+         official_rem_ppm=0, official_sampled_at_ms=? WHERE bucket_id=?`
+      ).run(t0 + 34 * 3600000, t0, short);
+      h.advanceMs(6 * 3600000);
+      const res = await pulseFull(0,short,null,1000000);
+      const b = res.myBucketBudgets.find((x) => x.bucketId === short);
+      assert.equal(b?.poolOfficialRemainingPpm, 1000000);
+      assert.equal(b?.limitStatus, "usable");
+    }
+    // 2) Cost-only displaced row (official_sampled_at_ms = 0) does not block family-wide Q44 repair
+    {
+      const {h,db,pulse,pulseFull,accounts} = await quotaFixture();
+      const t0 = h.getNowMs();
+      const poisonedReset = t0 + 10 * 3600000;
+      await pulse(0,short,t0 + 4 * 3600000,890000,4000000);
+      await pulse(1,short,t0 + 4 * 3600000,890000,2000000);
+      db().prepare(
+        `UPDATE window_ledger_live SET window_reset_at_ms=?, used_cost_micro_usd=0, used_estimated_ppm=0,
+         official_rem_ppm=42000, official_sampled_at_ms=? WHERE account_blind_id=?`
+      ).run(poisonedReset, t0, accounts[0]);
+      db().prepare(
+        `UPDATE window_ledger_live SET window_reset_at_ms=?, used_cost_micro_usd=0, used_estimated_ppm=0,
+         official_rem_ppm=NULL, official_sampled_at_ms=0 WHERE account_blind_id=?`
+      ).run(poisonedReset, accounts[1]);
+      h.advanceMs(6 * 3600000);
+      const realEnd = h.getNowMs() + 3 * 3600000;
+      const res = await pulseFull(0,short,realEnd,880000,1000000);
+      const b = res.myBucketBudgets.find((x) => x.bucketId === short);
+      assert.equal(b?.windowResetAtMs, realEnd);
+      assert.equal(b?.poolOfficialRemainingPpm, 880000);
+      assert.equal(b?.myUsedPpm, 5000);
+    }
+    // 3) Minute-floored fresh 5h sample & 5-minute rounded reset are accepted without live undercounting
+    {
+      const {h,db,pulseFull} = await quotaFixture({ members: 1 });
+      // Advance so sampledAtMinuteMs trails nowMs by 55s
+      const remSec = h.getNowMs() % 60_000;
+      h.advanceMs((55_000 - remSec + 60_000) % 60_000);
+      const flooredSample = Math.floor(h.getNowMs() / 60_000) * 60_000;
+      const roundedReset = Math.ceil((h.getNowMs() + 5 * 3600000) / 300_000) * 300_000;
+      const r1 = await pulseFull(0,short,roundedReset,900000,20000000,{sample:flooredSample,at:flooredSample});
+      assert.equal(r1.ack.inserted, 1);
+      const b1 = r1.myBucketBudgets.find((x) => x.bucketId === short);
+      assert.equal(b1?.poolOfficialRemainingPpm, 900000);
+      assert.equal(b1?.myUsedPpm, 100000);
+      assert.equal(db().prepare("SELECT used_cost_micro_usd c FROM window_ledger_live WHERE bucket_id=?").get(short)?.c, 20000000);
+    }
+  });
+
+  it("Q37 blocks same-member multi-device halving, stale solo overwrite, incomplete/bridging solo samples, deferred clobbering, and buffer cross-eviction", async () => {
+    // 1) Same-member 2-device concurrency never halves $800 to $400
+    {
+      const {h,db,pulse} = await quotaFixture({ members: 1, extraDeviceForFirst: true });
+      const end = h.getNowMs() + 5 * 86400000;
+      await pulse(0,week,end,1000000);
+      await pulse(1,week,end,1000000);
+      for (let round = 1; round <= 2; round++) {
+        h.advanceMs(120000);
+        const rem = 1000000 - round * 10000;
+        const s = { bucketId: week, windowResetAtMs: end, deltaRemainingPpm: 10000, deltaCostMicroUsd: 4000000, sampledAtMinuteMs: h.getNowMs() };
+        await pulse(0,week,end,rem,4000000,{calibrationSamples:[s]});
+        await pulse(1,week,end,rem,4000000,{calibrationSamples:[s]});
+      }
+      assert.equal(db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE sample_source='solo_verified'").get()?.n, 0);
+      assert.equal(db().prepare("SELECT * FROM deferred_calibrations WHERE bucket_id=?").get(week), undefined);
+    }
+    // 2) Stale solo_verified buffer cannot revive old $600 over newer $400 full_coverage_verified
+    {
+      const {h,pulse} = await quotaFixture({ members: 2 });
+      const full = () => h.d1.sqlite.prepare("SELECT median_full_pool_micro_usd v FROM pool_calibrations WHERE bucket_id=?").get(week)?.v;
+      const end1 = h.getNowMs() + 7 * 86400000;
+      for (let i = 1; i <= 4; i++) {
+        h.advanceMs(120000);
+        await pulse(0,week,end1,1000000 - i * 10000,6000000,{
+          calibrationSamples:[{ bucketId: week, windowResetAtMs: end1, deltaRemainingPpm: 10000, deltaCostMicroUsd: 6000000, sampledAtMinuteMs: h.getNowMs() }],
+        });
+      }
+      h.advanceMs(7 * 86400000);
+      const end2 = h.getNowMs() + 7 * 86400000;
+      await pulse(0,week,end2,1000000);
+      await pulse(1,week,end2,1000000);
+      for (let i = 1; i <= 6; i++) {
+        h.advanceMs(120000);
+        const rem = 1000000 - i * 10000;
+        await pulse(0,week,end2,rem,2000000);
+        await pulse(1,week,end2,rem,2000000);
+      }
+      h.advanceMs(7 * 86400000);
+      const end3 = h.getNowMs() + 7 * 86400000;
+      await pulse(0,week,end3,1000000);
+      assert.equal(full(), 400000000);
+      h.advanceMs(35 * 60000);
+      await pulse(0,week,end3,990000,5000000,{
+        calibrationSamples:[{ bucketId: week, windowResetAtMs: end3, deltaRemainingPpm: 10000, deltaCostMicroUsd: 5000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(full(), 400000000);
+    }
+    // 3) Deferred calibration adopts before solo ingestion on rollover (even after event-only first pulse in R2)
+    {
+      const {h,db,pulse,pulseFull} = await quotaFixture({ members: 1 });
+      const full = () => h.d1.sqlite.prepare("SELECT median_full_pool_micro_usd v FROM pool_calibrations WHERE bucket_id=?").get(short)?.v;
+      const r1 = h.getNowMs() + 4 * 3600000;
+      await pulse(0,short,r1,1000000);
+      for (let i = 1; i <= 4; i++) {
+        h.advanceMs(120000);
+        await pulse(0,short,r1,1000000 - i * 20000,8000000,{
+          calibrationSamples:[{ bucketId: short, windowResetAtMs: r1, deltaRemainingPpm: 20000, deltaCostMicroUsd: 8000000, sampledAtMinuteMs: h.getNowMs() }],
+        });
+      }
+      for (let i = 5; i <= 10; i++) {
+        h.advanceMs(120000);
+        await pulse(0,short,r1,1000000 - i * 20000,4000000,{
+          calibrationSamples:[{ bucketId: short, windowResetAtMs: r1, deltaRemainingPpm: 20000, deltaCostMicroUsd: 4000000, sampledAtMinuteMs: h.getNowMs() }],
+        });
+      }
+      assert.equal(full(), 400000000);
+      h.advanceMs(4 * 3600000);
+      const r2 = h.getNowMs() + 5 * 3600000;
+      await pulseFull(0,short,r2,null,4000000,{eventReset:r2});
+      h.advanceMs(120000);
+      await pulse(0,short,r2,960000,4000000,{
+        calibrationSamples:[{ bucketId: short, windowResetAtMs: r2, deltaRemainingPpm: 20000, deltaCostMicroUsd: 4000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(full(), 200000000);
+      assert.equal(db().prepare("SELECT * FROM deferred_calibrations WHERE bucket_id=?").get(short), undefined);
+    }
+    // 4) Solo path rejects incomplete scans and first post-heavy-hold bridging sample, then accepts next clean sample
+    {
+      const {h,db,pulse} = await quotaFixture({ members: 1 });
+      const end = h.getNowMs() + 5 * 86400000;
+      const soloCnt = () => db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE sample_source='solo_verified'").get()?.n;
+      await pulse(0,week,end,1000000);
+      h.advanceMs(60000);
+      await pulse(0,week,end,995000,0,{heavy:short});
+      h.advanceMs(4 * 60000);
+      await pulse(0,week,end,980000,4000000,{
+        scanCompleted:false, batchComplete:false,
+        calibrationSamples:[{ bucketId: week, windowResetAtMs: end, deltaRemainingPpm: 20000, deltaCostMicroUsd: 4000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(soloCnt(), 0);
+      // First complete post-hold solo sample may bridge the heavy interval -> skipped to advance client checkpoint
+      await pulse(0,week,end,970000,8000000,{
+        calibrationSamples:[{ bucketId: week, windowResetAtMs: end, deltaRemainingPpm: 10000, deltaCostMicroUsd: 8000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(soloCnt(), 0);
+      // Next clean post-hold solo sample is accepted
+      h.advanceMs(120000);
+      await pulse(0,week,end,960000,8000000,{
+        calibrationSamples:[{ bucketId: week, windowResetAtMs: end, deltaRemainingPpm: 10000, deltaCostMicroUsd: 8000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(soloCnt(), 1);
+    }
+    // 5) Buffer pruning is bounded at 30 per sample_source without cross-source eviction, and live-state exposes deferredCalibrations
+    {
+      const {h,db,pulse,familyId} = await quotaFixture({ members: 2 });
+      const end = h.getNowMs() + 7 * 86400000;
+      await pulse(0,week,end,1000000);
+      await pulse(1,week,end,1000000);
+      for (let i = 1; i <= 35; i++) {
+        h.advanceMs(120000);
+        const rem = 1000000 - i * 10000;
+        await pulse(0,week,end,rem,1000000);
+        await pulse(1,week,end,rem,1000000);
+      }
+      assert.equal(db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE sample_source='full_coverage_verified'").get()?.n, 30);
+      h.advanceMs(35 * 60000);
+      await pulse(0,week,end,640000,8000000,{
+        calibrationSamples:[{ bucketId: week, windowResetAtMs: end, deltaRemainingPpm: 10000, deltaCostMicroUsd: 8000000, sampledAtMinuteMs: h.getNowMs() }],
+      });
+      assert.equal(db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE sample_source='full_coverage_verified'").get()?.n, 30);
+      const stub = h.env.FAMILY_HUB.get(h.env.FAMILY_HUB.idFromName(familyId));
+      const liveResp = await stub.fetch("https://do.internal/internal/live-state");
+      const liveJson = await liveResp.json() as { deferredCalibrations?: Array<{ bucketId: string; fullPoolMicroUsd: number; isFromProvisionalDefault: boolean }> };
+      const def = liveJson.deferredCalibrations?.find((d) => d.bucketId === week);
+      assert.equal(def?.fullPoolMicroUsd, 200000000);
+      assert.equal(def?.isFromProvisionalDefault, true);
+    }
+  });
+
+  it("Q37/Q43/Q44 protects concurrent admin override during deferred adoption, isolates pre-refill late events, and clears watermarks on eraseDevice", async () => {
+    // 1) Concurrent admin manual override wins over suspended deferred rollover adoption (#15)
+    {
+      const {h,db,pulse,pulseFull,accounts} = await quotaFixture({ members: 2 });
+      const end1 = h.getNowMs() + 4 * 3600000;
+      await pulse(0,short,end1,1000000);
+      await pulse(1,short,end1,1000000);
+      for (let i = 1; i <= 4; i++) {
+        h.advanceMs(120000);
+        const rem = 1000000 - i * 20000;
+        await pulse(0,short,end1,rem,8000000);
+        await pulse(1,short,end1,rem);
+      }
+      for (let i = 5; i <= 10; i++) {
+        h.advanceMs(120000);
+        const rem = 1000000 - i * 20000;
+        await pulse(0,short,end1,rem);
+        await pulse(1,short,end1,rem,4000000);
+      }
+      h.advanceMs(4 * 3600000);
+      const end2 = h.getNowMs() + 5 * 3600000;
+      let releaseDelay: (() => void) | null = null;
+      let interceptOnce = true;
+      const origPrepare = h.env.DB.prepare.bind(h.env.DB);
+      (h.env.DB as unknown as { prepare: typeof origPrepare }).prepare = ((query: string) => {
+        const stmt = origPrepare(query);
+        if (interceptOnce && /INSERT INTO pool_calibrations/i.test(query)) {
+          const origBind = stmt.bind.bind(stmt);
+          stmt.bind = (...args: unknown[]) => {
+            const bound = origBind(...args);
+            const origRun = bound.run.bind(bound);
+            bound.run = async () => {
+              if (interceptOnce) {
+                interceptOnce = false;
+                await new Promise<void>((res) => { releaseDelay = res; });
+              }
+              return origRun();
+            };
+            return bound;
+          };
+        }
+        return stmt;
+      }) as typeof origPrepare;
+
+      const pA = pulseFull(0,short,end2,960000,8000000);
+      for (let k = 0; k < 20 && !releaseDelay; k++) await new Promise((r) => setTimeout(r, 5));
+      assert.ok(releaseDelay, "expected deferred adoption to suspend on upsertPoolCalibration");
+      const adminResp = await h.dashFetch("POST", "/api/v1/dashboard/pool-calibration", {
+        headers: h.adminHdr,
+        body: { op: "set", bucketId: short, fullPoolMicroUsd: 1_000_000_000 },
+      });
+      assert.equal(adminResp.status, 200);
+      releaseDelay!();
+      const resA = await pA;
+      assert.equal(resA.myBucketBudgets.find((b) => b.bucketId === short)?.myUsedPpm, 8000);
+      const liveRow = db().prepare("SELECT used_estimated_ppm FROM window_ledger_live WHERE bucket_id=? AND account_blind_id=?").get(short, accounts[0]) as { used_estimated_ppm: number };
+      assert.equal(liveRow.used_estimated_ppm, 8000);
+    }
+    // 2) Pre-refill late event does not wipe post-refill coverage watermark (#4), and eraseDevice cleans watermarks & legacy poisoned 5h rows (#16)
+    {
+      const {h,db,pulse,accounts,familyId} = await quotaFixture({ members: 1 });
+      const old = h.getNowMs(), end = old + 5 * 86400000;
+      await pulse(0,week,end,600000,120000000);
+      h.advanceMs(120000);
+      await pulse(0,week,end,1000000);
+      h.advanceMs(120000);
+      await pulse(0,week,end,995000,4000000);
+      assert.ok(db().prepare("SELECT 1 FROM pool_coverage_watermarks WHERE bucket_id=?").get(week));
+      h.advanceMs(120000);
+      await pulse(0,week,end,990000,1000000,{at:old});
+      // Pre-refill late event did NOT clear the post-refill watermark
+      assert.ok(db().prepare("SELECT 1 FROM pool_coverage_watermarks WHERE bucket_id=?").get(week));
+      // Seed legacy poisoned 5h cost + eraseDevice -> must subtract poisoned 5h cost and clear watermarks
+      const poisonedReset = h.getNowMs() + 20 * 3600000;
+      db().prepare(`INSERT OR REPLACE INTO window_ledger_live VALUES (?, ?, ?, 5000000, 25000, 500000, ?, ?)`)
+        .run(accounts[0], short, poisonedReset, h.getNowMs(), h.getNowMs());
+      db().prepare(`INSERT INTO ingested_events VALUES ('11111111-1111-4111-8111-000000008610', ?, ?, ?, '2026-12-25', ?, 1000, 5000000, 'priced', ?, ?, ?)`)
+        .run("f".repeat(64), accounts[0], short, poisonedReset, "f".repeat(64), h.getNowMs(), h.getNowMs());
+      const stub = h.env.FAMILY_HUB.get(h.env.FAMILY_HUB.idFromName(familyId));
+      const eraseRes = await stub.fetch("https://do.internal/internal/erase-device", {
+        method: "POST",
+        body: JSON.stringify({ familyId, deviceId: "11111111-1111-4111-8111-000000008610" }),
+      });
+      assert.equal(eraseRes.status, 200);
+      assert.equal(db().prepare("SELECT used_cost_micro_usd c FROM window_ledger_live WHERE bucket_id=? AND account_blind_id=?").get(short, accounts[0])?.c, 0);
+      assert.equal(db().prepare("SELECT COUNT(*) n FROM pool_coverage_watermarks WHERE bucket_id=?").get(week)?.n, 0);
+    }
+  });
+
+  it("Q45/F1/Q43/Q37 fixes live VPS findings: weekly 14m41s reset drift, 52s jitter false bucket.rollback, refill quota_reset webhook, and cross-peer solo checkpoint fence", async () => {
+    // 1) Q45: 3p-weekly 14m41s cross-member reset drift stays in one weekly window without dropping member spend,
+    //    while 5h still enforces strict ±150s rollover and genuine 7-day rollover still resets cleanly.
+    {
+      const { h, pulseFull } = await quotaFixture({ members: 2 });
+      const baseWeek = h.getNowMs() + 4 * 86_400_000;
+      const driftedWeek = baseWeek - (14 * 60_000 + 41_000); // 14m41s (881s) earlier, matching live VPS 3p-weekly
+      // Establish both members online first so unattributed gap isolation is 0, then verify full $17.05 attribution
+      await pulseFull(0, "3p-weekly", baseWeek, 214_156, 0);
+      await pulseFull(1, "3p-weekly", driftedWeek, 214_156, 0);
+      h.advanceMs(60_000);
+      const resB = (await pulseFull(1, "3p-weekly", driftedWeek, 194_687, 17_050_000)) as {
+        myBucketBudgets: Array<{ bucketId: string; myUsedPpm: number }>;
+        reconciliation?: Array<{ bucketId: string; reportedTotalUsedPct: number }>;
+      };
+      const b3p = resB.myBucketBudgets.find((b) => b.bucketId === "3p-weekly");
+      assert.equal(b3p?.myUsedPpm, 19_469, "member B $17.05 spend must remain attributed in drifted 3p-weekly window");
+      const r3p = resB.reconciliation?.find((r) => r.bucketId === "3p-weekly");
+      assert.ok(r3p && r3p.reportedTotalUsedPct >= 1.9, "reconciliation must count member B spend across 14m41s weekly drift");
+
+      // Also verify clean 0-unattributed attribution on drifted weekly resets (full $17.05 / $800 = 21_313 ppm)
+      const h2 = await quotaFixture({ members: 2 });
+      const w2 = h2.h.getNowMs() + 4 * 86_400_000;
+      await h2.pulseFull(0, "3p-weekly", w2, 1_000_000, 0);
+      await h2.pulseFull(1, "3p-weekly", w2 - (14 * 60_000 + 41_000), 1_000_000, 0);
+      h2.h.advanceMs(60_000);
+      const resClean = (await h2.pulseFull(1, "3p-weekly", w2 - (14 * 60_000 + 41_000), 900_000, 17_050_000)) as {
+        myBucketBudgets: Array<{ bucketId: string; myUsedPpm: number }>;
+        reconciliation?: Array<{ bucketId: string; reportedTotalUsedPct: number }>;
+      };
+      assert.equal(resClean.myBucketBudgets.find((b) => b.bucketId === "3p-weekly")?.myUsedPpm, 21_313);
+      assert.equal(resClean.reconciliation?.find((r) => r.bucketId === "3p-weekly")?.reportedTotalUsedPct, 2.1);
+
+      // Genuine +7d rollover still resets weekly ledger cleanly
+      h.advanceMs(4 * 86_400_000 + 60_000);
+      const nextWeek = baseWeek + 7 * 86_400_000;
+      const resNext = await pulseFull(1, "3p-weekly", nextWeek, 1_000_000, 0);
+      assert.equal(resNext.myBucketBudgets.find((b) => b.bucketId === "3p-weekly")?.myUsedPpm, 0);
+
+      // 5h window keeps strict ±150s hysteresis: +10m IS treated as a new 5h window
+      const r5h = h.getNowMs() + 4 * 3_600_000;
+      await pulseFull(0, short, r5h, 900_000, 10_000_000);
+      h.advanceMs(60_000);
+      const r5hShift = await pulseFull(0, short, r5h + 10 * 60_000, 1_000_000, 0);
+      assert.equal(r5hShift.myBucketBudgets.find((b) => b.bucketId === short)?.myUsedPpm, 0);
+    }
+
+    // 2) F1: 52s official reset jitter within ±150s must NEVER trigger false `bucket.rollback (monotonic_floor_breach)`,
+    //    while genuine event token shrinkage STILL triggers `bucket.rollback (event_tokens_shrunk)`.
+    {
+      const { h, pulseFull } = await quotaFixture({ members: 1 });
+      const resetA = h.getNowMs() + 4 * 3_600_000;
+      const resetB = resetA + 52_000; // +52s provider jitter (live VPS 04:29:45 -> 04:30:37)
+      await pulseFull(0, short, resetA, 990_000, 1_240_000, { event: 901, tokens: 709_249 });
+      h.advanceMs(60_000);
+      await pulseFull(0, short, resetB, 985_000, 320_000, { event: 902, tokens: 97_369 });
+      const falseRollbacks = h.d1.sqlite
+        .prepare("SELECT * FROM forensics_events WHERE kind = 'bucket.rollback'")
+        .all();
+      assert.equal(falseRollbacks.length, 0, "52s reset jitter must never record false monotonic_floor_breach");
+      const hw = h.d1.sqlite
+        .prepare("SELECT max_total_tokens FROM usage_bucket_high_water WHERE bucket_id = ?")
+        .get(short) as { max_total_tokens: number } | undefined;
+      assert.equal(hw?.max_total_tokens, 709_249 + 97_369);
+
+      // Genuine shrink amendment on event 902 MUST still trigger bucket.rollback (event_tokens_shrunk)
+      h.advanceMs(60_000);
+      await pulseFull(0, short, resetB, 985_000, 100_000, { event: 902, tokens: 10_000 });
+      const realRollbacks = h.d1.sqlite
+        .prepare("SELECT detail_code FROM forensics_events WHERE kind = 'bucket.rollback'")
+        .all() as Array<{ detail_code: string }>;
+      assert.ok(realRollbacks.some((r) => r.detail_code === "event_tokens_shrunk"));
+    }
+
+    // 3) Q43 + quotaRebounded alignment: 60.36% -> 100% same-reset refill emits `quota_reset` webhook
+    //    ONLY on confirmation (never on unconfirmed pulse 1) and resets reconciliation state cleanly.
+    {
+      const { h, pulseFull } = await quotaFixture({ members: 2 });
+      const webhookCalls: Array<{ url: string; body: string }> = [];
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        webhookCalls.push({ url: String(input), body: String(init?.body ?? "") });
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch;
+      try {
+        const whCreate = await h.dashFetch("POST", "/api/v1/dashboard/webhooks", {
+          headers: h.adminHdr,
+          body: {
+            channelType: "generic",
+            label: "Refill Watch",
+            targetUrl: "https://hooks.example.com/refill-check",
+            events: ["quota_reset"],
+          },
+        });
+        assert.equal(whCreate.status, 201);
+
+        const end = h.getNowMs() + 5 * 86_400_000;
+        await pulseFull(0, week, end, 603_600, 215_350_000);
+        h.advanceMs(120_000);
+        // Pulse 1: candidate only -> MUST NOT fire quota_reset webhook yet
+        await pulseFull(0, week, end, 1_000_000, 0);
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(webhookCalls.length, 0, "unconfirmed refill candidate must not emit quota_reset webhook");
+
+        // Pulse 2: confirmed Q43 refill -> MUST emit quota_reset webhook once & clear reconciliation
+        h.advanceMs(120_000);
+        await pulseFull(1, week, end, 1_000_000, 0);
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(webhookCalls.length, 1, "confirmed 60.36% -> 100% same-reset refill must emit quota_reset webhook");
+        assert.ok(webhookCalls[0]!.body.includes("quota_reset"));
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    }
+
+    // 4) Q37 solo_verified cross-peer residual checkpoint fence:
+    //    Peer B spends (without heavy lease) and goes offline >30m; Member A's first bridged solo sample
+    //    ($122) is skipped per-(bucket,device), weekly checkpoint remains independently fenced, subsequent
+    //    clean solo samples calibrate accurately ($500), and a brand-new window is accepted immediately.
+    {
+      const { h, db, pulseFull, familyId } = await quotaFixture({ members: 2 });
+      const end1 = h.getNowMs() + 4 * 3_600_000;
+      const endWeek = h.getNowMs() + 5 * 86_400_000;
+      // Peer B spends on gemini-5h (NO heavy_swarm lease) and then goes offline
+      await pulseFull(1, short, end1, 950_000, 26_020_000);
+      // 45m later (> 30m active window, so otherActiveAuthorizedCount === 0!)
+      h.advanceMs(45 * 60_000);
+      // Member A submits bridged $122 sample (live VPS 01:52Z scenario) -> MUST be skipped!
+      await pulseFull(0, short, end1, 934_899, 1_840_000, {
+        calibrationSamples: [
+          {
+            bucketId: short,
+            windowResetAtMs: end1,
+            deltaRemainingPpm: 15_101,
+            deltaCostMicroUsd: 1_842_926, // implies $122.04
+            sampledAtMinuteMs: h.getNowMs(),
+          },
+        ],
+      });
+      assert.equal(
+        db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE bucket_id=? AND sample_source='solo_verified'").get(short)?.n,
+        0,
+        "first post-peer solo sample bridging peer spend must be skipped",
+      );
+
+      // Next 4 pure-solo gemini-5h samples ($500 each) are ALL accepted & calibrate to $500!
+      for (let k = 1; k <= 4; k++) {
+        h.advanceMs(5 * 60_000);
+        await pulseFull(0, short, end1, 934_899 - k * 20_000, 10_000_000, {
+          calibrationSamples: [
+            {
+              bucketId: short,
+              windowResetAtMs: end1,
+              deltaRemainingPpm: 20_000,
+              deltaCostMicroUsd: 10_000_000, // implies $500
+              sampledAtMinuteMs: h.getNowMs(),
+            },
+          ],
+        });
+      }
+      const calRow = h.d1.sqlite
+        .prepare("SELECT median_full_pool_micro_usd FROM pool_calibrations WHERE family_id=? AND bucket_id=?")
+        .get(familyId, short) as { median_full_pool_micro_usd: number } | undefined;
+      assert.equal(calRow?.median_full_pool_micro_usd, 500_000_000);
+
+      // gemini-weekly has its own client checkpoint -> clearing gemini-5h MUST NOT unlock gemini-weekly's bridged sample!
+      h.advanceMs(5 * 60_000);
+      await pulseFull(0, week, endWeek, 980_000, 1_000_000, {
+        calibrationSamples: [
+          {
+            bucketId: week,
+            windowResetAtMs: endWeek,
+            deltaRemainingPpm: 10_000,
+            deltaCostMicroUsd: 3_000_000, // bridged $300 weekly sample
+            sampledAtMinuteMs: h.getNowMs(),
+          },
+        ],
+      });
+      assert.equal(
+        db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE bucket_id=? AND sample_source='solo_verified'").get(week)?.n,
+        0,
+        "gemini-weekly checkpoint must stay independently fenced after gemini-5h clears",
+      );
+
+      // Brand-new 5h window starting strictly after Peer B's last spend is NOT fenced on its first sample
+      const end2 = end1 + 5 * 3_600_000;
+      h.advanceMs(5 * 3_600_000);
+      // Peer B spent in end1 (hours ago); now in end2, Member A's device 0 already cleared end1,
+      // test with Peer B (device 1, never cleared gemini-5h!) after Member A spent in end1 -> end2 starts strictly after!
+      await pulseFull(1, short, end2, 980_000, 10_000_000, {
+        calibrationSamples: [
+          {
+            bucketId: short,
+            windowResetAtMs: end2,
+            deltaRemainingPpm: 20_000,
+            deltaCostMicroUsd: 10_000_000,
+            sampledAtMinuteMs: h.getNowMs(),
+          },
+        ],
+      });
+      assert.equal(
+        db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer WHERE bucket_id=? AND device_id='11111111-1111-4111-8111-000000008611' AND sample_source='solo_verified'").get(short)?.n,
+        1,
+        "brand-new window starting strictly after peer spend must accept first solo sample immediately",
+      );
+    }
+  });
+
+  it("Q43 preserves post-refill usage through confirmation, replay and both amendment directions", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const old = h.getNowMs(), end = old + 5*86400000;
+    await pulse(0,week,end,600000,120000000);
+    await pulse(0,short,old+4*3600000,900000,3000000);
+    h.advanceMs(120000);
+    const boundary = h.getNowMs();
+    await pulse(1,week,end,1000000,2000000,{event:81});
+    await pulse(0,week,end,1000000);
+    const live = () => db().prepare("SELECT SUM(used_cost_micro_usd) c FROM window_ledger_live WHERE bucket_id=?").get(week)?.c;
+    assert.equal(live(),122000000);
+    h.advanceMs(120000);
+    await pulse(0,week,end,990000);
+    assert.equal(live(),2000000);
+    await pulse(1,week,end,990000,1000000,{event:81,at:old});
+    assert.equal(live(),0);
+    await pulse(1,week,end,990000,3000000,{event:81,at:boundary});
+    assert.equal(live(),3000000);
+    assert.equal(db().prepare("SELECT used_cost_micro_usd c FROM window_ledger_live WHERE bucket_id=?").get(short)?.c,3000000);
+  });
+
+  it("Q44 rejects a distant reset and protects a plausible window against stale rollback", async () => {
+    const {h,pulse} = await quotaFixture();
+    const start=h.getNowMs(), end=start+4*3600000;
+    await pulse(0,short,start+34*3600000,42000);
+    h.advanceMs(120000);
+    assert.equal(await pulse(0,short,end,800000,4000000),20000);
+    h.advanceMs(120000);
+    assert.equal(await pulse(0,short,end-3600000,999999),20000);
+    assert.equal(await pulse(0,short,end,999999,0,{sample:start}),20000);
+  });
+
+  it("Q43 splits the whole family only after confirmation and isolates old backfills and amendments", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const old = h.getNowMs(), end = old + 5*86400000;
+    await pulse(0,week,end,600000,120000000,{event:91});
+    await pulse(1,week,end,600000,160000000);
+    h.advanceMs(120000);
+    await pulse(0,week,end,1000000);
+    h.advanceMs(120000);
+    await pulse(1,week,end,995000,4000000);
+    assert.equal(await pulse(0,week,end,995000),0);
+    assert.equal(await pulse(1,week,end,995000),5000);
+    await pulse(0,week,end,995000,1000000,{at:old});
+    assert.equal(await pulse(0,week,end,995000,140000000,{at:old,event:91}),0);
+    assert.equal(db().prepare("SELECT SUM(cost_micro_usd) AS c FROM ingested_events").get()?.c,305000000);
+    h.advanceMs(60000);
+    assert.equal(await pulse(0,week,end,990000,2000000),2500);
+    assert.equal(await pulse(0,week,end,990000,2000000,{at:old}),2500);
+  });
+
+  it("Q43 keeps usage through jitter, a transient full sample and delayed samples", async () => {
+    const {h,pulse} = await quotaFixture();
+    const old = h.getNowMs(), end = old + 4*86400000;
+    await pulse(0,week,end,600000,80000000);
+    for (const rem of [630000,1000000,605000]) {
+      h.advanceMs(120000);
+      await pulse(0,week,end,rem);
+    }
+    await pulse(1,week,end,1000000,0,{sample:old});
+    h.advanceMs(120000);
+    assert.equal(await pulse(0,week,end,600000),100000);
+  });
+
+  it("Q44 repairs legacy future resets across members and recovers previously ingested events once", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const end = h.getNowMs()+4*3600000;
+    await pulse(0,short,end,890000,4000000);
+    await pulse(1,short,end,890000,2000000);
+    db().prepare(`UPDATE window_ledger_live SET window_reset_at_ms=?,used_cost_micro_usd=0,
+      used_estimated_ppm=0,official_sampled_at_ms=?,official_rem_ppm=42000`)
+      .run(end+3*3600000,h.getNowMs()-27*3600000);
+    h.advanceMs(60000);
+    assert.equal(await pulse(0,short,end,880000,1000000),25000);
+    assert.equal(await pulse(1,short,end,880000),10000);
+    await pulse(1,short,end+4*3600000,42000);
+    assert.equal(await pulse(0,short,end,880000),25000);
+    assert.equal(db().prepare("SELECT SUM(used_cost_micro_usd) c FROM window_ledger_live").get()?.c,7000000);
+  });
+
+  it("Q37 excludes heavy intervals and cooldown, then starts a new verified baseline", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const end = h.getNowMs()+4*86400000;
+    const count = () => db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer").get()?.n;
+    await pulse(0,week,end,1000000);
+    h.advanceMs(60000);
+    await pulse(0,week,end,990000,8000000,{heavy:short});
+    h.advanceMs(90000);
+    await pulse(0,week,end,980000,8000000);
+    h.advanceMs(120000);
+    await pulse(0,week,end,970000,8000000);
+    assert.equal(count(),0);
+    h.advanceMs(120000);
+    await pulse(0,week,end,960000,8000000);
+    assert.equal(count(),1);
+  });
+
+  it("Q37 requires four samples and defers a lower automatic estimate until rollover", async () => {
+    const {h,db,pulse} = await quotaFixture();
+    const end = h.getNowMs()+4*3600000;
+    const full = () => h.d1.sqlite.prepare("SELECT median_full_pool_micro_usd v FROM pool_calibrations WHERE bucket_id=?").get(short)?.v;
+    await pulse(0,short,end,1000000);
+    await pulse(1,short,end,1000000);
+    for(let i=1;i<=4;i++){
+      h.advanceMs(120000);
+      await pulse(0,short,end,1000000-i*20000,8000000);
+      await pulse(1,short,end,1000000-i*20000);
+      if(i<4) assert.equal(full(),undefined);
+    }
+    assert.equal(full(),400000000);
+    for(let i=5;i<=10;i++){
+      h.advanceMs(120000);
+      await pulse(0,short,end,1000000-i*20000);
+      await pulse(1,short,end,1000000-i*20000,4000000);
+    }
+    assert.equal(full(),400000000);
+    assert.equal(await pulse(0,short,end,800000),80000);
+    h.advanceMs(4*3600000);
+    await pulse(0,short,end+5*3600000,1000000);
+    assert.equal(full(),200000000);
+    assert.equal(db().prepare("SELECT COUNT(*) n FROM calibration_samples_buffer").get()?.n,10);
+  });
+});
+
 describe("packages/cf-hub v0.8.2 Experience, Reliability & Live-Bug Regression Suite", () => {
   it("1. solves Q38 5–6 seat integer ppm exactly to 1,000,000, previews over-limit risk, stages next_window, and reports synced X/Y devices", async () => {
     // Pure solver unit verification
@@ -659,9 +1469,9 @@ describe("packages/cf-hub v0.8.2 Experience, Reliability & Live-Bug Regression S
       },
     });
 
-    // Two concurrent rounds: A & B each spend $4 during a 1% drop ($8 total / 1% -> true $800 pool),
+    // Four concurrent rounds: A & B each spend $4 during a 1% drop ($8 total / 1% -> true $800 pool),
     // and BOTH maliciously/naively submit local calibrationSamples implying $400!
-    for (let round = 1; round <= 2; round++) {
+    for (let round = 1; round <= 4; round++) {
       h.advanceMs(120_000);
       const rem = 1_000_000 - round * 10_000;
       await devA.signedFetch({

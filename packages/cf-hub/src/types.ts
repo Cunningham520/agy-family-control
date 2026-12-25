@@ -54,6 +54,7 @@ export const D1_PRUNE_INTERVAL_MS = 24 * 60 * 60_000; // 24h low-freq D1 TTL pru
 // Accept previous clients' rounded windows, but preserve the provider timestamp going forward.
 export const RESET_BUCKET_MS = 300_000;
 export const RESET_ROLLOVER_HYSTERESIS_MS = 150_000;
+export const WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS = 60 * 60_000; // ±60m weekly/7d cross-device reset drift tolerance (Q45)
 export const MAX_FUTURE_RESET_MS = 8 * 24 * 60 * 60_000; // +8d upper bound anti-poisoning
 export const RECONCILIATION_GRACE_MS = 10 * 60_000; // 10-minute backfill grace
 export const RECONCILIATION_GRACE_PULSES = 2; // 2-pulse backfill grace
@@ -94,22 +95,33 @@ export function normalizeWindowResetAtMs(
   return Math.round(rawMs);
 }
 
+export function quotaWindowHysteresisMs(bucketId?: string): number {
+  return bucketId && /(?:^|[-_])(weekly|7d)$/i.test(bucketId)
+    ? WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS
+    : RESET_ROLLOVER_HYSTERESIS_MS;
+}
+
 export function isNewQuotaWindow(
   candidateMs: number,
   existingMs: number,
+  bucketId?: string,
 ): boolean {
   const normCandidate = normalizeWindowResetAtMs(candidateMs);
   const normExisting = normalizeWindowResetAtMs(existingMs);
   if (normCandidate <= 0) return false;
   if (normExisting <= 0) return true;
-  return normCandidate > normExisting + RESET_ROLLOVER_HYSTERESIS_MS;
+  return normCandidate > normExisting + quotaWindowHysteresisMs(bucketId);
 }
 
-export function isSameQuotaWindow(aMs: number, bMs: number): boolean {
+export function isSameQuotaWindow(
+  aMs: number,
+  bMs: number,
+  bucketId?: string,
+): boolean {
   const normA = normalizeWindowResetAtMs(aMs);
   const normB = normalizeWindowResetAtMs(bMs);
   if (normA === 0 || normB === 0) return normA === normB;
-  return Math.abs(normA - normB) <= RESET_ROLLOVER_HYSTERESIS_MS;
+  return Math.abs(normA - normB) <= quotaWindowHysteresisMs(bucketId);
 }
 
 export const Hex64Schema = z

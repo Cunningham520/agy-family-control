@@ -24,6 +24,13 @@ export const PPM_SCALE = 1_000_000;
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 export const HARD_LOCK_CLOCK_GRACE_MS = 5 * 60 * 1000; // 5m grace so fast local clocks never unlock hard locks before fresh RPC
 export const RESET_ROLLOVER_HYSTERESIS_MS = 150_000; // ±2.5m provider jitter tolerance without modulo-5m boundary splits (Q12)
+export const WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS = 60 * 60_000; // ±60m weekly/7d cross-device reset drift tolerance (Q45)
+
+export function quotaWindowHysteresisMs(bucketId?: string): number {
+  return bucketId && /(?:^|[-_])(weekly|7d)$/i.test(bucketId)
+    ? WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS
+    : RESET_ROLLOVER_HYSTERESIS_MS;
+}
 
 /**
  * Normalizes a quota window reset timestamp without arbitrary modulo-5m rounding (Q12).
@@ -51,26 +58,28 @@ export function normalizeWindowResetAtMs(
 export function isNewQuotaWindow(
   candidateMs: number | null | undefined,
   existingMs: number | null | undefined,
+  bucketId?: string,
 ): boolean {
   const normCandidate = normalizeWindowResetAtMs(candidateMs);
   const normExisting = normalizeWindowResetAtMs(existingMs);
   if (normCandidate <= 0) return false;
   if (normExisting <= 0) return true;
-  return normCandidate > normExisting + RESET_ROLLOVER_HYSTERESIS_MS;
+  return normCandidate > normExisting + quotaWindowHysteresisMs(bucketId);
 }
 
 /**
  * Returns `true` when two reset timestamps represent the same quota window within
- * `RESET_ROLLOVER_HYSTERESIS_MS` (`±150_000` ms), matching `packages/cf-hub/src/types.ts`.
+ * bucket-appropriate hysteresis (`±150s` for 5h, `±60m` for weekly/7d), matching `packages/cf-hub/src/types.ts`.
  */
 export function isSameQuotaWindow(
   aMs: number | null | undefined,
   bMs: number | null | undefined,
+  bucketId?: string,
 ): boolean {
   const normA = normalizeWindowResetAtMs(aMs);
   const normB = normalizeWindowResetAtMs(bMs);
   if (normA === 0 || normB === 0) return normA === normB;
-  return Math.abs(normA - normB) <= RESET_ROLLOVER_HYSTERESIS_MS;
+  return Math.abs(normA - normB) <= quotaWindowHysteresisMs(bucketId);
 }
 
 // ============================================================================
@@ -468,7 +477,7 @@ export function analyzeQuotaCheckpointSegment(params: {
   const resetAdvanced =
     params.prevResetAtMs !== null &&
     params.currResetAtMs !== null &&
-    isNewQuotaWindow(params.currResetAtMs, params.prevResetAtMs);
+    isNewQuotaWindow(params.currResetAtMs, params.prevResetAtMs, params.bucketId);
 
   // >= +15% upward jump or hysteresis-confirmed new reset timestamp indicates window reset
   const windowResetJump = jumpPpm >= 150_000 || resetAdvanced;
@@ -694,7 +703,7 @@ export function computeBucketBurnRateEwma(params: {
     const resetShifted =
       prev.resetAtMs !== null &&
       curr.resetAtMs !== null &&
-      !isSameQuotaWindow(prev.resetAtMs, curr.resetAtMs);
+      !isSameQuotaWindow(prev.resetAtMs, curr.resetAtMs, params.bucketId);
     if (curr.remainingPpm - prev.remainingPpm >= 100_000 || resetShifted) {
       ewmaPpmPerMin = 0;
       validIntervals = 0;
@@ -717,7 +726,7 @@ export function computeBucketBurnRateEwma(params: {
     lastSample &&
     lastSample.resetAtMs !== null &&
     params.resetAtMs !== null &&
-    !isSameQuotaWindow(params.resetAtMs, lastSample.resetAtMs)
+    !isSameQuotaWindow(params.resetAtMs, lastSample.resetAtMs, params.bucketId)
   ) {
     ewmaPpmPerMin = 0;
   } else if (lastValidSampleAtMs !== null && nowMs > lastValidSampleAtMs) {
@@ -1850,12 +1859,12 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
     return {...b, myUsedPpm:0, poolOfficialRemainingPpm:PPM_SCALE, approvedExtraPpm:0, windowResetAtMs:0};
   }
   if (b.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS <= nowMs ||
-      (reset != null && isNewQuotaWindow(reset, b.windowResetAtMs))) return undefined;
+      (reset != null && isNewQuotaWindow(reset, b.windowResetAtMs, b.bucketId))) return undefined;
   if (b.poolOfficialRemainingPpm === null) return {...b, myUsedPpm: 0};
   // Without a per-bucket Hub timestamp, use the smaller of both observed
   // consumption bounds. Never borrow a reading from the previous window.
   const sameWindow = bucket?.bucketId === b.bucketId && reset != null &&
-    isSameQuotaWindow(reset, b.windowResetAtMs);
+    isSameQuotaWindow(reset, b.windowResetAtMs, b.bucketId);
   const rem = sameWindow ? Math.max(b.poolOfficialRemainingPpm, bucket.remainingPpm)
     : b.poolOfficialRemainingPpm;
   let myUsedPpm = Math.min(b.myUsedPpm, PPM_SCALE - rem);
@@ -1864,7 +1873,7 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
     const at = snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs;
     if (!at || localNowMs - at > MEMBER_SAMPLE_MAX_AGE_MS || at > localNowMs + WINDOW_SKEW_MS) {
       const last = snapshot.confirmedMemberUsage?.find(row => row.bucketId === b.bucketId &&
-        isSameQuotaWindow(row.windowResetAtMs, b.windowResetAtMs));
+        isSameQuotaWindow(row.windowResetAtMs, b.windowResetAtMs, b.bucketId));
       // Keep a previously confirmed exhausted share, but never create a new
       // lock from costs arriving while the official meter is unavailable.
       if (last) myUsedPpm = Math.min(myUsedPpm, last.usedPpm);
