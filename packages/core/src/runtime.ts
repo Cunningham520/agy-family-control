@@ -69,6 +69,7 @@ import {
   readAppStorageAccountInfoSync,
   reconcileFiveHourQuotaWithUserStatus,
   resolveAntigravityAppStoragePath,
+  resolveLocalCliDaemonCandidatesSync,
   retrieveUserQuotaSummary,
   type LsClientOptions,
 } from "./ls-client.ts";
@@ -977,6 +978,29 @@ export class FamilyControlRuntime {
     return status?.signedIn ? status.localIdentityFingerprint : null;
   }
 
+  // When Desktop/IDE/Remote LS is absent and agy CLI's shared daemon (`cli-server.json`)
+  // is the active authenticated LS, resolve its live RPC-verified login and daemon file mtime.
+  private async cliDaemonSession(): Promise<{
+    readonly fingerprint: string | null;
+    readonly mtimeMs: number | null;
+  } | null> {
+    const lsOptions = this.getLsOptions();
+    const candidates = resolveLocalCliDaemonCandidatesSync(lsOptions);
+    if (candidates.length === 0) return null;
+    const conn = await discoverLocalLanguageServer(lsOptions);
+    if (!conn || conn.source !== "cli_daemon") return null;
+    const status = await getUserStatusAndBlindIdentity(conn, { lsOptions }).catch(() => null);
+    if (!status) return null;
+    return {
+      fingerprint: status.signedIn ? status.localIdentityFingerprint : null,
+      mtimeMs: Math.trunc(candidates[0]!.mtimeMs) || null,
+    };
+  }
+
+  private async cliDaemonFingerprint(): Promise<string | null> {
+    return (await this.cliDaemonSession())?.fingerprint ?? null;
+  }
+
   private getLsOptions(): LsClientOptions {
     return {
       env: this.opts.env ?? process.env,
@@ -1401,8 +1425,13 @@ export class FamilyControlRuntime {
       }
     }
 
-    const remoteFp = snapshot && !readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint
-      ? await this.remoteFingerprint() : null;
+    const cliSession = snapshot ? await this.cliDaemonSession() : null;
+    const remoteFp =
+      snapshot &&
+      !cliSession &&
+      !readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint
+        ? await this.remoteFingerprint()
+        : null;
     const isCurrent = () => {
       if (!snapshot) return true;
       const binding = this.loadOrCreateConfig();
@@ -1411,7 +1440,9 @@ export class FamilyControlRuntime {
           (snapshot.mode !== "authorized_family" && snapshot.mode !== "restricted_family")) return false;
       if (!snapshot.identityGeneration || !this.getStateDb().identityIsCurrent(snapshot.identityGeneration)) return false;
       if (!snapshot.sealMac || !verifyStateSealMac(mat!.kSeal,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac)) return false;
-      const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint ?? remoteFp;
+      const fp = cliSession
+        ? cliSession.fingerprint
+        : (readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint ?? remoteFp);
       if (!fp || fp !== snapshot.confirmedAccountFingerprint) return false;
       const active = this.readActiveIdentitySnapshot();
       return Boolean(active?.sealMac && active.localFingerprint === fp &&
@@ -1815,9 +1846,10 @@ export class FamilyControlRuntime {
       config = this.loadOrCreateConfig();
     }
     const desktopFp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
-    const remoteHost = !desktopFp && isRemoteHost(lsOpts);
+    const cliSession = await this.cliDaemonSession();
+    const remoteHost = !desktopFp && !cliSession && isRemoteHost(lsOpts);
     const remoteFp = remoteHost ? await this.remoteFingerprint() : null;
-    const fp = desktopFp ?? remoteFp;
+    const fp = cliSession ? cliSession.fingerprint : (desktopFp ?? remoteFp);
     const route = fp && config.familyLinks?.find(link => link.accounts.some(a => a.fingerprint === fp));
     if (route && route.familyId !== config.familyId && this.validLinks(config) && !opts?.enrollmentAtMs) {
       this.stopRealtimeWs();
@@ -1889,7 +1921,9 @@ export class FamilyControlRuntime {
     }
 
     const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
-    const storedFp = appStorageInfo.localIdentityFingerprint ?? remoteFp;
+    const storedFp = cliSession
+      ? cliSession.fingerprint
+      : (appStorageInfo.localIdentityFingerprint ?? remoteFp);
     if (fp !== storedFp || this.loadOrCreateConfig().deviceId !== config.deviceId) return this.getSnapshot();
     const binding = config;
     let identityGeneration = stateDb.claimIdentity(JSON.stringify([
@@ -1900,7 +1934,8 @@ export class FamilyControlRuntime {
       const active = this.loadOrCreateConfig();
       return active.deviceId === binding.deviceId && active.familyId === binding.familyId && active.hubApiBaseUrl === binding.hubApiBaseUrl;
     };
-    const boundaryMs = Math.min(nowMs, appStorageInfo.mtimeMs || nowMs);
+    const effectiveIdentityMtimeMs = cliSession ? cliSession.mtimeMs : appStorageInfo.mtimeMs;
+    const boundaryMs = Math.min(nowMs, effectiveIdentityMtimeMs || nowMs);
     const previousFp = prevSnapshot.confirmedAccountFingerprint ?? this.readActiveIdentitySnapshot()?.localFingerprint;
     const invalidate = () => stateDb.withCurrentIdentity(identityGeneration, () => {
       this.stopRealtimeWs();
@@ -1943,8 +1978,15 @@ export class FamilyControlRuntime {
     const storageUnverified = !storedFp;
     const confirmedFingerprint = storedFp;
     const blind = userStatus?.accountBlindId?.toLowerCase() ?? null;
-    const conflict = Boolean(userStatus?.signedIn && (storedFp !== localIdentityFp ||
-      userStatus.storageConfirmedFingerprint !== desktopFp));
+    const conflict = cliSession
+      ? conn?.source !== "cli_daemon" ||
+        Boolean(userStatus?.signedIn && storedFp !== localIdentityFp)
+      : conn?.source === "cli_daemon" ||
+        Boolean(
+          userStatus?.signedIn &&
+            (storedFp !== localIdentityFp ||
+              userStatus.storageConfirmedFingerprint !== desktopFp),
+        );
     if (!changed && ((blind && prevSnapshot.activeAccountBlindId && blind !== prevSnapshot.activeAccountBlindId) ||
         (userStatus && !userStatus.signedIn && prevSnapshot.activeAccountBlindId) || conflict)) {
       // LS can sign out or disagree before the storage fingerprint changes.
@@ -2049,7 +2091,7 @@ export class FamilyControlRuntime {
         familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
           isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
         familyConfirmed ? opts?.enrollmentAtMs ?? nowMs : changed ? boundaryMs : nowMs,
-        appStorageInfo.mtimeMs ?? null,
+        effectiveIdentityMtimeMs ?? null,
       );
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
@@ -2067,6 +2109,7 @@ export class FamilyControlRuntime {
     let buckets = prevSnapshot.buckets.map(b=>({...b, likelyReset:b.resetAtMs !== null && b.resetAtMs <= nowMs}));
     const credits = userStatus?.credits ?? null;
     let sampled = false;
+    let verifiedLsSampled = false;
     let quotaSource = prevSnapshot.quotaSource;
     let quotaError: QuotaStateSnapshot["quotaError"] = !userStatus ? "ls_unavailable" :
       !userStatus.signedIn ? "signed_out" : conflict ? "identity_pending" : "quota_unavailable";
@@ -2079,7 +2122,8 @@ export class FamilyControlRuntime {
           nowMs,
         );
         sampled = true;
-        quotaSource = "desktop";
+        verifiedLsSampled = true;
+        quotaSource = conn.source === "cli_daemon" ? "cli" : "desktop";
         quotaError = undefined;
       }
     } else if (!conn && !isEnrolled && !storedFp && !remoteHost) {
@@ -2094,7 +2138,12 @@ export class FamilyControlRuntime {
     }
     if (!current()) return this.getSnapshot();
 
-    if (remoteFp && familyConfirmed && await this.remoteFingerprint() !== remoteFp) {
+    if (
+      (remoteFp && familyConfirmed && (await this.remoteFingerprint()) !== remoteFp) ||
+      (cliSession?.fingerprint &&
+        familyConfirmed &&
+        (await this.cliDaemonFingerprint()) !== cliSession.fingerprint)
+    ) {
       if (current()) {
         identityGeneration = stateDb.invalidateIdentity(identityGeneration);
         invalidate();
@@ -2310,7 +2359,7 @@ export class FamilyControlRuntime {
     let spikeAlert: SpikeAlertState | null = null;
     const sampledAtMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
 
-    if (sampled && quotaSource === "desktop" && !pendingSwitch && localIdentityFp && buckets.length > 0) {
+    if (verifiedLsSampled && !pendingSwitch && localIdentityFp && buckets.length > 0) {
       for (const b of buckets) {
         if (isFlowBucket(b.bucketId)) continue;
         // Versioned composite keys leave legacy, unscoped rows unattributed.
@@ -2659,7 +2708,11 @@ export class FamilyControlRuntime {
           }
         }
 
-        if (remoteFp && await this.remoteFingerprint() !== remoteFp) {
+        if (
+          (remoteFp && (await this.remoteFingerprint()) !== remoteFp) ||
+          (cliSession?.fingerprint &&
+            (await this.cliDaemonFingerprint()) !== cliSession.fingerprint)
+        ) {
           if (current()) {
             identityGeneration = stateDb.invalidateIdentity(identityGeneration);
             invalidate();
@@ -2815,7 +2868,7 @@ export class FamilyControlRuntime {
             } else {
               myBucketBudgets = incomingBudgets;
             }
-            if (sampled && quotaSource === "desktop" && mode === "authorized_family") {
+            if (verifiedLsSampled && mode === "authorized_family") {
               const incomingIds = new Set(incomingBudgets.map((mb) => mb.bucketId));
               const stillConfirmed = confirmedMemberUsage.filter(
                 (row) =>
@@ -3418,7 +3471,9 @@ export class FamilyControlRuntime {
       throw new Error("LAN dashboard origin mismatch");
     }
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
-    const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+    const fp =
+      (await this.cliDaemonFingerprint()) ??
+      readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
     if (!input.dryRun && config.familyId === familyId && config.hubApiBaseUrl &&
         new URL(config.hubApiBaseUrl).origin !== new URL(endpointUrl).origin)
       throw Error("This family is already bound to another endpoint.");
@@ -3472,8 +3527,10 @@ export class FamilyControlRuntime {
 
       if (extra) {
         const latest = this.loadOrCreateConfig();
-        if (latest.deviceId !== config.deviceId || !this.validLinks(latest) ||
-            fp !== readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint)
+        const latestFp =
+          (await this.cliDaemonFingerprint()) ??
+          readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+        if (latest.deviceId !== config.deviceId || !this.validLinks(latest) || fp !== latestFp)
           throw Error("Account changed during enrollment");
         const next: FamilyLink = {familyId,deviceId,hubApiBaseUrl:endpointUrl,
           dashboardBaseUrl: lanHttpOrigin ?? normalizedDashboardUrl ?? null,accounts:[]};
@@ -4191,8 +4248,17 @@ export class FamilyControlRuntime {
     if (!config.familyLinks?.length || !fp || snapshot.pendingSwitch || snapshot.mode === "signed_out" ||
         !key || !snapshot.sealMac || !verifyStateSealMac(key,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac) ||
         !this.validLinks(config)) return [];
-    const current = () => this.getStateDb().identityIsCurrent(snapshot.identityGeneration ?? 0) &&
-      readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint === fp &&
+    const liveCliSession = await this.cliDaemonSession();
+    const liveRemoteFp =
+      !liveCliSession && !readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint
+        ? await this.remoteFingerprint()
+        : null;
+    const current = () =>
+      this.getStateDb().identityIsCurrent(snapshot.identityGeneration ?? 0) &&
+      (liveCliSession
+        ? liveCliSession.fingerprint
+        : (readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint ??
+          liveRemoteFp)) === fp &&
       this.loadOrCreateConfig().deviceId === config.deviceId;
     if (!current()) return [];
     const links = config.familyLinks.filter(l =>

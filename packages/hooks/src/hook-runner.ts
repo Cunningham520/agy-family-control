@@ -3402,6 +3402,11 @@ export async function executeHookEvent(
   options: ExecuteHookOptions,
 ): Promise<HookProtoJsonOutput> {
   const env = options.env ?? process.env;
+  const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
+  const failOpenPayload = defaultPassThroughOutput(initialEventName);
+  if (env.AGY_FC_INTERNAL_PROBE === "1") {
+    return failOpenPayload;
+  }
   const timeoutMs = options.timeoutMs ?? HOOK_INTERNAL_TIMEOUT_MS;
   const nowMs = options.nowMs ?? Date.now();
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
@@ -3409,8 +3414,6 @@ export async function executeHookEvent(
   const stateFilePath = path.join(pluginDataDir, "quota-state.json");
   const reader =
     options.readStateFileAsync ?? ((p: string) => defaultReadStateFileAsync(p, env));
-  const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
-  const failOpenPayload = defaultPassThroughOutput(initialEventName);
 
   let timerHandle: ReturnType<typeof setTimeout> | undefined;
   const timeoutFallback = new Promise<HookProtoJsonOutput>((resolve) => {
@@ -3641,6 +3644,10 @@ async function runCliMain(): Promise<void> {
 
   process.on("uncaughtException", () => finishAndExitZero());
   process.on("unhandledRejection", () => finishAndExitZero());
+
+  if (process.env.AGY_FC_INTERNAL_PROBE === "1" && currentEventName) {
+    finishAndExitZero(defaultPassThroughOutput(currentEventName));
+  }
 
   // Hard 280ms process-level safety timer (well under hooks.json 5s timeout, resistant to Windows Defender scans)
   const hardDeadline = setTimeout(() => {

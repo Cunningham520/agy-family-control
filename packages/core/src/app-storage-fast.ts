@@ -341,6 +341,31 @@ export function extractEmailFromIdeStateValues(
   return null;
 }
 
+const CLI_OAUTH_TOKEN_FILENAMES = [
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token",
+] as const;
+
+function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
+  const env = opts?.env ?? process.env;
+  const home =
+    opts?.userHomeDir ?? env.USERPROFILE?.trim() ?? env.HOME?.trim() ?? os.homedir();
+  const geminiRoots = [path.join(home, ".gemini")];
+  const configured = env.GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
+  if (configured && path.isAbsolute(configured) && !geminiRoots.includes(configured)) {
+    geminiRoots.unshift(configured);
+  }
+  for (const geminiRoot of geminiRoots) {
+    const cliDir = path.join(geminiRoot, "antigravity-cli");
+    for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
+      if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Infers active Antigravity surface (`desktop | ide | cli`) synchronously from env hints and local files.
  */
@@ -367,9 +392,7 @@ export function detectActiveSurfaceFastSync(
   if (desktopMtime > 0) {
     return "desktop";
   }
-  const home = opts?.userHomeDir ?? env.USERPROFILE?.trim() ?? env.HOME?.trim() ?? os.homedir();
-  const cliTok = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
-  if (safeFileMtimeMs(cliTok) !== null) {
+  if (hasCliOauthTokenMarkerSync(opts)) {
     return "cli";
   }
   return "desktop";
@@ -475,7 +498,9 @@ export function readAppStorageAccountInfoFastSync(
         ? "desktop"
         : ideMtimeMs !== null && (desktopMtimeMs === null || ideMtimeMs > desktopMtimeMs)
           ? "ide"
-          : "desktop";
+          : hasCliOauthTokenMarkerSync(opts)
+            ? "cli"
+            : "desktop";
 
   return {
     localIdentityFingerprint: desktopFp,

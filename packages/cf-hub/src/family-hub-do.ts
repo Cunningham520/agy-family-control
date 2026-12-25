@@ -5307,8 +5307,20 @@ export class FamilyHubDO implements DurableObject {
           manifestMatchesTrustedPrev &&
           nowMs - (prevDevInt.last_attest_issued_ms ?? 0) <= 5_000,
       );
-      if (isBenignRapidOverlapMissingNonce && prevDevInt?.expected_attest_nonce) {
-        // Keep the just-issued challenge nonce intact so the concurrent in-flight client doesn't desync!
+      const isBenignConcurrentPrevGraceNonce = Boolean(
+        prevDevInt?.expected_attest_nonce &&
+          matchesPrevGraceNonce &&
+          !matchesExpectedNonce &&
+          prevDevInt.integrity_status !== "mismatch" &&
+          prevDevInt.integrity_status !== "state_tampered" &&
+          stateTamperCount === 0 &&
+          manifestMatchesTrustedPrev,
+      );
+      if (
+        (isBenignRapidOverlapMissingNonce || isBenignConcurrentPrevGraceNonce) &&
+        prevDevInt?.expected_attest_nonce
+      ) {
+        // Keep the active challenge nonce (and 60s grace window) intact so concurrent in-flight clients converge onto one nonce without cascading eviction!
         nextAttestNonce = prevDevInt.expected_attest_nonce;
       } else if (
         prevDevInt?.expected_attest_nonce &&
@@ -5535,10 +5547,22 @@ export class FamilyHubDO implements DurableObject {
            last_hook_seq = excluded.last_hook_seq,
            last_hook_at_ms = excluded.last_hook_at_ms,
            state_tamper_count = excluded.state_tamper_count,
-           prev_attest_nonce = device_integrity_state.expected_attest_nonce,
-           prev_attest_issued_ms = device_integrity_state.last_attest_issued_ms,
+           prev_attest_nonce = CASE
+             WHEN excluded.expected_attest_nonce IS device_integrity_state.expected_attest_nonce
+             THEN device_integrity_state.prev_attest_nonce
+             ELSE device_integrity_state.expected_attest_nonce
+           END,
+           prev_attest_issued_ms = CASE
+             WHEN excluded.expected_attest_nonce IS device_integrity_state.expected_attest_nonce
+             THEN device_integrity_state.prev_attest_issued_ms
+             ELSE device_integrity_state.last_attest_issued_ms
+           END,
            expected_attest_nonce = excluded.expected_attest_nonce,
-           last_attest_issued_ms = excluded.last_attest_issued_ms,
+           last_attest_issued_ms = CASE
+             WHEN excluded.expected_attest_nonce IS device_integrity_state.expected_attest_nonce
+             THEN device_integrity_state.last_attest_issued_ms
+             ELSE excluded.last_attest_issued_ms
+           END,
            stagnant_drop_streak = excluded.stagnant_drop_streak,
            updated_at_ms = excluded.updated_at_ms`,
         envelope.deviceId,

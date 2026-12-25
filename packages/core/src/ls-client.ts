@@ -45,7 +45,7 @@ export interface LocalLsConnection {
   readonly csrfToken: string;
   readonly lsVersion: string | null;
   readonly pid: number | null;
-  readonly source: "env" | "daemon_hub" | "remote_handoff";
+  readonly source: "env" | "daemon_hub" | "remote_handoff" | "cli_daemon";
 }
 
 export interface LsClientOptions {
@@ -64,6 +64,39 @@ function resolveAntigravityRootDir(opts?: LsClientOptions): string {
   const home = opts?.userHomeDir ?? os.homedir();
   const configured = (opts?.env ?? process.env).GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
   return path.join(configured && path.isAbsolute(configured) ? configured : path.join(home, ".gemini"), "antigravity");
+}
+
+function resolveAntigravityCliRootDirs(opts?: LsClientOptions): string[] {
+  const home = opts?.userHomeDir ?? os.homedir();
+  const defaultCliRoot = path.join(home, ".gemini", "antigravity-cli");
+  const configuredCliRoot = path.join(
+    path.dirname(resolveAntigravityRootDir(opts)),
+    "antigravity-cli",
+  );
+  return Array.from(new Set([configuredCliRoot, defaultCliRoot]));
+}
+
+export function resolveLocalCliDaemonCandidatesSync(
+  opts?: LsClientOptions,
+): Array<{ fullPath: string; mtimeMs: number }> {
+  const cliFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
+  for (const cliRoot of resolveAntigravityCliRootDirs(opts)) {
+    const fullPath = path.join(cliRoot, "daemon", "cli-server.json");
+    try {
+      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!stat || !stat.isFile()) continue;
+      if (process.getuid && stat.uid !== process.getuid()) continue;
+      cliFiles.push({ fullPath, mtimeMs: stat.mtimeMs });
+    } catch {
+      /* not every host has antigravity-cli/daemon */
+    }
+  }
+  cliFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return cliFiles;
+}
+
+export function hasLocalCliDaemonFileSync(opts?: LsClientOptions): boolean {
+  return resolveLocalCliDaemonCandidatesSync(opts).length > 0;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -513,6 +546,70 @@ export async function discoverLocalLanguageServer(
     }
   }
 
+  for (const cf of resolveLocalCliDaemonCandidatesSync(opts)) {
+    try {
+      const content = readBoundedUtf8FileSync(
+        cf.fullPath,
+        65536,
+        defaultFastStateRetryDelays(),
+      );
+      if (content === null) continue;
+      const parsed = JSON.parse(content) as {
+        pid?: number;
+        port?: number;
+        lsVersion?: string;
+        version?: string;
+        csrfToken?: string;
+      };
+      const csrfToken =
+        typeof parsed.csrfToken === "string" ? parsed.csrfToken.trim() : "";
+      if (
+        typeof parsed.pid !== "number" ||
+        !csrfToken ||
+        !/^[!-~]{1,4096}$/.test(csrfToken)
+      ) {
+        continue;
+      }
+      if (!isPidAlive(parsed.pid)) {
+        continue;
+      }
+      if (
+        typeof parsed.port !== "number" ||
+        !Number.isInteger(parsed.port) ||
+        parsed.port <= 0 ||
+        parsed.port > 65535
+      ) {
+        continue;
+      }
+      const baseUrl = `http://127.0.0.1:${parsed.port}`;
+      if (!matchesAdvertisedSession(baseUrl, csrfToken, env)) continue;
+      if (
+        await checkLsEndpointReachable(
+          baseUrl,
+          csrfToken,
+          fetchImpl,
+          healthTimeoutMs,
+        )
+      ) {
+        const lsVersion =
+          typeof parsed.lsVersion === "string" && parsed.lsVersion.trim().length > 0
+            ? parsed.lsVersion.trim()
+            : typeof parsed.version === "string" && parsed.version.trim().length > 0
+              ? parsed.version.trim()
+              : null;
+        return {
+          baseUrl,
+          csrfToken,
+          lsVersion,
+          pid: parsed.pid,
+          source: "cli_daemon",
+        };
+      }
+    } catch {
+      // Try next cli-server.json candidate
+    }
+  }
+
   return null;
 }
 
@@ -758,6 +855,7 @@ export async function probeQuotaViaAgyCli(
   const sanitizedEnv: NodeJS.ProcessEnv = { ...(opts?.env ?? process.env) };
   delete sanitizedEnv.GEMINI_API_KEY;
   delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+  sanitizedEnv.AGY_FC_INTERNAL_PROBE = "1";
 
   const totalTimeoutMs = opts?.timeoutMs ?? 12_000;
   if (!opts?.skipVersionCheck) {
@@ -1313,7 +1411,8 @@ export async function getUserStatusAndBlindIdentity(
   const fiveHourQuotaHints = extractFiveHourQuotaHintsFromUserStatus(raw);
   const storageInfo = readAppStorageAccountInfoSync(params?.lsOptions);
   const storageConfirmedFingerprint = storageInfo.localIdentityFingerprint;
-  const activeSurface: AppStorageSurface = storageInfo.activeSurface ?? "desktop";
+  const activeSurface: AppStorageSurface =
+    conn.source === "cli_daemon" ? "cli" : (storageInfo.activeSurface ?? "desktop");
 
   if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
     return {
