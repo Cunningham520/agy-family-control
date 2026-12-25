@@ -4589,10 +4589,7 @@ export class FamilyHubDO implements DurableObject {
           ack.unchanged += 1;
         } else {
           // Case 3: Step amendment or pricing calibration (`updated`, exact new - old delta!)
-          if (
-            ev.totalTokens < existingIngested.total_tokens ||
-            ev.costMicroUsd < existingIngested.cost_micro_usd
-          ) {
+          if (ev.totalTokens < existingIngested.total_tokens) {
             amendedShrinkObservations.push({
               bucketId: ev.bucketId,
               priorTokens: existingIngested.total_tokens,
@@ -5748,17 +5745,19 @@ export class FamilyHubDO implements DurableObject {
           resetHi,
         )
         .toArray()[0];
+      const sumTokens = totalsRow?.sum_tokens ?? 0;
+      const sumCost = totalsRow?.sum_cost ?? 0;
       const hw = await upsertBucketHighWaterMonotonic(this.env.DB, {
         familyId: envelope.familyId,
         accountBlindId: pulse.activeAccountBlindId,
         bucketId: tb.bucketId,
         windowResetAtMs: tb.windowResetAtMs,
-        totalTokens: totalsRow?.sum_tokens ?? 0,
-        costMicroUsd: totalsRow?.sum_cost ?? 0,
+        totalTokens: sumTokens,
+        costMicroUsd: sumCost,
         stepsCount: totalsRow?.cnt_steps ?? 0,
         nowMs,
       });
-      if (hw.rolledBack) {
+      if (hw.tokenRolledBack && hw.priorTokens > sumTokens) {
         await recordForensicsEvent(this.env.DB, {
           familyId: envelope.familyId,
           accountBlindId: pulse.activeAccountBlindId,
@@ -5767,7 +5766,19 @@ export class FamilyHubDO implements DurableObject {
           severity: "high",
           bucketId: tb.bucketId,
           detailCode: "monotonic_floor_breach",
-          metricNum: Math.max(0, hw.priorTokens - (totalsRow?.sum_tokens ?? 0)),
+          metricNum: hw.priorTokens - sumTokens,
+          occurredAtMs: nowMs,
+        });
+      } else if (hw.costRolledBack && hw.priorCost > sumCost) {
+        await recordForensicsEvent(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          deviceId: envelope.deviceId,
+          kind: "bucket.rollback",
+          severity: "high",
+          bucketId: tb.bucketId,
+          detailCode: "cost_floor_breach",
+          metricNum: hw.priorCost - sumCost,
           occurredAtMs: nowMs,
         });
       }

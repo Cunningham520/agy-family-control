@@ -753,10 +753,147 @@ export async function recordForensicsEvent(
   }
 }
 
+const fallbackSessionLastSeenByDb = new WeakMap<object, Map<string, number>>();
+const fallbackBucketLastSeenByDb = new WeakMap<
+  object,
+  Map<string, { tokens: number; cost: number }>
+>();
+
+function getBoundedFallbackMap<V>(
+  store: WeakMap<object, Map<string, V>>,
+  db: D1Database,
+): Map<string, V> {
+  const keyObj = db as unknown as object;
+  let map = store.get(keyObj);
+  if (!map) {
+    map = new Map<string, V>();
+    store.set(keyObj, map);
+  }
+  if (map.size > 4096) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) {
+      map.delete(firstKey);
+    }
+  }
+  return map;
+}
+
+async function inferPriorBucketLastSeenFromForensics(
+  db: D1Database,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    bucketId: string;
+    maxTotalTokens: number;
+    maxCostMicroUsd: number;
+  },
+): Promise<{ lastSeenTokens: number; lastSeenCost: number }> {
+  let lastSeenTokens = params.maxTotalTokens;
+  let lastSeenCost = params.maxCostMicroUsd;
+  try {
+    const tokenRow = await db
+      .prepare(
+        `SELECT metric_num
+         FROM forensics_events
+         WHERE family_id = ?
+           AND account_blind_id = ?
+           AND kind = 'bucket.rollback'
+           AND bucket_id = ?
+           AND detail_code = 'monotonic_floor_breach'
+         ORDER BY occurred_at_ms DESC
+         LIMIT 1`,
+      )
+      .bind(params.familyId, params.accountBlindId, params.bucketId)
+      .first<{ metric_num: number | null }>();
+    if (
+      tokenRow &&
+      typeof tokenRow.metric_num === "number" &&
+      Number.isFinite(tokenRow.metric_num) &&
+      tokenRow.metric_num > 0
+    ) {
+      lastSeenTokens = Math.max(
+        0,
+        params.maxTotalTokens - Math.floor(tokenRow.metric_num),
+      );
+    }
+
+    const costRow = await db
+      .prepare(
+        `SELECT metric_num
+         FROM forensics_events
+         WHERE family_id = ?
+           AND account_blind_id = ?
+           AND kind = 'bucket.rollback'
+           AND bucket_id = ?
+           AND detail_code = 'cost_floor_breach'
+         ORDER BY occurred_at_ms DESC
+         LIMIT 1`,
+      )
+      .bind(params.familyId, params.accountBlindId, params.bucketId)
+      .first<{ metric_num: number | null }>();
+    if (
+      costRow &&
+      typeof costRow.metric_num === "number" &&
+      Number.isFinite(costRow.metric_num) &&
+      costRow.metric_num > 0
+    ) {
+      lastSeenCost = Math.max(
+        0,
+        params.maxCostMicroUsd - Math.floor(costRow.metric_num),
+      );
+    }
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+  return { lastSeenTokens, lastSeenCost };
+}
+
+async function inferPriorSessionLastSeenFromForensics(
+  db: D1Database,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    sessionDigest: string;
+    maxTotalTokens: number;
+  },
+): Promise<number> {
+  try {
+    const detailCode = `digest:${params.sessionDigest.slice(0, 12)}`;
+    const latestWipe = await db
+      .prepare(
+        `SELECT metric_num
+         FROM forensics_events
+         WHERE family_id = ?
+           AND account_blind_id = ?
+           AND kind = 'session.wipe'
+           AND detail_code = ?
+         ORDER BY occurred_at_ms DESC
+         LIMIT 1`,
+      )
+      .bind(params.familyId, params.accountBlindId, detailCode)
+      .first<{ metric_num: number | null }>();
+    if (
+      latestWipe &&
+      typeof latestWipe.metric_num === "number" &&
+      Number.isFinite(latestWipe.metric_num) &&
+      latestWipe.metric_num > 0
+    ) {
+      return Math.max(
+        0,
+        params.maxTotalTokens - Math.floor(latestWipe.metric_num),
+      );
+    }
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+  return params.maxTotalTokens;
+}
+
 /**
  * Enforces monotonic `MAX()` bucket high-water marks in `usage_bucket_high_water`.
- * If an incoming bucket total shrinks below the prior monotonic floor, keeps the
- * higher floor AND returns `{ rolledBack: true, priorMaxTokens, incomingTokens }`.
+ * Returns separate deduplicated `tokenRolledBack` and `costRolledBack` flags so:
+ * - Unchanged or partially recovering totals below the high-water mark do not spam alerts.
+ * - Cost-only dips never emit `monotonic_floor_breach` with `metric_num = 0`.
  */
 export async function upsertBucketHighWaterMonotonic(
   db: D1Database,
@@ -770,82 +907,221 @@ export async function upsertBucketHighWaterMonotonic(
     stepsCount: number;
     nowMs: number;
   },
-): Promise<{ rolledBack: boolean; priorTokens: number; priorCost: number }> {
+): Promise<{
+  rolledBack: boolean;
+  tokenRolledBack: boolean;
+  costRolledBack: boolean;
+  priorTokens: number;
+  priorCost: number;
+}> {
+  const incomingTokens = Math.max(0, Math.floor(params.totalTokens));
+  const incomingCost = Math.max(0, Math.floor(params.costMicroUsd));
+  const incomingSteps = Math.max(0, Math.floor(params.stepsCount));
+  const hysteresisMs = quotaWindowHysteresisMs(params.bucketId);
+
   try {
     // Match within RESET_ROLLOVER_HYSTERESIS_MS (±150s) so 54s provider reset jitter
     // reuses the canonical window key instead of splitting into duplicate rows (#10 Anomaly #5b).
-    const existing = await db
-      .prepare(
-        `SELECT window_reset_at_ms, max_total_tokens, max_cost_micro_usd, max_steps_count
-         FROM usage_bucket_high_water
-         WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ?
-           AND ABS(window_reset_at_ms - ?) <= ?
-         ORDER BY updated_at_ms DESC
-         LIMIT 1`,
-      )
-      .bind(
-        params.familyId,
-        params.accountBlindId,
-        params.bucketId,
-        params.windowResetAtMs,
-        quotaWindowHysteresisMs(params.bucketId),
-      )
-      .first<{
-        window_reset_at_ms: number;
-        max_total_tokens: number;
-        max_cost_micro_usd: number;
-        max_steps_count: number;
-      }>();
+    let hasLastSeenCols = true;
+    let existing: {
+      window_reset_at_ms: number;
+      max_total_tokens: number;
+      max_cost_micro_usd: number;
+      max_steps_count: number;
+      last_seen_tokens?: number | null;
+      last_seen_cost_micro_usd?: number | null;
+    } | null = null;
+
+    try {
+      existing = await db
+        .prepare(
+          `SELECT window_reset_at_ms, max_total_tokens, max_cost_micro_usd, max_steps_count,
+                  last_seen_tokens, last_seen_cost_micro_usd
+           FROM usage_bucket_high_water
+           WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ?
+             AND ABS(window_reset_at_ms - ?) <= ?
+           ORDER BY updated_at_ms DESC
+           LIMIT 1`,
+        )
+        .bind(
+          params.familyId,
+          params.accountBlindId,
+          params.bucketId,
+          params.windowResetAtMs,
+          hysteresisMs,
+        )
+        .first();
+    } catch (colErr) {
+      if (!isMissingSchemaError(colErr)) throw colErr;
+      hasLastSeenCols = false;
+      existing = await db
+        .prepare(
+          `SELECT window_reset_at_ms, max_total_tokens, max_cost_micro_usd, max_steps_count
+           FROM usage_bucket_high_water
+           WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ?
+             AND ABS(window_reset_at_ms - ?) <= ?
+           ORDER BY updated_at_ms DESC
+           LIMIT 1`,
+        )
+        .bind(
+          params.familyId,
+          params.accountBlindId,
+          params.bucketId,
+          params.windowResetAtMs,
+          hysteresisMs,
+        )
+        .first();
+    }
 
     const canonicalResetAtMs = existing
       ? existing.window_reset_at_ms
       : params.windowResetAtMs;
+    const cacheKey = `${params.familyId}:${params.accountBlindId}:${params.bucketId}:${canonicalResetAtMs}`;
 
-    const rolledBack = Boolean(
+    let prevSeenTokens = existing?.max_total_tokens ?? 0;
+    let prevSeenCost = existing?.max_cost_micro_usd ?? 0;
+    if (existing) {
+      if (
+        hasLastSeenCols &&
+        typeof existing.last_seen_tokens === "number" &&
+        Number.isFinite(existing.last_seen_tokens) &&
+        typeof existing.last_seen_cost_micro_usd === "number" &&
+        Number.isFinite(existing.last_seen_cost_micro_usd)
+      ) {
+        prevSeenTokens = existing.last_seen_tokens;
+        prevSeenCost = existing.last_seen_cost_micro_usd;
+      } else {
+        const fallbackMap = getBoundedFallbackMap(fallbackBucketLastSeenByDb, db);
+        const cached = fallbackMap.get(cacheKey);
+        if (cached) {
+          prevSeenTokens = cached.tokens;
+          prevSeenCost = cached.cost;
+        } else {
+          const inferred = await inferPriorBucketLastSeenFromForensics(db, {
+            familyId: params.familyId,
+            accountBlindId: params.accountBlindId,
+            bucketId: params.bucketId,
+            maxTotalTokens: existing.max_total_tokens,
+            maxCostMicroUsd: existing.max_cost_micro_usd,
+          });
+          if (
+            hasLastSeenCols &&
+            typeof existing.last_seen_tokens === "number" &&
+            Number.isFinite(existing.last_seen_tokens)
+          ) {
+            prevSeenTokens = existing.last_seen_tokens;
+          } else {
+            prevSeenTokens = inferred.lastSeenTokens;
+          }
+          if (
+            hasLastSeenCols &&
+            typeof existing.last_seen_cost_micro_usd === "number" &&
+            Number.isFinite(existing.last_seen_cost_micro_usd)
+          ) {
+            prevSeenCost = existing.last_seen_cost_micro_usd;
+          } else {
+            prevSeenCost = inferred.lastSeenCost;
+          }
+        }
+      }
+    }
+
+    const tokenRolledBack = Boolean(
       existing &&
-        (params.totalTokens < existing.max_total_tokens ||
-          params.costMicroUsd < existing.max_cost_micro_usd),
+        incomingTokens < existing.max_total_tokens &&
+        incomingTokens < prevSeenTokens,
     );
+    const costRolledBack = Boolean(
+      existing &&
+        incomingCost < existing.max_cost_micro_usd &&
+        incomingCost < prevSeenCost,
+    );
+    const rolledBack = tokenRolledBack || costRolledBack;
 
-    await db
-      .prepare(
-        `INSERT INTO usage_bucket_high_water (
-           family_id, account_blind_id, bucket_id, window_reset_at_ms,
-           max_total_tokens, max_cost_micro_usd, max_steps_count, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(family_id, account_blind_id, bucket_id, window_reset_at_ms) DO UPDATE SET
-           max_total_tokens = MAX(usage_bucket_high_water.max_total_tokens, excluded.max_total_tokens),
-           max_cost_micro_usd = MAX(usage_bucket_high_water.max_cost_micro_usd, excluded.max_cost_micro_usd),
-           max_steps_count = MAX(usage_bucket_high_water.max_steps_count, excluded.max_steps_count),
-           updated_at_ms = excluded.updated_at_ms`,
-      )
-      .bind(
-        params.familyId,
-        params.accountBlindId,
-        params.bucketId,
-        canonicalResetAtMs,
-        Math.max(0, params.totalTokens),
-        Math.max(0, params.costMicroUsd),
-        Math.max(0, params.stepsCount),
-        params.nowMs,
-      )
-      .run();
+    if (hasLastSeenCols) {
+      await db
+        .prepare(
+          `INSERT INTO usage_bucket_high_water (
+             family_id, account_blind_id, bucket_id, window_reset_at_ms,
+             max_total_tokens, max_cost_micro_usd, max_steps_count,
+             last_seen_tokens, last_seen_cost_micro_usd, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, bucket_id, window_reset_at_ms) DO UPDATE SET
+             max_total_tokens = MAX(usage_bucket_high_water.max_total_tokens, excluded.max_total_tokens),
+             max_cost_micro_usd = MAX(usage_bucket_high_water.max_cost_micro_usd, excluded.max_cost_micro_usd),
+             max_steps_count = MAX(usage_bucket_high_water.max_steps_count, excluded.max_steps_count),
+             last_seen_tokens = excluded.last_seen_tokens,
+             last_seen_cost_micro_usd = excluded.last_seen_cost_micro_usd,
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.accountBlindId,
+          params.bucketId,
+          canonicalResetAtMs,
+          incomingTokens,
+          incomingCost,
+          incomingSteps,
+          incomingTokens,
+          incomingCost,
+          params.nowMs,
+        )
+        .run();
+    } else {
+      getBoundedFallbackMap(fallbackBucketLastSeenByDb, db).set(cacheKey, {
+        tokens: incomingTokens,
+        cost: incomingCost,
+      });
+      await db
+        .prepare(
+          `INSERT INTO usage_bucket_high_water (
+             family_id, account_blind_id, bucket_id, window_reset_at_ms,
+             max_total_tokens, max_cost_micro_usd, max_steps_count, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, bucket_id, window_reset_at_ms) DO UPDATE SET
+             max_total_tokens = MAX(usage_bucket_high_water.max_total_tokens, excluded.max_total_tokens),
+             max_cost_micro_usd = MAX(usage_bucket_high_water.max_cost_micro_usd, excluded.max_cost_micro_usd),
+             max_steps_count = MAX(usage_bucket_high_water.max_steps_count, excluded.max_steps_count),
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.accountBlindId,
+          params.bucketId,
+          canonicalResetAtMs,
+          incomingTokens,
+          incomingCost,
+          incomingSteps,
+          params.nowMs,
+        )
+        .run();
+    }
 
     return {
       rolledBack,
+      tokenRolledBack,
+      costRolledBack,
       priorTokens: existing?.max_total_tokens ?? 0,
       priorCost: existing?.max_cost_micro_usd ?? 0,
     };
   } catch (err) {
     if (isMissingSchemaError(err)) {
-      return { rolledBack: false, priorTokens: 0, priorCost: 0 };
+      return {
+        rolledBack: false,
+        tokenRolledBack: false,
+        costRolledBack: false,
+        priorTokens: 0,
+        priorCost: 0,
+      };
     }
     throw err;
   }
 }
 
 /**
- * Checks anonymous `K_blind`-salted `session_watermarks` for `session.wipe` shrinkage.
+ * Checks anonymous `K_blind`-salted `session_watermarks` for `session.wipe` shrinkage,
+ * deduplicating repeated unchanged or recovering pulses via `last_seen_tokens` (with
+ * graceful fallback to `forensics_events` + per-DB memory cache on unmigrated D1 DBs).
  */
 export async function checkAndUpdateSessionWatermarks(
   db: D1Database,
@@ -865,19 +1141,71 @@ export async function checkAndUpdateSessionWatermarks(
   }> = [];
 
   try {
+    let hasLastSeenCol = true;
     for (const wm of params.watermarks.slice(0, 32)) {
       const digest = wm.sessionDigest.toLowerCase();
       const incomingTokens = Math.max(0, Math.floor(wm.totalTokens));
-      const existing = await db
-        .prepare(
-          `SELECT max_total_tokens
-           FROM session_watermarks
-           WHERE family_id = ? AND account_blind_id = ? AND session_digest = ?`,
-        )
-        .bind(params.familyId, params.accountBlindId, digest)
-        .first<{ max_total_tokens: number }>();
+      let existing: {
+        max_total_tokens: number;
+        last_seen_tokens?: number | null;
+      } | null = null;
 
-      if (existing && incomingTokens < existing.max_total_tokens) {
+      if (hasLastSeenCol) {
+        try {
+          existing = await db
+            .prepare(
+              `SELECT max_total_tokens, last_seen_tokens
+               FROM session_watermarks
+               WHERE family_id = ? AND account_blind_id = ? AND session_digest = ?`,
+            )
+            .bind(params.familyId, params.accountBlindId, digest)
+            .first();
+        } catch (colErr) {
+          if (!isMissingSchemaError(colErr)) throw colErr;
+          hasLastSeenCol = false;
+        }
+      }
+      if (!hasLastSeenCol) {
+        existing = await db
+          .prepare(
+            `SELECT max_total_tokens
+             FROM session_watermarks
+             WHERE family_id = ? AND account_blind_id = ? AND session_digest = ?`,
+          )
+          .bind(params.familyId, params.accountBlindId, digest)
+          .first<{ max_total_tokens: number }>();
+      }
+
+      const cacheKey = `${params.familyId}:${params.accountBlindId}:${digest}`;
+      let prevSeenTokens = existing?.max_total_tokens ?? 0;
+      if (existing) {
+        if (
+          hasLastSeenCol &&
+          typeof existing.last_seen_tokens === "number" &&
+          Number.isFinite(existing.last_seen_tokens)
+        ) {
+          prevSeenTokens = existing.last_seen_tokens;
+        } else {
+          const fallbackMap = getBoundedFallbackMap(fallbackSessionLastSeenByDb, db);
+          const cached = fallbackMap.get(cacheKey);
+          if (cached !== undefined) {
+            prevSeenTokens = cached;
+          } else {
+            prevSeenTokens = await inferPriorSessionLastSeenFromForensics(db, {
+              familyId: params.familyId,
+              accountBlindId: params.accountBlindId,
+              sessionDigest: digest,
+              maxTotalTokens: existing.max_total_tokens,
+            });
+          }
+        }
+      }
+
+      if (
+        existing &&
+        incomingTokens < existing.max_total_tokens &&
+        incomingTokens < prevSeenTokens
+      ) {
         wipes.push({
           sessionDigest: digest,
           priorTokens: existing.max_total_tokens,
@@ -885,23 +1213,50 @@ export async function checkAndUpdateSessionWatermarks(
         });
       }
 
-      await db
-        .prepare(
-          `INSERT INTO session_watermarks (
-             family_id, account_blind_id, session_digest, max_total_tokens, last_seen_at_ms
-           ) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(family_id, account_blind_id, session_digest) DO UPDATE SET
-             max_total_tokens = MAX(session_watermarks.max_total_tokens, excluded.max_total_tokens),
-             last_seen_at_ms = excluded.last_seen_at_ms`,
-        )
-        .bind(
-          params.familyId,
-          params.accountBlindId,
-          digest,
+      if (hasLastSeenCol) {
+        await db
+          .prepare(
+            `INSERT INTO session_watermarks (
+               family_id, account_blind_id, session_digest,
+               max_total_tokens, last_seen_tokens, last_seen_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(family_id, account_blind_id, session_digest) DO UPDATE SET
+               max_total_tokens = MAX(session_watermarks.max_total_tokens, excluded.max_total_tokens),
+               last_seen_tokens = excluded.last_seen_tokens,
+               last_seen_at_ms = excluded.last_seen_at_ms`,
+          )
+          .bind(
+            params.familyId,
+            params.accountBlindId,
+            digest,
+            incomingTokens,
+            incomingTokens,
+            params.nowMs,
+          )
+          .run();
+      } else {
+        getBoundedFallbackMap(fallbackSessionLastSeenByDb, db).set(
+          cacheKey,
           incomingTokens,
-          params.nowMs,
-        )
-        .run();
+        );
+        await db
+          .prepare(
+            `INSERT INTO session_watermarks (
+               family_id, account_blind_id, session_digest, max_total_tokens, last_seen_at_ms
+             ) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(family_id, account_blind_id, session_digest) DO UPDATE SET
+               max_total_tokens = MAX(session_watermarks.max_total_tokens, excluded.max_total_tokens),
+               last_seen_at_ms = excluded.last_seen_at_ms`,
+          )
+          .bind(
+            params.familyId,
+            params.accountBlindId,
+            digest,
+            incomingTokens,
+            params.nowMs,
+          )
+          .run();
+      }
     }
     return wipes;
   } catch (err) {

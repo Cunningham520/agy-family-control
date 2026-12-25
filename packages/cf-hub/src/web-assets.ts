@@ -12990,6 +12990,11 @@ export function formatViolationDetailExplain(detail = "", lang = appState.locale
       ? "窗口累计用量回退（疑似本地记录被删改或跨窗漂移）"
       : "Window cumulative usage decreased (possible local deletion or window drift)";
   }
+  if (code === "cost_floor_breach") {
+    return zh
+      ? "窗口累计金额回退（可能因价格表下调重算或本地记录回退）"
+      : "Window cumulative cost decreased (possible price catalog revaluation or local rollback)";
+  }
   if (code.startsWith("old_version:")) {
     return zh
       ? "设备仍在运行旧版插件（待升级至最新版本）"
