@@ -1693,7 +1693,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.7 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.8 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5915,6 +5915,7 @@ export const I18N = {
     violationRestrictedAttempt: "无权限使用尝试（已拦截）",
     violationRestrictedRecorded: "无权限产生消耗记录",
     violationIntegrityMismatch: "插件文件被修改（哈希不匹配）",
+    violationAttestNonceMismatch: "同步随机数校验异常（非文件篡改）",
     violationOldVersion: "客户端版本过旧（建议更新）",
     violationStateTamper: "本地状态校验异常",
     violationHookSuspect: "Hook 异常或疑似绕过",
@@ -6366,7 +6367,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.8.7 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.8 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6893,6 +6894,7 @@ export const I18N = {
     violationRestrictedAttempt: "Restricted Usage Attempt (Blocked)",
     violationRestrictedRecorded: "Restricted Usage Recorded",
     violationIntegrityMismatch: "Client Files Modified (Hash Mismatch)",
+    violationAttestNonceMismatch: "Sync Nonce Mismatch (Not File Tampering)",
     violationOldVersion: "Outdated Client Version (Update Recommended)",
     violationStateTamper: "Local state check failed",
     violationHookSuspect: "Hook Bypass / Anomaly Suspect",
@@ -7344,7 +7346,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.8.7 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.8 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -9655,7 +9657,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.8.7 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.8 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -12933,7 +12935,11 @@ export function formatViolationKindLabel(kind, detail = "") {
   const k = String(kind || "");
   if (k === "restricted_usage_recorded") return { text: t("violationRestrictedRecorded"), cls: "pill--danger" };
   if (k === "integrity_mismatch") {
-    if (String(detail || "").startsWith("old_version:")) return { text: t("violationOldVersion"), cls: "pill--warn" };
+    const d = String(detail || "").trim();
+    if (d.startsWith("old_version:")) return { text: t("violationOldVersion"), cls: "pill--warn" };
+    if (d === "attest_nonce_mismatch" || d === "nonce_missing" || d === "nonce_wrong") {
+      return { text: t("violationAttestNonceMismatch"), cls: "pill--warn" };
+    }
     return { text: t("violationIntegrityMismatch"), cls: "pill--danger" };
   }
   if (k === "state_tamper_detected") return { text: t("violationStateTamper"), cls: "pill--danger" };
@@ -12945,7 +12951,7 @@ export function formatViolationKindLabel(kind, detail = "") {
   if (k === "version.downgrade" || k === "version_downgrade") return { text: t("forensicsVersionDowngrade"), cls: "pill--warn" };
   if (k === "solo.underreport" || k === "solo-rate" || k === "solo_rate") return { text: t("forensicsSoloRate"), cls: "pill--warn" };
   if (k === "drop.suspect" || k === "drop-intersection" || k === "drop_intersection") return { text: t("forensicsDropIntersection"), cls: "pill--danger" };
-  if (k === "attest.nonce_mismatch") return { text: t("forensicsAttestNonceMismatch"), cls: "pill--danger" };
+  if (k === "attest.nonce_mismatch") return { text: t("forensicsAttestNonceMismatch"), cls: "pill--warn" };
   if (k === "hooks.hash_mismatch") return { text: t("forensicsHooksHashMismatch"), cls: "pill--danger" };
   if (k === "integrity.omitted") return { text: t("forensicsIntegrityOmitted"), cls: "pill--danger" };
   return { text: t("violationRestrictedAttempt"), cls: "pill--danger" };
@@ -12989,6 +12995,21 @@ export function formatViolationDetailExplain(detail = "", lang = appState.locale
     return zh
       ? "窗口累计用量回退（疑似本地记录被删改或跨窗漂移）"
       : "Window cumulative usage decreased (possible local deletion or window drift)";
+  }
+  if (code === "cost_floor_breach") {
+    return zh
+      ? "窗口累计金额回退（可能因价格表下调重算或本地记录回退）"
+      : "Window cumulative cost decreased (possible price catalog revaluation or local rollback)";
+  }
+  if (code === "event_tokens_shrunk") {
+    return zh
+      ? "单条用量事件 Token 数被回退改小（可能因旧版步骤覆盖或本地记录被改小）"
+      : "Single usage event token count decreased (possible legacy step overwrite or local reduction)";
+  }
+  if (code === "event_cost_shrunk") {
+    return zh
+      ? "已定价用量事件金额被异常下调（疑似本地价格或模型被篡改）"
+      : "Priced usage event cost decreased unexpectedly (possible local pricing or model tampering)";
   }
   if (code.startsWith("old_version:")) {
     return zh

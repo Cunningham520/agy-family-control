@@ -23,8 +23,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  isValidActiveCliProbeLockSync,
   readActiveIdentityFastSync,
   readAppStorageAccountInfoFastSync,
+  readCliDaemonMtimeFastSync,
 } from "@agy-family-control/core/app-storage-fast";
 import {
   formatBucketTitle,
@@ -70,7 +72,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.8.7";
+export const HOOK_CLIENT_VERSION = "0.8.8";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -85,6 +87,8 @@ const MAX_HEARTBEAT_FILE_BYTES = 8 * 1024;
 const MAX_STDIN_BYTES = 256 * 1024;
 const SESSION_WARMUP_STALE_MS = 60_000;
 const POST_INVOCATION_REFRESH_STALE_MS = 30_000;
+const STOP_IDLE_COALESCE_MS = 3_000;
+const IDENTITY_PROBE_COALESCE_MS = 5_000;
 export const PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS = 10 * 60_000;
 const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 
@@ -1759,9 +1763,12 @@ function handleSessionStart(params: {
   const cfg = readLocalEnrollmentSummaryFast(pluginDataDir);
 
   // `B-08`: Allow lightweight zero-telemetry identity-probe on SessionStart while in personal_bypass
-  // ONLY when actually enrolled in a family hub!
+  // ONLY when actually enrolled in a family hub! Coalesce multi-session startup storms.
   if (state?.mode === "personal_bypass") {
-    if (cfg.enrolled || !cfg.hasConfigFile) {
+    if (
+      (cfg.enrolled || !cfg.hasConfigFile) &&
+      claimDebouncedSyncMarker(pluginDataDir, ".identity-probe", IDENTITY_PROBE_COALESCE_MS, nowMs)
+    ) {
       spawnDetachedSyncWorker(
         {
           transcriptPath: input.transcriptPath ?? "",
@@ -1782,8 +1789,16 @@ function handleSessionStart(params: {
   // Strictly enforce family guardrails & peer-lease alerts ONLY on bound family accounts!
   const isFamilyBound = isStrictlyBoundFamilyAccount(state, pluginDataDir, cfg);
   if (!isFamilyBound) {
+    // Only suppress recursive detached sync spawn during verified local-only CLI quota probes.
+    // Enrolled family guardrails, seal checks, and all non-SessionStart hooks are NEVER bypassed.
+    const isVerifiedLocalCliProbe =
+      !cfg.enrolled && isValidActiveCliProbeLockSync(pluginDataDir, env, nowMs);
     const quotaTs = state ? (state.quotaUpdatedAtMs ?? state.updatedAtMs) : 0;
-    if (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) {
+    if (
+      !isVerifiedLocalCliProbe &&
+      (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) &&
+      claimQuotaRefresh(pluginDataDir, nowMs)
+    ) {
       spawnDetachedSyncWorker(
         {
           transcriptPath: input.transcriptPath ?? "",
@@ -1801,9 +1816,12 @@ function handleSessionStart(params: {
     return {};
   }
 
-  // Trigger non-blocking background snapshot warmup when missing or older than 60s
+  // Trigger non-blocking background snapshot warmup when missing or older than 60s (coalesced across concurrent sessions)
   const quotaTs = state ? (state.quotaUpdatedAtMs ?? state.updatedAtMs) : 0;
-  if (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) {
+  if (
+    (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) &&
+    claimQuotaRefresh(pluginDataDir, nowMs)
+  ) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -2399,8 +2417,9 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     }
   }
 
-  // 2. Check `%APPDATA%\Antigravity\app_storage.json` AND standalone IDE `state.vscdb` mtime (`<0.2ms`, zero-SQLite)
+  // 2. Check `%APPDATA%\Antigravity\app_storage.json`, standalone IDE `state.vscdb`, AND CLI `cli-server.json` mtime (`<0.3ms`, zero-SQLite)
   const appStorageInfo = readAppStorageAccountInfoFastSync({ env });
+  const cliDaemonMtimeMs = readCliDaemonMtimeFastSync({ env });
   const latestKnownStorageTs = Math.max(
     stateTs,
     activeIdentity?.appStorageMtimeMs ?? 0,
@@ -2413,6 +2432,14 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     typeof appStorageInfo.ideMtimeMs === "number" &&
     appStorageInfo.ideMtimeMs > latestKnownStorageTs &&
     appStorageInfo.ideMtimeMs <= nowMs + 60_000;
+  const cliDaemonMtimeAdvanced =
+    cliDaemonMtimeMs !== null &&
+    cliDaemonMtimeMs > latestKnownStorageTs &&
+    cliDaemonMtimeMs <= nowMs + 60_000;
+
+  if (cliDaemonMtimeAdvanced) {
+    shouldSpawnIdentityProbe = true;
+  }
 
   if (storageMtimeAdvanced || ideMtimeAdvanced) {
     if (effectiveState.mode === "personal_bypass") {
@@ -2425,8 +2452,11 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
       // Account changed on disk away from cached family snapshot -> probe LS asynchronously!
       shouldSpawnIdentityProbe = true;
       // `P1-L4`: NEVER optimistically downgrade `restricted_family` to `personal_bypass` from unauthenticated
-      // `app_storage.json` mtime alone — only `authorized_family` avoids stale family attribution while probing.
-      if (effectiveState.mode === "authorized_family") {
+      // `app_storage.json` mtime alone — and never falsely downgrade an active `cli` daemon session when stale
+      // closed-Desktop `app_storage.json` touches occur before LS confirms surface takeover.
+      const activeCliSession =
+        effectiveState.activeSurface === "cli" && cliDaemonMtimeMs !== null;
+      if (effectiveState.mode === "authorized_family" && !activeCliSession) {
         switchedAwayFromStaleFamily = true;
         effectiveState = {
           ...effectiveState,
@@ -2475,22 +2505,34 @@ function repeatedQuotaStop(input: HookStdinPayload, pluginDataDir: string, state
   }).has(band);
 }
 
-// A blocked turn may have no PostInvocation. Use an exclusive cross-process
-// claim so concurrent sessions request a single asynchronous refresh.
-function claimQuotaRefresh(dir: string, nowMs: number): boolean {
-  const marker = path.join(dir, ".quota-refresh");
+// Exclusive cross-process claim so concurrent sessions (e.g. multiple `agy acp` workers)
+// request a single asynchronous background worker within `cooldownMs`.
+function claimDebouncedSyncMarker(
+  dir: string,
+  markerFileName: string,
+  cooldownMs: number,
+  nowMs: number,
+): boolean {
+  if (!fs.existsSync(dir)) return true;
+  const marker = path.join(dir, markerFileName);
   const lock = marker + ".lock";
   try {
     if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs > 60_000) fs.unlinkSync(lock);
     fs.writeFileSync(lock, "", {flag: "wx", mode: 0o600});
     try {
       const previous = fs.existsSync(marker) ? Number(fs.readFileSync(marker, "utf8")) : 0;
-      if (previous > 0 && previous <= nowMs && nowMs - previous < POST_INVOCATION_REFRESH_STALE_MS) return false;
+      if (previous > 0 && previous <= nowMs && nowMs - previous < cooldownMs) return false;
       // Transient scheduling hint only. No fsync on the hook hot path.
       fs.writeFileSync(marker, String(nowMs), {mode: 0o600});
       return true;
     } finally { fs.unlinkSync(lock); }
   } catch { return false; }
+}
+
+// A blocked turn may have no PostInvocation. Use an exclusive cross-process
+// claim so concurrent sessions request a single asynchronous refresh.
+function claimQuotaRefresh(dir: string, nowMs: number): boolean {
+  return claimDebouncedSyncMarker(dir, ".quota-refresh", POST_INVOCATION_REFRESH_STALE_MS, nowMs);
 }
 
 function handlePreInvocation(params: {
@@ -3350,22 +3392,36 @@ function handleStop(params: {
     const activeLease = readLocalActiveLease(pluginDataDir, nowMs, true);
     if (activeLease) {
       clearLocalActiveLease(pluginDataDir);
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "stop_idle",
+          mode: "sync",
+          leaseOp: "release",
+          leaseId: activeLease.leaseId,
+          bucketId: activeLease.bucketId,
+        },
+        env,
+        onSpawnDetached,
+      );
+    } else if (claimDebouncedSyncMarker(pluginDataDir, ".stop-sync", STOP_IDLE_COALESCE_MS, nowMs)) {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "stop_idle",
+          mode: "sync",
+          leaseOp: "none",
+        },
+        env,
+        onSpawnDetached,
+      );
     }
-    spawnDetachedSyncWorker(
-      {
-        transcriptPath: input.transcriptPath ?? "",
-        conversationId: input.conversationId ?? "",
-        pluginDataDir,
-        pluginRootDir,
-        reason: "stop_idle",
-        mode: "sync",
-        leaseOp: "release",
-        ...(activeLease?.leaseId ? { leaseId: activeLease.leaseId } : {}),
-        ...(activeLease?.bucketId ? { bucketId: activeLease.bucketId } : {}),
-      },
-      env,
-      onSpawnDetached,
-    );
   } else if (
     input.fullyIdle === true &&
     !switchedAwayFromStaleFamily &&

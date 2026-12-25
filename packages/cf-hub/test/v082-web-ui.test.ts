@@ -67,6 +67,10 @@ async function importSpaModule() {
       sampleObservedAtMs?: number | null,
       lang?: string,
     ) => { status: string; label: string; terminal: boolean; disabled: boolean; pillCls: string };
+    formatViolationKindLabel: (
+      kind: string,
+      detail?: string,
+    ) => { text: string; cls: string };
     formatViolationDetailExplain: (detail?: string, lang?: string) => string;
     aggregateCadenceSeries: (
       rows: Array<{ dayKey?: string; hourKey?: string; hourMs?: number; bucketId?: string; totalTokens?: number; stepsCount?: number; costMicroUsd?: number }>,
@@ -376,11 +380,23 @@ describe("v0.8.2 Web Dashboard UI — Seat Solver, Policy Rollout, Verification,
       "hook_seq_rollback",
       "manifest_hash_mismatch",
       "attest_nonce_mismatch",
+      "monotonic_floor_breach",
+      "cost_floor_breach",
+      "event_tokens_shrunk",
+      "event_cost_shrunk",
     ]) {
       assert.ok(spa.formatViolationDetailExplain(code, "zh-CN").length > 8, `Missing zh-CN explain for ${code}`);
       assert.ok(spa.formatViolationDetailExplain(code, "en").length > 8, `Missing en explain for ${code}`);
     }
     assert.equal(spa.formatViolationDetailExplain("", "zh-CN"), "");
+
+    // Issue #5 Q3: attest_nonce_mismatch renders as warning (NOT file-modified danger!)
+    const nonceLabel = spa.formatViolationKindLabel("integrity_mismatch", "attest_nonce_mismatch");
+    const tamperLabel = spa.formatViolationKindLabel("integrity_mismatch", "manifest_hash_mismatch");
+    assert.equal(nonceLabel.cls, "pill--warn");
+    assert.equal(tamperLabel.cls, "pill--danger");
+    assert.notEqual(nonceLabel.text, tamperLabel.text);
+    assert.equal(spa.formatViolationKindLabel("attest.nonce_mismatch").cls, "pill--warn");
 
     // Cadence series twin bucket deduplication (5h + weekly -> 1x, NOT 2x)
     const series = spa.aggregateCadenceSeries(

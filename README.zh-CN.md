@@ -22,28 +22,28 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.7</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.8</a>
   </p>
 </div>
 
 ---
 
-### [v0.8.7 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.7) 核心更新
+### [v0.8.8 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.8) 核心更新
+
+- **无桌面 `agy` CLI 身份发现、安全探测锁与多 `agy acp` 并发去重（`A29`，[#5](https://github.com/Cunningham520/agy-family-control/issues/5)、[#6](https://github.com/Cunningham520/agy-family-control/pull/6)，感谢 `@youngestdriver` 与 `@kimminjeong-win`）**：关闭桌面端时支持经 POSIX `O_NOFOLLOW` 属主/权限核验与 CSRF `GetUserStatus` 验证发现 `cli-server.json` 及受验回环 `env` 语言服务（活桌面 `hub_*.json` 存在时继续 fail-closed 冲突保护）；移除静态环境变量旁路，改为仅限未入组 `SessionStart` 的临时 `.cli-probe.lock` + `AGY_FC_CLI_PROBE_TOKEN` 防递归锁；合并多 `agy acp` 并发脉冲（`SessionStart` / 无租约 `Stop` / `identity-probe` / 跨进程去重），并确保多分片同步逐片传递 `nextAttestNonce`。
+- **并发同步随机数收敛与「非文件篡改」告警解耦（`F2`，[#5](https://github.com/Cunningham520/agy-family-control/issues/5)、[#6](https://github.com/Cunningham520/agy-family-control/pull/6)）**：在 60 秒宽限窗口内收敛并发 `prev_attest_nonce` 脉冲（兼顾 `hooksHash`、排除 `hook_suspect`、旧版客户端与并发乱序 `hookSeq` 防护），并在服务端、网页看板、插件面板与零隐私 Webhook 全面区分 `attest_nonce_mismatch` 与「插件文件被修改」（单次孤立异常在 13 项文件完好时不翻红设备完整性，连续 `>= 2` 次才升级）。
+- **会话回退、重试与 `/compact` 复用 `step_index` 精准计量（`Q46`，[#7](https://github.com/Cunningham520/agy-family-control/pull/7)，感谢 `@youngestdriver`）**：按文件顺序保留全部已定稿步骤并分配 `#rN` 修订槽位与 `CHECKPOINT` 屏障，严格以 JSONL Token 计数判别流式更新，平滑兼容 `v0.8.7` 历史检查点（`occurredMinuteMs`）、重复块序数与 `thinkingTokens`，并在回退槽位懒核查陈旧 `.db` 行。
+- **取证水位去重（`0009` 迁移）、成本缩减闭环与掉额快照去重（`F3`，[#7](https://github.com/Cunningham520/agy-family-control/pull/7)）**：新增非破坏性迁移 `0009_forensics_watermark_dedup.sql`（`last_seen_tokens`、`last_seen_cost_micro_usd`），拆分 `monotonic_floor_breach` 与 `cost_floor_breach` 彻底消除 `metric_num=0` 刷屏，封堵 Case 3 修正事件静默缩减成本/跨窗/跨号漏洞（`event_cost_shrunk`），并过滤 `forensics_drop_snapshots` 中 `drop<=0%` 与冷却期重复快照。
+- **升级提示**：`v0.8.8` 新增一项严格追加、零隐私迁移 `0009_forensics_watermark_dedup.sql`（Docker / `packages/server-node` 启动自动幂等应用；Cloudflare D1 执行 `wrangler d1 migrations apply`；未迁移完成前服务端优雅回退），与 `v0.8.2`–`v0.8.7` 客户端及服务端 100% 协议兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
+
+---
+
+### 上版核心更新（[v0.8.7](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.7)）
 
 - **同重置点官方回满成本隔离（`Q43`）与异常远期 5 小时重置恢复（`Q44`）**：同一重置时间下官方配额显著回满至 `≥ 98%`（增幅 `≥ 15%`）时经二次确认切分实时成本（防止停手成员被按回满前历史美元比例错摊同伴新消耗，并对齐触发 `quota_reset` 通知）；忽略超过 `5h + 15m` 的异常远期 5 小时重置时间，并在收到合理读数时自动恢复已入库事件且不重复计费。
 - **并发自动校准防污染、跨同伴单机检查点围栏与向下校准延后生效（`Q37`）**：将全覆盖校准最低有效样本提升至 `4` 条（近 30 天、按来源独立保留 30 条），在活跃 `heavy_swarm` / `heavy_goal` 租约及结束后 2 分钟冷却期内暂停采样，按 `(bucket, device)` 跳过同伴停手后首条跨界残留单机样本，撤回受迟到事件污染的已闭合区间样本，并在当前窗口已有用量时将自动向下校准推迟至下个窗口生效（避免中途改写全员历史占比；管理员手动校准仍即时生效）。
 - **周池跨端重置漂移容差（`Q45`）与重置抖动假阳性 `bucket.rollback` 消除（`F1`）**：为 `*-weekly` / `*-7d` 周池引入 `±60 分钟` 跨端重置漂移容差（`*-5h` 保持严格 `±150 秒`），解决周池跨设备十几分钟偏移导致的永久 `alert_ghost_drop`；同时统一 `ingested_events` 高水位聚合容差，彻底消除 `±52 秒` 正常重置抖动误报高危 `bucket.rollback (monotonic_floor_breach)`。
 - **完整保留 v0.8.6 / v0.8.5 / v0.8.4 / v0.8.3 / v0.8.2 全部能力**：含跨平台透明文件加密 / DLP 过滤驱动状态读取加固（`U29`，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)）、Windows 面板一键更新静默退出修复（`U30`）、跨平台 HUD 锁防 PID 复用与事务化一键更新（`U27` / `U28`，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）、消除 Hook 误报（`A21`）、1× 精准趋势去重（`Q40`）、策略同步自愈（`Q42`）、满额未用窗与双端整体限额矩阵（`U15`）、Antigravity `2.42.0` Linux `antigravity-app` 适配与[可选隔离局域网 HTTP](./docs/lan-http.md)。
-- **升级提示**：`v0.8.7` **无新增主库/D1 迁移**（沿用 `v0.8.2` 非破坏性 `0008` 迁移，家庭账本 DO 新表启动自动无损初始化），与 `v0.8.2`–`v0.8.6` 服务端/客户端 100% 协议兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
-
----
-
-### 上版核心更新（[v0.8.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.6)）
-
-- **跨平台透明文件加密 / DLP 过滤驱动兼容与受限状态读取加固（Windows / Linux / macOS，[#4](https://github.com/Cunningham520/agy-family-control/pull/4)，感谢 `@JunZengz`）**：改用已打开文件句柄（POSIX `O_RDONLY | O_NONBLOCK` 防 FIFO 挂起 + Windows 命名管道/保留设备名拦截、`fstatSync(fd).isFile()` 与按**实际解密读取字节**限长的有界 `readSync` / `fh.read` 循环）全面替代基于路径的 `statSync().size` 前置检查，覆盖 `local-seal.key`、`active-identity.json`、`quota-state.json`、`config.json`、`tamper-state.json`、`hook-heartbeat.json`、`sidecar-heartbeat.json`、`update-state.json`、`account-profiles.json`、`app_storage.json` 与 `<uuid>.lock` 会话锁——彻底消除企业透明加密 / DLP 过滤驱动（`+4096` 字节加密头）导致的 `local_seal_key_missing` 虚假篡改告警与 `clearRecoveredTamperState()` 清除失败，同时封堵路径调包 TOCTOU 竞态。
-- **DLP 兼容增量 JSONL 扫描、日志游标与配置锁保护（Windows / Linux / macOS，`U29`）**：`transcript-scanner.ts` 新增 `logical_eof` 真实解密尾点记录与 1 字节截断/尾限探测（在 `+4096` 驱动头环境下保持历史会话 O(1) 快速跳过且不误报 `scan_incomplete = 1`），`safety-logs.ts` 改为按实际读取字节推进游标不丢增量 `429` 记录，`loadOrCreateConfig()` / `readStoredSnapshot()` 增加 Windows 占用重试，绝不因短暂 `EBUSY` / `EPERM` 锁误触发配置自救重置 `deviceId`。
-- **完整保留 v0.8.5 / v0.8.4 / v0.8.3 / v0.8.2 全部能力**：含跨平台 HUD 锁防 PID 复用与事务化一键更新（`U27` / `U28`，[#3](https://github.com/Cunningham520/agy-family-control/issues/3)）、消除 Hook 误报（`A21`）、1× 精准趋势去重（`Q40`）、满池校准收敛（`Q41`）、策略同步自愈（`Q42`）、满额未用窗与双端整体限额矩阵（`U15`）、Antigravity `2.42.0` Linux `antigravity-app` 适配、4 态 5 小时自助提额、5–6 席整数 `1,000,000 ppm` 分配预览（`0008` 迁移）、Node/Docker 5 态远程刷新与[可选隔离局域网 HTTP](./docs/lan-http.md)。
-- **升级提示**：`v0.8.6` **无新增服务端数据库迁移**（沿用 `v0.8.2` 非破坏性 `0008` 迁移），与 `v0.8.2`–`v0.8.5` 服务端 100% 兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
 
 ---
 

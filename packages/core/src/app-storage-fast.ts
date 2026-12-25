@@ -341,6 +341,146 @@ export function extractEmailFromIdeStateValues(
   return null;
 }
 
+export const CLI_PROBE_LOCK_FILENAME = ".cli-probe.lock";
+export const CLI_PROBE_TOKEN_ENV = "AGY_FC_CLI_PROBE_TOKEN";
+
+const CLI_OAUTH_TOKEN_FILENAMES = [
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token",
+] as const;
+const CLI_PROBE_TOKEN_RE = /^[0-9a-f]{32}$/;
+const CLI_PROBE_MAX_TTL_MS = 20_000;
+
+function resolveFastHomeDir(opts?: AppStorageFastOptions): string {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const envHome =
+    platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  return opts?.userHomeDir || envHome || os.homedir();
+}
+
+function resolveGeminiRootsFast(opts?: AppStorageFastOptions): string[] {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveFastHomeDir(opts);
+  const roots: string[] = [];
+  const pushUnique = (dir: string) => {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (!roots.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      roots.push(dir);
+    }
+  };
+  const configured = env.GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
+  if (configured && path.isAbsolute(configured)) {
+    pushUnique(configured);
+  }
+  pushUnique(path.join(home, ".gemini"));
+  return roots;
+}
+
+export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
+  for (const geminiRoot of resolveGeminiRootsFast(opts)) {
+    const cliDir = path.join(geminiRoot, "antigravity-cli");
+    for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
+      if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Synchronously reads the latest regular-file `mtimeMs` of `antigravity-cli/daemon/cli-server.json`
+ * (`<0.1ms`, zero file content reads, rejects symlinks and non-owner/group-accessible files on POSIX).
+ */
+export function readCliDaemonMtimeFastSync(opts?: AppStorageFastOptions): number | null {
+  const platform = opts?.platform ?? process.platform;
+  let latest: number | null = null;
+  for (const geminiRoot of resolveGeminiRootsFast(opts)) {
+    const fullPath = path.join(geminiRoot, "antigravity-cli", "daemon", "cli-server.json");
+    try {
+      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!stat || !stat.isFile()) continue;
+      if (
+        platform !== "win32" &&
+        process.getuid &&
+        (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+      ) {
+        continue;
+      }
+      if (Number.isFinite(stat.mtimeMs)) {
+        const mt = Math.trunc(stat.mtimeMs);
+        if (latest === null || mt > latest) {
+          latest = mt;
+        }
+      }
+    } catch {
+      // Ignore absent or unreadable daemon directory
+    }
+  }
+  return latest;
+}
+
+function isPidAliveFastSync(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+/**
+ * Verifies an ephemeral short-lived `.cli-probe.lock` token created by `probeQuotaViaAgyCli()`
+ * for local-only recursion suppression. Rejects static env vars, dead PIDs, mismatched tokens,
+ * and expired or far-future TTLs.
+ */
+export function isValidActiveCliProbeLockSync(
+  pluginDataDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs: number = Date.now(),
+): boolean {
+  const rawToken = typeof env[CLI_PROBE_TOKEN_ENV] === "string" ? env[CLI_PROBE_TOKEN_ENV]!.trim() : "";
+  if (!CLI_PROBE_TOKEN_RE.test(rawToken)) {
+    return false;
+  }
+  if (!pluginDataDir) {
+    return false;
+  }
+  try {
+    const lockPath = path.join(pluginDataDir, CLI_PROBE_LOCK_FILENAME);
+    const raw = readBoundedUtf8FileSync(lockPath, 1024, defaultFastStateRetryDelays());
+    if (!raw) {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    const fileToken = typeof parsed.token === "string" ? parsed.token.trim() : "";
+    const pid = typeof parsed.pid === "number" ? parsed.pid : -1;
+    const expiresAtMs = typeof parsed.expiresAtMs === "number" ? parsed.expiresAtMs : 0;
+    if (
+      !CLI_PROBE_TOKEN_RE.test(fileToken) ||
+      !Number.isFinite(expiresAtMs) ||
+      expiresAtMs <= nowMs ||
+      expiresAtMs > nowMs + CLI_PROBE_MAX_TTL_MS ||
+      !isPidAliveFastSync(pid)
+    ) {
+      return false;
+    }
+    return timingSafeEqual(Buffer.from(fileToken, "hex"), Buffer.from(rawToken, "hex"));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Infers active Antigravity surface (`desktop | ide | cli`) synchronously from env hints and local files.
  */
@@ -367,9 +507,7 @@ export function detectActiveSurfaceFastSync(
   if (desktopMtime > 0) {
     return "desktop";
   }
-  const home = opts?.userHomeDir ?? env.USERPROFILE?.trim() ?? env.HOME?.trim() ?? os.homedir();
-  const cliTok = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
-  if (safeFileMtimeMs(cliTok) !== null) {
+  if (hasCliOauthTokenMarkerSync(opts)) {
     return "cli";
   }
   return "desktop";
@@ -475,7 +613,9 @@ export function readAppStorageAccountInfoFastSync(
         ? "desktop"
         : ideMtimeMs !== null && (desktopMtimeMs === null || ideMtimeMs > desktopMtimeMs)
           ? "ide"
-          : "desktop";
+          : hasCliOauthTokenMarkerSync(opts)
+            ? "cli"
+            : "desktop";
 
   return {
     localIdentityFingerprint: desktopFp,

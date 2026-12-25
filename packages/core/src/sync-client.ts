@@ -601,6 +601,9 @@ export async function sendStatelessSyncPulse(params: {
 
   let batchLimit = 100;
   let deferOptional = false;
+  let currentClientIntegrity: ClientIntegrityPayload | undefined = params.clientIntegrity
+    ? { ...params.clientIntegrity }
+    : undefined;
   for (let chunkIdx = 0; chunkIdx < MAX_PULSE_DRAIN_CHUNKS; chunkIdx++) {
     const isFirstChunk = chunksSent === 0;
     const rawCandidates = params.reportingPaused
@@ -651,8 +654,8 @@ export async function sendStatelessSyncPulse(params: {
       ...(params.reportingPaused !== undefined
         ? { reportingPaused: params.reportingPaused }
         : {}),
-      ...(isFirstChunk && params.clientIntegrity
-        ? { clientIntegrity: params.clientIntegrity }
+      ...(currentClientIntegrity
+        ? { clientIntegrity: currentClientIntegrity }
         : {}),
       ...(isFirstChunk &&
       params.sessionWatermarks &&
@@ -757,6 +760,20 @@ export async function sendStatelessSyncPulse(params: {
       lastResponse = pulseRes;
       chunksSent += 1;
       if (pulseRes.accountMatched && pulseRes.nextAttestNonce !== undefined) {
+        if (currentClientIntegrity) {
+          if (
+            typeof pulseRes.nextAttestNonce === "string" &&
+            pulseRes.nextAttestNonce.length > 0
+          ) {
+            currentClientIntegrity = {
+              ...currentClientIntegrity,
+              attestReplyNonce: pulseRes.nextAttestNonce,
+            };
+          } else {
+            const { attestReplyNonce: _dropped, ...restIntegrity } = currentClientIntegrity;
+            currentClientIntegrity = restIntegrity;
+          }
+        }
         try {
           params.onAttestNonceUpdated?.(pulseRes.nextAttestNonce);
         } catch {

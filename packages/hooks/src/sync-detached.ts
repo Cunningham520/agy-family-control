@@ -485,7 +485,15 @@ export async function identityProbeOnly(
       next.mode !== "personal_bypass" &&
       options.triggerSyncOnRecover !== false
     ) {
-      await runtime.refreshNow({leaseAction:{op:"none"}}).catch(()=>{});
+      const syncLockPath = resolveSyncLockFilePath(pluginDataDir, "sync", "none");
+      const syncLock = tryAcquireSyncLock(syncLockPath, "sync", options.nowMs ?? Date.now());
+      if (syncLock.acquired) {
+        try {
+          await runtime.refreshNow({leaseAction:{op:"none"}}).catch(()=>{});
+        } finally {
+          syncLock.release();
+        }
+      }
     } else if (next.mode === "personal_bypass" && !next.pendingSwitch) {
       const effectiveNowMs = options.nowMs ?? Date.now();
       const staleMs = options.localQuotaRefreshIfStaleMs ?? PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS;
@@ -542,10 +550,15 @@ async function refreshLocalAccountProfileFromLs(
     if (!status.signedIn || !email) {
       return false;
     }
+    const isStandaloneVerifiedLs =
+      conn.source === "cli_daemon" ||
+      (conn.source === "env" && !status.storageConfirmedFingerprint);
     const safeToRecord = canRecordQuota({
       pendingSwitch: false,
       lsAccountBlindId: status.localIdentityFingerprint,
-      confirmedStorageAccountBlindId: status.storageConfirmedFingerprint,
+      confirmedStorageAccountBlindId: isStandaloneVerifiedLs
+        ? status.localIdentityFingerprint
+        : status.storageConfirmedFingerprint,
     });
     if (!safeToRecord) {
       return false;
@@ -559,7 +572,15 @@ async function refreshLocalAccountProfileFromLs(
       status.fiveHourQuotaHints,
       nowMs,
     );
-    if (!buckets.length || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== status.localIdentityFingerprint) return false;
+    if (!buckets.length) return false;
+    if (isStandaloneVerifiedLs) {
+      const recheck = await getUserStatusAndBlindIdentity(conn, { lsOptions: lsOpts }).catch(() => null);
+      if (!recheck?.signedIn || recheck.localIdentityFingerprint !== status.localIdentityFingerprint) {
+        return false;
+      }
+    } else if (readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== status.localIdentityFingerprint) {
+      return false;
+    }
     upsertLocalAccountProfile(
       path.join(pluginDataDir, "account-profiles.json"),
       {

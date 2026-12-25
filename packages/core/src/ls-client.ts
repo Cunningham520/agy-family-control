@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
-import type { webcrypto } from "node:crypto";
+import { randomBytes, type webcrypto } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import {
+  CLI_PROBE_LOCK_FILENAME,
+  CLI_PROBE_TOKEN_ENV,
   readAppStorageAccountInfoFastSync,
   resolveAntigravityAppStoragePathFast,
   type AppStorageAccountInfo,
@@ -45,7 +47,8 @@ export interface LocalLsConnection {
   readonly csrfToken: string;
   readonly lsVersion: string | null;
   readonly pid: number | null;
-  readonly source: "env" | "daemon_hub" | "remote_handoff";
+  readonly source: "env" | "daemon_hub" | "remote_handoff" | "cli_daemon";
+  readonly sourceMtimeMs?: number | null;
 }
 
 export interface LsClientOptions {
@@ -60,10 +63,179 @@ export interface LsClientOptions {
   readonly rpcTimeoutMs?: number;
 }
 
+function resolveLsHomeDir(opts?: LsClientOptions): string {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const envHome =
+    platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  return opts?.userHomeDir || envHome || os.homedir();
+}
+
 function resolveAntigravityRootDir(opts?: LsClientOptions): string {
-  const home = opts?.userHomeDir ?? os.homedir();
+  const home = resolveLsHomeDir(opts);
   const configured = (opts?.env ?? process.env).GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
   return path.join(configured && path.isAbsolute(configured) ? configured : path.join(home, ".gemini"), "antigravity");
+}
+
+export function resolveAntigravityCliRootDirs(opts?: LsClientOptions): string[] {
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveLsHomeDir(opts);
+  const defaultCliRoot = path.join(home, ".gemini", "antigravity-cli");
+  const configuredCliRoot = path.join(
+    path.dirname(resolveAntigravityRootDir(opts)),
+    "antigravity-cli",
+  );
+  const out: string[] = [];
+  for (const dir of [configuredCliRoot, defaultCliRoot]) {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      out.push(dir);
+    }
+  }
+  return out;
+}
+
+function resolveDesktopHubRootDirs(opts?: LsClientOptions): string[] {
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveLsHomeDir(opts);
+  const defaultRoot = path.join(home, ".gemini");
+  const out: string[] = [];
+  for (const dir of [
+    resolveAntigravityRootDir(opts),
+    path.join(defaultRoot, "antigravity"),
+    path.join(defaultRoot, "antigravity-ide"),
+    path.join(defaultRoot, "antigravity-remote"),
+  ]) {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      out.push(dir);
+    }
+  }
+  return out;
+}
+
+export function resolveLocalCliDaemonCandidatesSync(
+  opts?: LsClientOptions,
+): Array<{ fullPath: string; mtimeMs: number }> {
+  const platform = opts?.platform ?? process.platform;
+  const cliFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
+  for (const cliRoot of resolveAntigravityCliRootDirs(opts)) {
+    const fullPath = path.join(cliRoot, "daemon", "cli-server.json");
+    try {
+      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!stat || !stat.isFile()) continue;
+      if (
+        platform !== "win32" &&
+        process.getuid &&
+        (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+      ) {
+        continue;
+      }
+      cliFiles.push({ fullPath, mtimeMs: stat.mtimeMs });
+    } catch {
+      /* not every host has antigravity-cli/daemon */
+    }
+  }
+  cliFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return cliFiles;
+}
+
+export function hasLocalCliDaemonFileSync(opts?: LsClientOptions): boolean {
+  return resolveLocalCliDaemonCandidatesSync(opts).length > 0;
+}
+
+/**
+ * Checks synchronously whether any Desktop/IDE/Remote `hub_*.json` daemon file currently
+ * references a live process PID (used to preserve Desktop precedence & conflict detection).
+ */
+export function hasAliveDesktopHubFileSync(opts?: LsClientOptions): boolean {
+  for (const root of resolveDesktopHubRootDirs(opts)) {
+    const daemonDir = path.join(root, "daemon");
+    try {
+      for (const file of fs.readdirSync(daemonDir, { withFileTypes: true })) {
+        if (!file.isFile() || !/^hub_\d+\.json$/i.test(file.name)) continue;
+        const fullPath = path.join(daemonDir, file.name);
+        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+        if (!stat || !stat.isFile()) continue;
+        if (process.getuid && stat.uid !== process.getuid()) continue;
+        const content = readBoundedUtf8FileSync(fullPath, 65536, defaultFastStateRetryDelays());
+        if (!content) continue;
+        const parsed = JSON.parse(content) as { pid?: unknown };
+        if (typeof parsed.pid === "number" && isPidAlive(parsed.pid)) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore missing or unreadable daemon directory
+    }
+  }
+  return false;
+}
+
+function readSafeCliDaemonFileSync(
+  fullPath: string,
+  platform: NodeJS.Platform = process.platform,
+): { content: string; mtimeMs: number } | null {
+  const MAX_BYTES = 65536;
+  if (platform !== "win32") {
+    let fd: number | undefined;
+    try {
+      const flags =
+        fs.constants.O_RDONLY |
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0);
+      fd = fs.openSync(fullPath, flags);
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1) return null;
+      if (process.getuid && (st.uid !== process.getuid() || (st.mode & 0o077) !== 0)) {
+        return null;
+      }
+      const buf = Buffer.allocUnsafe(MAX_BYTES + 1);
+      let len = 0;
+      while (len <= MAX_BYTES) {
+        let n: number;
+        try {
+          n = fs.readSync(fd, buf, len, MAX_BYTES + 1 - len, null);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === "EINTR") continue;
+          throw err;
+        }
+        if (n === 0) break;
+        len += n;
+      }
+      if (len > MAX_BYTES) return null;
+      return {
+        content: buf.subarray(0, len).toString("utf8"),
+        mtimeMs: Number.isFinite(st.mtimeMs) ? Math.trunc(st.mtimeMs) : 0,
+      };
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
+  try {
+    const lst = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+    if (!lst || !lst.isFile()) return null;
+    const read = readBoundedUtf8FileWithMetaSync(
+      fullPath,
+      MAX_BYTES,
+      defaultFastStateRetryDelays(platform),
+    );
+    if (!read) return null;
+    return { content: read.content, mtimeMs: read.mtimeMs };
+  } catch {
+    return null;
+  }
 }
 
 function isPidAlive(pid: number): boolean {
@@ -405,7 +577,7 @@ export async function discoverLocalLanguageServer(
   if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
     const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
     const csrfToken = env.ANTIGRAVITY_CSRF_TOKEN.trim();
-    if (csrfToken && validLsEndpoint(baseUrl) &&
+    if (csrfToken && /^[!-~]{1,4096}$/.test(csrfToken) && validLsEndpoint(baseUrl) &&
         await checkLsEndpointReachable(baseUrl, csrfToken, fetchImpl, healthTimeoutMs)) {
       return {
         baseUrl,
@@ -426,12 +598,8 @@ export async function discoverLocalLanguageServer(
     }
   }
 
-  const home = opts?.userHomeDir ?? os.homedir();
-  const defaultRoot = path.join(home, ".gemini");
-  const roots = new Set([resolveAntigravityRootDir(opts), path.join(defaultRoot, "antigravity"),
-    path.join(defaultRoot, "antigravity-ide"), path.join(defaultRoot, "antigravity-remote")]);
   const hubFiles: Array<{fullPath:string; mtimeMs:number}> = [];
-  for (const root of roots) {
+  for (const root of resolveDesktopHubRootDirs(opts)) {
     const daemonDir = path.join(root, "daemon");
     try {
       for (const file of fs.readdirSync(daemonDir,{withFileTypes:true})) {
@@ -505,11 +673,98 @@ export async function discoverLocalLanguageServer(
               typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
             pid: parsed.pid,
             source: "daemon_hub",
+            sourceMtimeMs: Math.trunc(hf.mtimeMs) || null,
           };
         }
       }
     } catch {
       // Try next hub file
+    }
+  }
+
+  const platform = opts?.platform ?? process.platform;
+  for (const cf of resolveLocalCliDaemonCandidatesSync(opts)) {
+    try {
+      const safeRead = readSafeCliDaemonFileSync(cf.fullPath, platform);
+      if (!safeRead) continue;
+      const parsed = JSON.parse(safeRead.content) as {
+        pid?: number;
+        port?: number;
+        httpPort?: number;
+        httpsPort?: number;
+        lsVersion?: string;
+        version?: string;
+        csrfToken?: string;
+      };
+      const csrfToken =
+        typeof parsed.csrfToken === "string" ? parsed.csrfToken.trim() : "";
+      if (
+        typeof parsed.pid !== "number" ||
+        !csrfToken ||
+        !/^[!-~]{1,4096}$/.test(csrfToken)
+      ) {
+        continue;
+      }
+      if (!isPidAlive(parsed.pid)) {
+        continue;
+      }
+      const candidateUrls: string[] = [];
+      const pushUrl = (u: string) => {
+        if (!candidateUrls.includes(u)) candidateUrls.push(u);
+      };
+      if (
+        typeof parsed.port === "number" &&
+        Number.isInteger(parsed.port) &&
+        parsed.port > 0 &&
+        parsed.port <= 65535
+      ) {
+        pushUrl(`http://127.0.0.1:${parsed.port}`);
+      }
+      if (
+        typeof parsed.httpPort === "number" &&
+        Number.isInteger(parsed.httpPort) &&
+        parsed.httpPort > 0 &&
+        parsed.httpPort <= 65535
+      ) {
+        pushUrl(`http://127.0.0.1:${parsed.httpPort}`);
+      }
+      if (
+        typeof parsed.httpsPort === "number" &&
+        Number.isInteger(parsed.httpsPort) &&
+        parsed.httpsPort > 0 &&
+        parsed.httpsPort <= 65535
+      ) {
+        pushUrl(`https://127.0.0.1:${parsed.httpsPort}`);
+      }
+      const lsVersion =
+        typeof parsed.lsVersion === "string" && parsed.lsVersion.trim().length > 0
+          ? parsed.lsVersion.trim()
+          : typeof parsed.version === "string" && parsed.version.trim().length > 0
+            ? parsed.version.trim()
+            : null;
+      for (const baseUrl of candidateUrls) {
+        if (!matchesAdvertisedSession(baseUrl, csrfToken, env)) continue;
+        // Require CSRF-authenticated GetUserStatus reachability (never unauthenticated /healthz).
+        if (
+          await checkLsGetUserStatusReachable(
+            baseUrl,
+            csrfToken,
+            fetchImpl,
+            healthTimeoutMs,
+          )
+        ) {
+          return {
+            baseUrl,
+            csrfToken,
+            lsVersion,
+            pid: parsed.pid,
+            source: "cli_daemon",
+            sourceMtimeMs: safeRead.mtimeMs || null,
+          };
+        }
+      }
+    } catch {
+      // Try next cli-server.json candidate
     }
   }
 
@@ -748,6 +1003,7 @@ export async function probeQuotaViaAgyCli(
     cliExecutableOverride?: string;
     timeoutMs?: number;
     skipVersionCheck?: boolean;
+    pluginDataDir?: string;
   },
 ): Promise<LocalQuotaBucketState[] | null> {
   const exe = opts?.cliExecutableOverride ?? resolveAgyCliExecutable(opts);
@@ -758,40 +1014,80 @@ export async function probeQuotaViaAgyCli(
   const sanitizedEnv: NodeJS.ProcessEnv = { ...(opts?.env ?? process.env) };
   delete sanitizedEnv.GEMINI_API_KEY;
   delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+  delete sanitizedEnv.AGY_FC_INTERNAL_PROBE;
+  delete sanitizedEnv[CLI_PROBE_TOKEN_ENV];
 
   const totalTimeoutMs = opts?.timeoutMs ?? 12_000;
-  if (!opts?.skipVersionCheck) {
-    const versionRes = await runAgyCliSubprocess(
-      exe,
-      ["--version"],
-      sanitizedEnv,
-      Math.min(totalTimeoutMs, 5_000),
-      16 * 1024,
-    );
-    if (!versionRes || versionRes.code !== 0) {
-      return null;
-    }
-    const combinedVersion = `${versionRes.stdout}\n${versionRes.stderr}`.trim();
-    if (!isSupportedAgyCliVersion(combinedVersion)) {
-      return null;
+  let probeLockPath: string | null = null;
+  let probeToken: string | null = null;
+  if (opts?.pluginDataDir && opts.pluginDataDir.trim().length > 0) {
+    try {
+      const dir = opts.pluginDataDir.trim();
+      fs.mkdirSync(dir, { recursive: true });
+      probeToken = randomBytes(16).toString("hex");
+      probeLockPath = path.join(dir, CLI_PROBE_LOCK_FILENAME);
+      fs.writeFileSync(
+        probeLockPath,
+        JSON.stringify({
+          token: probeToken,
+          pid: process.pid,
+          expiresAtMs: Date.now() + 15_000,
+        }),
+        { encoding: "utf8", mode: 0o600 },
+      );
+      sanitizedEnv[CLI_PROBE_TOKEN_ENV] = probeToken;
+    } catch {
+      probeLockPath = null;
+      probeToken = null;
+      delete sanitizedEnv[CLI_PROBE_TOKEN_ENV];
     }
   }
 
-  const usageRes = await runAgyCliSubprocess(
-    exe,
-    ["usage", "--json"],
-    sanitizedEnv,
-    totalTimeoutMs,
-    AGY_CLI_MAX_OUTPUT_BYTES,
-  );
-  if (!usageRes || usageRes.code !== 0) {
-    return null;
-  }
   try {
-    const parsed = JSON.parse(usageRes.stdout) as RawLsQuotaSummaryLike;
-    return normalizeOfficialQuotaBuckets(parsed);
-  } catch {
-    return null;
+    if (!opts?.skipVersionCheck) {
+      const versionRes = await runAgyCliSubprocess(
+        exe,
+        ["--version"],
+        sanitizedEnv,
+        Math.min(totalTimeoutMs, 5_000),
+        16 * 1024,
+      );
+      if (!versionRes || versionRes.code !== 0) {
+        return null;
+      }
+      const combinedVersion = `${versionRes.stdout}\n${versionRes.stderr}`.trim();
+      if (!isSupportedAgyCliVersion(combinedVersion)) {
+        return null;
+      }
+    }
+
+    const usageRes = await runAgyCliSubprocess(
+      exe,
+      ["usage", "--json"],
+      sanitizedEnv,
+      totalTimeoutMs,
+      AGY_CLI_MAX_OUTPUT_BYTES,
+    );
+    if (!usageRes || usageRes.code !== 0) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(usageRes.stdout) as RawLsQuotaSummaryLike;
+      return normalizeOfficialQuotaBuckets(parsed);
+    } catch {
+      return null;
+    }
+  } finally {
+    if (probeLockPath && probeToken) {
+      try {
+        const current = fs.readFileSync(probeLockPath, "utf8");
+        if (current.includes(probeToken)) {
+          fs.unlinkSync(probeLockPath);
+        }
+      } catch {
+        // Already removed or absent
+      }
+    }
   }
 }
 
@@ -1313,7 +1609,8 @@ export async function getUserStatusAndBlindIdentity(
   const fiveHourQuotaHints = extractFiveHourQuotaHintsFromUserStatus(raw);
   const storageInfo = readAppStorageAccountInfoSync(params?.lsOptions);
   const storageConfirmedFingerprint = storageInfo.localIdentityFingerprint;
-  const activeSurface: AppStorageSurface = storageInfo.activeSurface ?? "desktop";
+  const activeSurface: AppStorageSurface =
+    conn.source === "cli_daemon" ? "cli" : (storageInfo.activeSurface ?? "desktop");
 
   if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
     return {
@@ -1558,17 +1855,47 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
   conn?: LocalLsConnection | null;
   lsOptions?: LsClientOptions;
 }): Promise<SwarmTopologyAndActivitySnapshot> {
-  const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const brainDir = path.join(agyRoot, "brain");
-  const presenceDir = path.join(agyRoot, "presence");
-  const summariesDbPath = path.join(agyRoot, "conversation_summaries.db");
+  const resolvedConn =
+    params?.conn !== undefined
+      ? params.conn
+      : await discoverLocalLanguageServer(params?.lsOptions);
 
-  const summariesSnap = readConversationSummariesIndex(summariesDbPath);
-  const parentMap = new Map<string, string>(
-    summariesSnap.parentByConversationId,
-  );
-  const { discoveredChildIds: swarmChildIds, parentMtimeById } =
-    scanSwarmMembersJsonFiles(brainDir, parentMap);
+  const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
+  const rootsToInspect = [agyRoot];
+  if (resolvedConn?.source === "cli_daemon") {
+    for (const cliRoot of resolveAntigravityCliRootDirs(params?.lsOptions)) {
+      if (!rootsToInspect.includes(cliRoot)) {
+        rootsToInspect.push(cliRoot);
+      }
+    }
+  }
+
+  const parentMap = new Map<string, string>();
+  const swarmChildIds = new Set<string>();
+  const parentMtimeById = new Map<string, number>();
+  const notFullyIdleConversationIds = new Set<string>();
+
+  for (const rootDir of rootsToInspect) {
+    const summariesSnap = readConversationSummariesIndex(
+      path.join(rootDir, "conversation_summaries.db"),
+    );
+    for (const [childId, parentId] of summariesSnap.parentByConversationId.entries()) {
+      if (!parentMap.has(childId)) {
+        parentMap.set(childId, parentId);
+      }
+    }
+    for (const id of summariesSnap.notFullyIdleConversationIds) {
+      notFullyIdleConversationIds.add(id);
+    }
+    const scanned = scanSwarmMembersJsonFiles(path.join(rootDir, "brain"), parentMap);
+    for (const cid of scanned.discoveredChildIds) {
+      swarmChildIds.add(cid);
+    }
+    for (const [pid, mt] of scanned.parentMtimeById.entries()) {
+      const prev = parentMtimeById.get(pid) ?? 0;
+      if (mt > prev) parentMtimeById.set(pid, mt);
+    }
+  }
 
   const activeTopIds = new Set<string>();
   const activeChildIds = new Set<string>();
@@ -1577,11 +1904,6 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
 
   const isRunningState = (runState?: string) =>
     runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING";
-
-  const resolvedConn =
-    params?.conn !== undefined
-      ? params.conn
-      : await discoverLocalLanguageServer(params?.lsOptions);
 
   if (resolvedConn) {
     try {
@@ -1662,7 +1984,7 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
       // Point-check any explicit swarm worker / not_fully_idle child IDs not yet seen (most recent first!)
       const uncheckedCandidates = [
         ...swarmChildIds,
-        ...summariesSnap.notFullyIdleConversationIds,
+        ...notFullyIdleConversationIds,
       ]
         .filter((id) => !checkedIds.has(id))
         .sort((a, b) => {
@@ -1711,7 +2033,7 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
     }
   }
 
-  for (const notIdleId of summariesSnap.notFullyIdleConversationIds) {
+  for (const notIdleId of notFullyIdleConversationIds) {
     if (!checkedIds.has(notIdleId)) {
       if (parentMap.has(notIdleId)) {
         activeChildIds.add(notIdleId);
@@ -1722,13 +2044,17 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
   }
 
   const activePresenceLockFiles: string[] = [];
-  if (fs.existsSync(presenceDir)) {
+  const seenLockNames = new Set<string>();
+  for (const rootDir of rootsToInspect) {
+    const presenceDir = path.join(rootDir, "presence");
+    if (!fs.existsSync(presenceDir)) continue;
     try {
       for (const name of fs.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
           const fullLockPath = path.join(presenceDir, name);
           // Validate `.lock` PID liveness (zero-byte & PID-less lock files NEVER count as active!)
-          if (isPresenceLockAlive(fullLockPath, name)) {
+          if (isPresenceLockAlive(fullLockPath, name) && !seenLockNames.has(name)) {
+            seenLockNames.add(name);
             activePresenceLockFiles.push(name);
           }
         }

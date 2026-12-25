@@ -976,9 +976,11 @@ describe("packages/cf-hub v0.7.0 Hardening, Forensics, Pricing & Portability Sui
     const a1Json = (await a1.json()) as { nextAttestNonce: string };
     assert.ok(a1Json.nextAttestNonce);
 
-    // P0-5: Wrong attestReplyNonce -> downgraded to mismatch + attest.nonce_mismatch forensics event!
+    // P0-5 + Issue #5 Q3: Single isolated wrong attestReplyNonce with intact manifest/hooks logs
+    // `attest.nonce_mismatch` without falsely flipping device badge to `mismatch` ("插件文件被修改");
+    // 2nd consecutive wrong nonce escalates device to `mismatch`!
     h.advanceMs(60_000);
-    const a2 = await devAlice.signedFetch({
+    const a2a = await devAlice.signedFetch({
       method: "POST",
       path: "/api/v1/sync/pulse",
       body: {
@@ -994,6 +996,32 @@ describe("packages/cf-hub v0.7.0 Hardening, Forensics, Pricing & Portability Sui
           hooksConfigHash: hooksHash,
           hookSeq: 2,
           attestReplyNonce: "forged-wrong-nonce-123456",
+        },
+      },
+    });
+    assert.equal(a2a.status, 200);
+    const aDevRow1 = h.d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(devAlice.deviceId) as { integrity_status: string };
+    assert.equal(aDevRow1.integrity_status, "verified");
+
+    h.advanceMs(5_000);
+    const a2 = await devAlice.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 0,
+        quotaSample: null,
+        eventsBatch: [],
+        clientIntegrity: {
+          clientVersion: HUB_VERSION,
+          manifestHash: trustedHash,
+          hooksConfigHash: hooksHash,
+          hookSeq: 3,
+          attestReplyNonce: "forged-wrong-nonce-654321",
         },
       },
     });

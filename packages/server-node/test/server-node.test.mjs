@@ -43,14 +43,17 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
       adapter.close();
     }
 
-    // Persistent file-backed D1 adapter applies 0001..0006 once, and is idempotent on restart
+    // Persistent file-backed D1 adapter applies 0001..0009 once, and is idempotent on restart
     const tmpDir = mkdtempSync(join(tmpdir(), "agy-server-node-test-"));
     const dbPath = join(tmpDir, "hub.db");
     try {
       const d1First = await createD1SqliteAdapter({ dbPath });
-      assert.ok(d1First.appliedMigrations.length >= 6);
+      assert.ok(d1First.appliedMigrations.length >= 9);
       assert.ok(
         d1First.appliedMigrations.includes("0006_v7_hardening_forensics.sql"),
+      );
+      assert.ok(
+        d1First.appliedMigrations.includes("0009_forensics_watermark_dedup.sql"),
       );
       d1First.close();
 
@@ -62,6 +65,11 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
         )
         .first();
       assert.equal(row?.name, "forensics_events");
+      const swCols = (await d1Second.prepare("PRAGMA table_info(session_watermarks)").all()).results.map((c) => c.name);
+      assert.ok(swCols.includes("last_seen_tokens"), "0009 must add session_watermarks.last_seen_tokens");
+      const hwCols = (await d1Second.prepare("PRAGMA table_info(usage_bucket_high_water)").all()).results.map((c) => c.name);
+      assert.ok(hwCols.includes("last_seen_tokens"), "0009 must add usage_bucket_high_water.last_seen_tokens");
+      assert.ok(hwCols.includes("last_seen_cost_micro_usd"), "0009 must add usage_bucket_high_water.last_seen_cost_micro_usd");
       d1Second.close();
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });

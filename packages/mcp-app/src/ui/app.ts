@@ -4164,14 +4164,29 @@ class FamilyControlUiController {
     return t(this.locale, "vote_quorum_all");
   }
 
-  private localizeViolationKind(kind: PolicyViolationKind): string {
+  private localizeViolationKind(
+    kind: PolicyViolationKind,
+    detailCode?: string | null,
+  ): string {
     switch (kind) {
       case "restricted_usage_attempt":
         return t(this.locale, "violation_restricted_attempt");
       case "restricted_usage_recorded":
         return t(this.locale, "violation_restricted_recorded");
-      case "integrity_mismatch":
+      case "integrity_mismatch": {
+        const d = (detailCode ?? "").trim();
+        if (
+          d === "attest_nonce_mismatch" ||
+          d === "nonce_missing" ||
+          d === "nonce_wrong"
+        ) {
+          return t(this.locale, "violation_attest_nonce_mismatch");
+        }
+        if (d.startsWith("old_version:")) {
+          return t(this.locale, "violation_old_version");
+        }
         return t(this.locale, "violation_integrity_mismatch");
+      }
       case "state_tamper_detected":
         return t(this.locale, "violation_state_tamper");
       case "hook_bypass_suspect":
@@ -4848,6 +4863,18 @@ class FamilyControlUiController {
         "并发同步随机数不匹配（升级最新版可消除）",
         "Concurrent sync nonce mismatch (upgrade client)",
       ],
+      cost_floor_breach: [
+        "窗口累计成本估算回退（常见于价格表重算）",
+        "Window cost estimate decreased (often price repricing)",
+      ],
+      event_tokens_shrunk: [
+        "已上报事件 Token 缩减（疑似重放或会话回滚）",
+        "Reported event tokens decreased (possible rewind/amendment)",
+      ],
+      event_cost_shrunk: [
+        "已上报事件成本异常缩减",
+        "Reported event cost unexpectedly decreased",
+      ],
     };
     const hit = map[code];
     return hit ? hit[en ? 1 : 0] : "";
@@ -5432,7 +5459,7 @@ class FamilyControlUiController {
                        v.actorRole === "admin"
                          ? t(this.locale, "family_role_admin")
                          : t(this.locale, "family_role_member");
-                     const kindText = this.localizeViolationKind(v.violationKind);
+                     const kindText = this.localizeViolationKind(v.violationKind, v.detailCode);
                      const bucketText = v.bucketId
                        ? formatBucketLabel(v.bucketId, this.locale, true)
                        : "";

@@ -61,6 +61,7 @@ import {
 } from "./local-session-telemetry.ts";
 import {
   discoverLocalLanguageServer,
+  hasAliveDesktopHubFileSync,
   isRemoteHost,
   missingRemoteLsAuth,
   getUserStatusAndBlindIdentity,
@@ -69,7 +70,9 @@ import {
   readAppStorageAccountInfoSync,
   reconcileFiveHourQuotaWithUserStatus,
   resolveAntigravityAppStoragePath,
+  resolveAntigravityCliRootDirs,
   retrieveUserQuotaSummary,
+  type LocalLsConnection,
   type LsClientOptions,
 } from "./ls-client.ts";
 import {
@@ -574,8 +577,9 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
 const RESET_WINDOW_HYSTERESIS_MS = 5 * 60_000;
 const ATTEST_NONCE_FILENAME = "attest-nonce.json";
 const SYNC_PULSE_LOCK_FILENAME = ".sync-pulse.lock";
-const SYNC_PULSE_LOCK_STALE_MS = 15_000;
-const SYNC_PULSE_LOCK_MAX_WAIT_MS = 4_000;
+const SYNC_PULSE_LOCK_STALE_MS = 20_000;
+const SYNC_PULSE_LOCK_MAX_WAIT_MS = 10_000;
+const COALESCED_PULSE_RECENT_MS = 2_000;
 
 /** Module-level in-process pulse mutex keyed by canonical `pluginDataDir` so concurrent runtime instances never collide on attestation nonces. */
 const inProcessPulseLocks = new Map<string, Promise<void>>();
@@ -725,6 +729,7 @@ export class FamilyControlRuntime {
   private wsConnectedAccountBlindId: string | null = null;
   private wsGeneration: number | null = null;
   private identityFsWatcher: fs.FSWatcher | null = null;
+  private cliDaemonFsWatchers: fs.FSWatcher[] = [];
   private identityDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private identityPollTimer: ReturnType<typeof setTimeout> | null = null;
   private identityWatcherRunning = false;
@@ -754,38 +759,57 @@ export class FamilyControlRuntime {
     this.vault = options.vaultProvider ?? getDefaultVaultProvider();
   }
 
+  private readLatestAttestNonceMeta(
+    familyId: string | null,
+    deviceId: string,
+  ): { nonce: string; updatedAtMs: number; accountBlindId: string | null } | null {
+    if (!familyId) return null;
+    try {
+      const content = readBoundedUtf8FileSync(
+        this.attestNoncePath,
+        16 * 1024,
+        defaultFastStateRetryDelays(),
+      );
+      if (content === null) return null;
+      const parsed = JSON.parse(content) as {
+        familyId?: unknown;
+        deviceId?: unknown;
+        nonce?: unknown;
+        updatedAtMs?: unknown;
+        accountBlindId?: unknown;
+      } | null;
+      if (
+        parsed &&
+        parsed.familyId === familyId &&
+        parsed.deviceId === deviceId &&
+        typeof parsed.nonce === "string" &&
+        parsed.nonce.length > 0 &&
+        parsed.nonce.length <= 128
+      ) {
+        return {
+          nonce: parsed.nonce,
+          updatedAtMs:
+            typeof parsed.updatedAtMs === "number" && Number.isFinite(parsed.updatedAtMs)
+              ? Math.trunc(parsed.updatedAtMs)
+              : 0,
+          accountBlindId:
+            typeof parsed.accountBlindId === "string" ? parsed.accountBlindId : null,
+        };
+      }
+    } catch {
+      // Fall through
+    }
+    return null;
+  }
+
   private readLatestAttestNonce(
     familyId: string | null,
     deviceId: string,
     fallbackNonce: string | null,
   ): string | null {
-    if (familyId) {
-      try {
-        const content = readBoundedUtf8FileSync(
-          this.attestNoncePath,
-          16 * 1024,
-          defaultFastStateRetryDelays(),
-        );
-        if (content !== null) {
-          const parsed = JSON.parse(content) as {
-            familyId?: unknown;
-            deviceId?: unknown;
-            nonce?: unknown;
-          } | null;
-          if (
-            parsed &&
-            parsed.familyId === familyId &&
-            parsed.deviceId === deviceId &&
-            typeof parsed.nonce === "string" &&
-            parsed.nonce.length > 0 &&
-            parsed.nonce.length <= 128
-          ) {
-            return parsed.nonce;
-          }
-        }
-      } catch {
-        // Fall through to stored snapshot fallback
-      }
+    const meta = this.readLatestAttestNonceMeta(familyId, deviceId);
+    if (meta) {
+      return meta.nonce;
     }
     const storedNonce = this.readStoredSnapshot()?.nextAttestNonce;
     if (typeof storedNonce === "string" && storedNonce.length > 0 && storedNonce.length <= 128) {
@@ -798,6 +822,7 @@ export class FamilyControlRuntime {
     familyId: string | null,
     deviceId: string,
     nonce: string | null,
+    accountBlindId?: string | null,
   ): void {
     if (!familyId) return;
     try {
@@ -813,6 +838,7 @@ export class FamilyControlRuntime {
           familyId,
           deviceId,
           nonce,
+          ...(accountBlindId ? { accountBlindId } : {}),
           updatedAtMs: Date.now(),
         }),
       );
@@ -835,7 +861,9 @@ export class FamilyControlRuntime {
    * Serializes `/api/v1/sync/pulse` both in-process AND across processes (MCP + Sidecar + Hook)
    * so overlapping pulses never race on `attestReplyNonce` (`nonce_missing` / `nonce_wrong`).
    */
-  private async withSerializedSyncPulse<T>(fn: () => Promise<T>): Promise<T> {
+  private async withSerializedSyncPulse<T>(
+    fn: (lockInfo: { readonly waitedOnPeer: boolean; readonly fileLockAcquired: boolean }) => Promise<T>,
+  ): Promise<T> {
     const dirKey = path.resolve(this.pluginDataDir).toLowerCase();
     const prevChain = inProcessPulseLocks.get(dirKey) ?? Promise.resolve();
     let releaseInProcess!: () => void;
@@ -851,6 +879,7 @@ export class FamilyControlRuntime {
     const token = `${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}`;
     const deadlineMs = Date.now() + SYNC_PULSE_LOCK_MAX_WAIT_MS;
     let fileLockAcquired = false;
+    let waitedCrossProcess = false;
 
     const tryCreateLock = (): boolean => {
       try {
@@ -880,7 +909,8 @@ export class FamilyControlRuntime {
         fileLockAcquired = true;
         break;
       }
-      // Reclaim stale lock (>15s or dead PID)
+      waitedCrossProcess = true;
+      // Reclaim stale lock (>20s or dead PID)
       let stale = false;
       try {
         const raw = fs.readFileSync(lockPath, "utf8");
@@ -917,8 +947,9 @@ export class FamilyControlRuntime {
       await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 35)));
     }
 
+    const waitedOnPeer = waitedCrossProcess || !fileLockAcquired;
     try {
-      return await fn();
+      return await fn({ waitedOnPeer, fileLockAcquired });
     } finally {
       if (fileLockAcquired) {
         try {
@@ -966,15 +997,110 @@ export class FamilyControlRuntime {
     }
   }
 
-  // Headless sessions have no app_storage.json. Always obtain a fresh authenticated
-  // login before a signed operation. A previous snapshot alone cannot confirm it.
-  private async remoteFingerprint(): Promise<string | null> {
-    const lsOptions = this.getLsOptions();
-    if (!isRemoteHost(lsOptions)) return null;
+  private isExplicitCliEnv(lsOptions: LsClientOptions): boolean {
+    const env = lsOptions.env ?? process.env;
+    const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+    return explicit === "cli" || env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1";
+  }
+
+  /**
+   * Resolves a live LS connection once and classifies whether it acts as an authoritative
+   * standalone session (`cli_daemon`, headless/CLI-env `env`, or `remote`) without requiring
+   * Desktop `app_storage.json`. Preserves Desktop `hub_*.json` precedence & conflict checks!
+   */
+  private async resolveLiveIdentitySession(
+    lsOptions: LsClientOptions = this.getLsOptions(),
+    preReadDesktopFp?: string | null,
+  ): Promise<{
+    readonly conn: LocalLsConnection | null;
+    readonly standaloneKind: "cli_daemon" | "env_headless" | "remote" | null;
+    readonly fingerprint: string | null;
+    readonly mtimeMs: number | null;
+  }> {
+    const desktopFp =
+      preReadDesktopFp !== undefined
+        ? preReadDesktopFp
+        : readAppStorageAccountInfoSync(lsOptions).localIdentityFingerprint;
     const conn = await discoverLocalLanguageServer(lsOptions);
-    if (!conn) return null;
-    const status = await getUserStatusAndBlindIdentity(conn, {lsOptions}).catch(() => null);
-    return status?.signedIn ? status.localIdentityFingerprint : null;
+    const remoteHost = !desktopFp && isRemoteHost(lsOptions);
+
+    if (!conn) {
+      return {
+        conn: null,
+        standaloneKind: remoteHost ? "remote" : null,
+        fingerprint: null,
+        mtimeMs: null,
+      };
+    }
+
+    const isCliDaemon =
+      conn.source === "cli_daemon" && !hasAliveDesktopHubFileSync(lsOptions);
+    const isHeadlessEnv =
+      conn.source === "env" &&
+      !remoteHost &&
+      (!desktopFp || (this.isExplicitCliEnv(lsOptions) && !hasAliveDesktopHubFileSync(lsOptions)));
+
+    const standaloneKind: "cli_daemon" | "env_headless" | "remote" | null = isCliDaemon
+      ? "cli_daemon"
+      : isHeadlessEnv
+        ? "env_headless"
+        : remoteHost
+          ? "remote"
+          : null;
+
+    if (!standaloneKind) {
+      return {
+        conn,
+        standaloneKind: null,
+        fingerprint: desktopFp,
+        mtimeMs: null,
+      };
+    }
+
+    const status = await getUserStatusAndBlindIdentity(conn, { lsOptions }).catch(() => null);
+    if (!status) {
+      return {
+        conn,
+        standaloneKind,
+        fingerprint: null,
+        mtimeMs: isCliDaemon ? (conn.sourceMtimeMs ?? null) : null,
+      };
+    }
+    return {
+      conn,
+      standaloneKind,
+      fingerprint: status.signedIn ? status.localIdentityFingerprint : null,
+      mtimeMs: isCliDaemon ? (conn.sourceMtimeMs ?? null) : null,
+    };
+  }
+
+  /**
+   * Direct mid-refresh TOCTOU verification on an already-discovered standalone LS connection
+   * (avoids re-scanning Desktop `hub_*.json` directories 3-4x per sync pulse).
+   */
+  private async verifyStandaloneSessionStillMatches(params: {
+    conn: LocalLsConnection | null;
+    standaloneKind: "cli_daemon" | "env_headless" | "remote" | null;
+    expectedFingerprint: string | null;
+    lsOptions: LsClientOptions;
+  }): Promise<boolean> {
+    const { conn, standaloneKind, expectedFingerprint, lsOptions } = params;
+    if (!standaloneKind || !expectedFingerprint) {
+      return true;
+    }
+    if (!conn) {
+      return false;
+    }
+    if (standaloneKind === "cli_daemon") {
+      if (conn.pid !== null && !isProcessAliveRuntime(conn.pid)) {
+        return false;
+      }
+      if (hasAliveDesktopHubFileSync(lsOptions)) {
+        return false;
+      }
+    }
+    const status = await getUserStatusAndBlindIdentity(conn, { lsOptions }).catch(() => null);
+    return Boolean(status?.signedIn && status.localIdentityFingerprint === expectedFingerprint);
   }
 
   private getLsOptions(): LsClientOptions {
@@ -1401,8 +1527,7 @@ export class FamilyControlRuntime {
       }
     }
 
-    const remoteFp = snapshot && !readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint
-      ? await this.remoteFingerprint() : null;
+    const liveSession = snapshot ? await this.resolveLiveIdentitySession(this.getLsOptions()) : null;
     const isCurrent = () => {
       if (!snapshot) return true;
       const binding = this.loadOrCreateConfig();
@@ -1411,7 +1536,9 @@ export class FamilyControlRuntime {
           (snapshot.mode !== "authorized_family" && snapshot.mode !== "restricted_family")) return false;
       if (!snapshot.identityGeneration || !this.getStateDb().identityIsCurrent(snapshot.identityGeneration)) return false;
       if (!snapshot.sealMac || !verifyStateSealMac(mat!.kSeal,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac)) return false;
-      const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint ?? remoteFp;
+      const fp = liveSession?.standaloneKind
+        ? liveSession.fingerprint
+        : readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
       if (!fp || fp !== snapshot.confirmedAccountFingerprint) return false;
       const active = this.readActiveIdentitySnapshot();
       return Boolean(active?.sealMac && active.localFingerprint === fp &&
@@ -1659,6 +1786,29 @@ export class FamilyControlRuntime {
       this.identityFsWatcher = null;
     }
 
+    for (const cliRoot of resolveAntigravityCliRootDirs(lsOpts)) {
+      const cliDaemonDir = path.join(cliRoot, "daemon");
+      try {
+        if (fs.existsSync(cliDaemonDir)) {
+          const w = fs.watch(
+            cliDaemonDir,
+            { persistent: false },
+            (_eventType, filename) => {
+              if (!filename || String(filename).toLowerCase() === "cli-server.json") {
+                scheduleDebouncedProbe();
+              }
+            },
+          );
+          w.on("error", () => {
+            // Non-fatal CLI daemon watcher error
+          });
+          this.cliDaemonFsWatchers.push(w);
+        }
+      } catch {
+        // Ignore absent or unwritable CLI daemon dir
+      }
+    }
+
     // Pure event-driven (`fs.watch` + on-demand): NEVER run continuous 2s/5s background LS polling loops.
     void this.probeIdentityChangeNow("watcher_init", opts?.onIdentityChanged).catch(
       () => {},
@@ -1683,6 +1833,14 @@ export class FamilyControlRuntime {
       }
       this.identityFsWatcher = null;
     }
+    for (const w of this.cliDaemonFsWatchers) {
+      try {
+        w.close();
+      } catch {
+        // Ignore
+      }
+    }
+    this.cliDaemonFsWatchers = [];
   }
 
   /**
@@ -1815,9 +1973,11 @@ export class FamilyControlRuntime {
       config = this.loadOrCreateConfig();
     }
     const desktopFp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
-    const remoteHost = !desktopFp && isRemoteHost(lsOpts);
-    const remoteFp = remoteHost ? await this.remoteFingerprint() : null;
-    const fp = desktopFp ?? remoteFp;
+    const liveSession = await this.resolveLiveIdentitySession(lsOpts, desktopFp);
+    const standaloneKind = liveSession.standaloneKind;
+    const isStandaloneSession = standaloneKind !== null;
+    const remoteHost = standaloneKind === "remote";
+    const fp = isStandaloneSession ? liveSession.fingerprint : desktopFp;
     const route = fp && config.familyLinks?.find(link => link.accounts.some(a => a.fingerprint === fp));
     if (route && route.familyId !== config.familyId && this.validLinks(config) && !opts?.enrollmentAtMs) {
       this.stopRealtimeWs();
@@ -1889,7 +2049,9 @@ export class FamilyControlRuntime {
     }
 
     const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
-    const storedFp = appStorageInfo.localIdentityFingerprint ?? remoteFp;
+    const storedFp = isStandaloneSession
+      ? liveSession.fingerprint
+      : appStorageInfo.localIdentityFingerprint;
     if (fp !== storedFp || this.loadOrCreateConfig().deviceId !== config.deviceId) return this.getSnapshot();
     const binding = config;
     let identityGeneration = stateDb.claimIdentity(JSON.stringify([
@@ -1900,7 +2062,15 @@ export class FamilyControlRuntime {
       const active = this.loadOrCreateConfig();
       return active.deviceId === binding.deviceId && active.familyId === binding.familyId && active.hubApiBaseUrl === binding.hubApiBaseUrl;
     };
-    const boundaryMs = Math.min(nowMs, appStorageInfo.mtimeMs || nowMs);
+    const effectiveIdentityMtimeMs =
+      standaloneKind === "cli_daemon" ? liveSession.mtimeMs : appStorageInfo.mtimeMs;
+    const combinedActiveMtimeMs =
+      Math.max(
+        appStorageInfo.mtimeMs ?? 0,
+        appStorageInfo.ideMtimeMs ?? 0,
+        effectiveIdentityMtimeMs ?? 0,
+      ) || null;
+    const boundaryMs = Math.min(nowMs, effectiveIdentityMtimeMs || nowMs);
     const previousFp = prevSnapshot.confirmedAccountFingerprint ?? this.readActiveIdentitySnapshot()?.localFingerprint;
     const invalidate = () => stateDb.withCurrentIdentity(identityGeneration, () => {
       this.stopRealtimeWs();
@@ -1915,12 +2085,13 @@ export class FamilyControlRuntime {
       prevSnapshot = this.saveSnapshot({ ...createInitialQuotaSnapshot(config),
         pendingSwitch: true, identityGeneration, confirmedAccountFingerprint: storedFp });
       this.writeActiveIdentityAtomic({localFingerprint:storedFp, accountBlindId:null,
-        detectedAtMs:nowMs, appStorageMtimeMs:appStorageInfo.mtimeMs, mode:prevSnapshot.mode});
+        detectedAtMs:nowMs, appStorageMtimeMs:combinedActiveMtimeMs, mode:prevSnapshot.mode});
     });
     let changed = Boolean((previousFp && previousFp !== storedFp) ||
       (prevSnapshot.identityGeneration && prevSnapshot.identityGeneration !== identityGeneration));
     if (changed) invalidate();
-    const conn = await discoverLocalLanguageServer(lsOpts);
+    // Reuse the single initial LS discovery result instead of re-scanning hub_*.json directories.
+    const conn = liveSession.conn;
     const lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let localProfileEmail: string | null = null;
     let localProfileDisplayName: string | null = null;
@@ -1943,8 +2114,14 @@ export class FamilyControlRuntime {
     const storageUnverified = !storedFp;
     const confirmedFingerprint = storedFp;
     const blind = userStatus?.accountBlindId?.toLowerCase() ?? null;
-    const conflict = Boolean(userStatus?.signedIn && (storedFp !== localIdentityFp ||
-      userStatus.storageConfirmedFingerprint !== desktopFp));
+    const conflict = isStandaloneSession
+      ? Boolean(userStatus?.signedIn && storedFp !== localIdentityFp)
+      : conn?.source === "cli_daemon" ||
+        Boolean(
+          userStatus?.signedIn &&
+            (storedFp !== localIdentityFp ||
+              userStatus.storageConfirmedFingerprint !== desktopFp),
+        );
     if (!changed && ((blind && prevSnapshot.activeAccountBlindId && blind !== prevSnapshot.activeAccountBlindId) ||
         (userStatus && !userStatus.signedIn && prevSnapshot.activeAccountBlindId) || conflict)) {
       // LS can sign out or disagree before the storage fingerprint changes.
@@ -2049,12 +2226,12 @@ export class FamilyControlRuntime {
         familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
           isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
         familyConfirmed ? opts?.enrollmentAtMs ?? nowMs : changed ? boundaryMs : nowMs,
-        appStorageInfo.mtimeMs ?? null,
+        effectiveIdentityMtimeMs ?? null,
       );
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
         mode, detectedAtMs: nowMs,
-        appStorageMtimeMs: Math.max(appStorageInfo.mtimeMs ?? 0, appStorageInfo.ideMtimeMs ?? 0) || null,
+        appStorageMtimeMs: combinedActiveMtimeMs,
       });
       if (opts?.identityOnly || mode !== prevSnapshot.mode || pendingSwitch || changed ||
           prevSnapshot.pendingSwitch || !prevSnapshot.identityGeneration) {
@@ -2067,6 +2244,7 @@ export class FamilyControlRuntime {
     let buckets = prevSnapshot.buckets.map(b=>({...b, likelyReset:b.resetAtMs !== null && b.resetAtMs <= nowMs}));
     const credits = userStatus?.credits ?? null;
     let sampled = false;
+    let verifiedLsSampled = false;
     let quotaSource = prevSnapshot.quotaSource;
     let quotaError: QuotaStateSnapshot["quotaError"] = !userStatus ? "ls_unavailable" :
       !userStatus.signedIn ? "signed_out" : conflict ? "identity_pending" : "quota_unavailable";
@@ -2079,12 +2257,16 @@ export class FamilyControlRuntime {
           nowMs,
         );
         sampled = true;
-        quotaSource = "desktop";
+        verifiedLsSampled = true;
+        quotaSource =
+          conn.source === "cli_daemon" || standaloneKind === "env_headless"
+            ? "cli"
+            : "desktop";
         quotaError = undefined;
       }
     } else if (!conn && !isEnrolled && !storedFp && !remoteHost) {
       // CLI and desktop can have different logins. Never mix them or upload CLI results.
-      const cli = await probeQuotaViaAgyCli(lsOpts);
+      const cli = await probeQuotaViaAgyCli({ ...lsOpts, pluginDataDir: this.pluginDataDir });
       if (cli?.length) {
         buckets = cli;
         sampled = true;
@@ -2094,7 +2276,17 @@ export class FamilyControlRuntime {
     }
     if (!current()) return this.getSnapshot();
 
-    if (remoteFp && familyConfirmed && await this.remoteFingerprint() !== remoteFp) {
+    if (
+      isStandaloneSession &&
+      liveSession.fingerprint &&
+      familyConfirmed &&
+      !(await this.verifyStandaloneSessionStillMatches({
+        conn,
+        standaloneKind,
+        expectedFingerprint: liveSession.fingerprint,
+        lsOptions: lsOpts,
+      }))
+    ) {
       if (current()) {
         identityGeneration = stateDb.invalidateIdentity(identityGeneration);
         invalidate();
@@ -2310,7 +2502,7 @@ export class FamilyControlRuntime {
     let spikeAlert: SpikeAlertState | null = null;
     const sampledAtMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
 
-    if (sampled && quotaSource === "desktop" && !pendingSwitch && localIdentityFp && buckets.length > 0) {
+    if (verifiedLsSampled && !pendingSwitch && localIdentityFp && buckets.length > 0) {
       for (const b of buckets) {
         if (isFlowBucket(b.bucketId)) continue;
         // Versioned composite keys leave legacy, unscoped rows unattributed.
@@ -2659,7 +2851,16 @@ export class FamilyControlRuntime {
           }
         }
 
-        if (remoteFp && await this.remoteFingerprint() !== remoteFp) {
+        if (
+          isStandaloneSession &&
+          liveSession.fingerprint &&
+          !(await this.verifyStandaloneSessionStillMatches({
+            conn,
+            standaloneKind,
+            expectedFingerprint: liveSession.fingerprint,
+            lsOptions: lsOpts,
+          }))
+        ) {
           if (current()) {
             identityGeneration = stateDb.invalidateIdentity(identityGeneration);
             invalidate();
@@ -2683,12 +2884,50 @@ export class FamilyControlRuntime {
           config.knownPolicyRevision,
           prevSnapshot.confirmedPolicyRevision ?? 0,
         );
-        const pulseOut = await this.withSerializedSyncPulse(async () => {
-          const freshNonce = this.readLatestAttestNonce(
+        const targetBlindId = activeAccountBlindId;
+        const pulseAttempt = await this.withSerializedSyncPulse(async ({ waitedOnPeer }) => {
+          const latestNonceMeta = this.readLatestAttestNonceMeta(
             config.familyId,
             config.deviceId,
-            prevSnapshot.nextAttestNonce ?? null,
           );
+          if (
+            waitedOnPeer &&
+            !opts?.dryRunSync &&
+            wireLeaseAction.op === "none" &&
+            calibrationSamples.length === 0 &&
+            stateDb.countPendingOutboundEvents(targetBlindId) === 0
+          ) {
+            const latestSnap = this.readStoredSnapshot();
+            const recentPeerAtMs = Math.max(
+              latestNonceMeta?.updatedAtMs ?? 0,
+              latestSnap?.syncHealth?.lastSuccessAtMs ?? 0,
+            );
+            const nonceMatchesAccount =
+              !latestNonceMeta?.accountBlindId ||
+              latestNonceMeta.accountBlindId === targetBlindId;
+            if (
+              recentPeerAtMs > 0 &&
+              Date.now() - recentPeerAtMs < COALESCED_PULSE_RECENT_MS &&
+              nonceMatchesAccount &&
+              latestSnap &&
+              latestSnap.mode === mode &&
+              latestSnap.activeAccountBlindId === targetBlindId
+            ) {
+              return {
+                coalesced: true as const,
+                latestSnap,
+                latestNonce: latestNonceMeta?.nonce ?? latestSnap.nextAttestNonce ?? null,
+                recentPeerAtMs,
+              };
+            }
+          }
+          const freshNonce =
+            latestNonceMeta?.nonce ??
+            this.readLatestAttestNonce(
+              config.familyId,
+              config.deviceId,
+              prevSnapshot.nextAttestNonce ?? null,
+            );
           let pulseClientIntegrity = clientIntegrityPayload;
           if (freshNonce) {
             pulseClientIntegrity = pulseClientIntegrity
@@ -2704,7 +2943,7 @@ export class FamilyControlRuntime {
                   attestReplyNonce: freshNonce,
                 };
           }
-          return sendStatelessSyncPulse({
+          const res = await sendStatelessSyncPulse({
             ctx: { ...cryptoMat.syncCtx!, isCurrent: current },
             mode,
             activeAccountBlindId,
@@ -2730,19 +2969,61 @@ export class FamilyControlRuntime {
             ...(syncCoveragePayload ? { syncCoverage: syncCoveragePayload } : {}),
             onAttestNonceUpdated: (updatedNonce) => {
               nextAttestNonce = updatedNonce;
-              this.writeLatestAttestNonce(config.familyId, config.deviceId, updatedNonce);
+              this.writeLatestAttestNonce(
+                config.familyId,
+                config.deviceId,
+                updatedNonce,
+                activeAccountBlindId,
+              );
             },
             stateDb,
             dryRun: opts?.dryRunSync,
             nowMs,
           });
+          return { coalesced: false as const, pulseOut: res };
         });
 
         if (!current()) return this.getSnapshot();
         // Re-read config in case `onClockOffsetUpdated` updated clockOffsetMs
         config = this.loadOrCreateConfig();
 
-        if (pulseOut.response) {
+        const pulseOut = pulseAttempt.coalesced ? null : pulseAttempt.pulseOut;
+        if (pulseAttempt.coalesced) {
+          const peerSnap = pulseAttempt.latestSnap;
+          nextAttestNonce = pulseAttempt.latestNonce;
+          if (peerSnap.updatedAtMs >= prevSnapshot.updatedAtMs) {
+            myBucketBudgets = peerSnap.myBucketBudgets;
+            lockedBuckets = [...(peerSnap.lockedBuckets ?? [])];
+            peerActiveLeases = peerSnap.peerActiveLeases;
+            reconciliation = peerSnap.reconciliation ?? reconciliation;
+            pendingGrants = peerSnap.pendingGrants ?? pendingGrants;
+            slotQueue = peerSnap.slotQueue ?? slotQueue;
+            unreadChatCount = peerSnap.unreadChatCount ?? unreadChatCount;
+            poolVerification = peerSnap.poolVerification ?? poolVerification;
+            pendingRefreshJob = peerSnap.pendingRefreshJob ?? pendingRefreshJob;
+            rosterRevision = peerSnap.rosterRevision ?? rosterRevision;
+            unmonitoredAnalysis = peerSnap.unmonitoredAnalysis ?? unmonitoredAnalysis;
+            recentViolations = peerSnap.recentViolations ?? recentViolations;
+            confirmedPolicyRevision = peerSnap.confirmedPolicyRevision ?? confirmedPolicyRevision;
+            if (peerSnap.confirmedMemberUsage) {
+              confirmedMemberUsage = peerSnap.confirmedMemberUsage;
+            }
+          }
+          syncHealth = {
+            ...(peerSnap.syncHealth ?? syncHealth),
+            lastSuccessAtMs: Math.max(
+              peerSnap.syncHealth?.lastSuccessAtMs ?? 0,
+              pulseAttempt.recentPeerAtMs,
+            ),
+            lastAttemptAtMs: nowMs,
+            lastErrorCode: null,
+            pendingQueueCount: stateDb.countPendingOutboundEvents(activeAccountBlindId),
+            deadLetterCount: stateDb.countDeadLetterOutboundEvents(activeAccountBlindId),
+            consecutiveFailures: 0,
+            clockOffsetMs: config.clockOffsetMs,
+            proxyActive: Boolean(config.proxyUrl),
+          };
+        } else if (pulseOut && pulseOut.response) {
           syncHealth = {
             lastSuccessAtMs: nowMs,
             lastAttemptAtMs: nowMs,
@@ -2815,7 +3096,7 @@ export class FamilyControlRuntime {
             } else {
               myBucketBudgets = incomingBudgets;
             }
-            if (sampled && quotaSource === "desktop" && mode === "authorized_family") {
+            if (verifiedLsSampled && mode === "authorized_family") {
               const incomingIds = new Set(incomingBudgets.map((mb) => mb.bucketId));
               const stillConfirmed = confirmedMemberUsage.filter(
                 (row) =>
@@ -2849,7 +3130,12 @@ export class FamilyControlRuntime {
             }
             if (pulseOut.response.nextAttestNonce !== undefined) {
               nextAttestNonce = pulseOut.response.nextAttestNonce;
-              this.writeLatestAttestNonce(config.familyId, config.deviceId, nextAttestNonce);
+              this.writeLatestAttestNonce(
+                config.familyId,
+                config.deviceId,
+                nextAttestNonce,
+                activeAccountBlindId,
+              );
             }
             if (Array.isArray(pulseOut.response.poolVerification)) {
               poolVerification = pulseOut.response.poolVerification;
@@ -3258,8 +3544,7 @@ export class FamilyControlRuntime {
         accountBlindId: result.activeAccountBlindId,
         mode: result.mode,
         detectedAtMs: nowMs,
-        appStorageMtimeMs:
-          Math.max(appStorageInfo.mtimeMs ?? 0, appStorageInfo.ideMtimeMs ?? 0) || null,
+        appStorageMtimeMs: combinedActiveMtimeMs,
       });
       return result;
     });
@@ -3418,7 +3703,10 @@ export class FamilyControlRuntime {
       throw new Error("LAN dashboard origin mismatch");
     }
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
-    const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+    const initialSession = await this.resolveLiveIdentitySession(this.getLsOptions());
+    const fp = initialSession.standaloneKind
+      ? initialSession.fingerprint
+      : readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
     if (!input.dryRun && config.familyId === familyId && config.hubApiBaseUrl &&
         new URL(config.hubApiBaseUrl).origin !== new URL(endpointUrl).origin)
       throw Error("This family is already bound to another endpoint.");
@@ -3472,8 +3760,11 @@ export class FamilyControlRuntime {
 
       if (extra) {
         const latest = this.loadOrCreateConfig();
-        if (latest.deviceId !== config.deviceId || !this.validLinks(latest) ||
-            fp !== readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint)
+        const latestSession = await this.resolveLiveIdentitySession(this.getLsOptions());
+        const latestFp = latestSession.standaloneKind
+          ? latestSession.fingerprint
+          : readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+        if (latest.deviceId !== config.deviceId || !this.validLinks(latest) || fp !== latestFp)
           throw Error("Account changed during enrollment");
         const next: FamilyLink = {familyId,deviceId,hubApiBaseUrl:endpointUrl,
           dashboardBaseUrl: lanHttpOrigin ?? normalizedDashboardUrl ?? null,accounts:[]};
@@ -4191,8 +4482,11 @@ export class FamilyControlRuntime {
     if (!config.familyLinks?.length || !fp || snapshot.pendingSwitch || snapshot.mode === "signed_out" ||
         !key || !snapshot.sealMac || !verifyStateSealMac(key,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac) ||
         !this.validLinks(config)) return [];
+    const liveSession = await this.resolveLiveIdentitySession(this.getLsOptions());
     const current = () => this.getStateDb().identityIsCurrent(snapshot.identityGeneration ?? 0) &&
-      readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint === fp &&
+      (liveSession.standaloneKind
+        ? liveSession.fingerprint
+        : readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint) === fp &&
       this.loadOrCreateConfig().deviceId === config.deviceId;
     if (!current()) return [];
     const links = config.familyLinks.filter(l =>

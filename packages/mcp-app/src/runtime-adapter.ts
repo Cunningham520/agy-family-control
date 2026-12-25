@@ -2705,7 +2705,8 @@ export async function buildUiAppViewState(params: {
     localTelemetry,
     switchIntent: switchIntent && accountProfiles?.profiles.some(p => p.profileKey === switchIntent?.target) ? switchIntent : null,
     accountProfiles: accountProfiles && (snapshot.mode === "signed_out" || snapshot.pendingSwitch ||
-      snapshot.quotaError === "signed_out" || snapshot.quotaSource === "cli" ||
+      snapshot.quotaError === "signed_out" ||
+      (!snapshot.confirmedAccountFingerprint && snapshot.quotaSource === "cli") ||
       (snapshot.identityGeneration && !snapshot.quotaUpdatedAtMs && !snapshot.quotaError))
       ? {...accountProfiles, activeProfileKey:null} : accountProfiles,
     switchSafety,

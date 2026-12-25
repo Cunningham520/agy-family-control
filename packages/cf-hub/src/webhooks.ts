@@ -551,16 +551,28 @@ function summarizeZeroPiiEventLines(
           `Console: ${dashboardUrl}`,
         ].filter(Boolean),
       };
-    case "integrity_alert":
+    case "integrity_alert": {
+      const isNonceOnly =
+        event.detailCode === "attest_nonce_mismatch" ||
+        event.detailCode === "nonce_missing" ||
+        event.detailCode === "nonce_wrong";
       return {
-        title: "Plugin Integrity / Anti-Tamper Alert",
+        title: isNonceOnly
+          ? event.severity === "critical"
+            ? "Repeated Sync Nonce Verification Failure"
+            : "Sync Nonce Verification Warning"
+          : "Plugin Integrity / Anti-Tamper Alert",
         lines: [
           event.actorRole ? `Actor Role: ${event.actorRole}` : "",
           event.violationKind ? `Signal: ${event.violationKind}` : "",
           event.detailCode ? `Code: ${event.detailCode}` : "",
+          isNonceOnly
+            ? "Note: Sync attestation nonce mismatch (plugin files verified intact unless hash mismatch is also reported)."
+            : "",
           `Console: ${dashboardUrl}`,
         ].filter(Boolean),
       };
+    }
     case "test_ping":
     default:
       return {
