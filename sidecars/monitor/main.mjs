@@ -152,7 +152,7 @@ export function resolveCanonicalStateDir(env = process.env, platform = process.p
 }
 
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 /**
  * Resolves `${PLUGIN_DATA}` directory path safely without hardcoding usernames, matching

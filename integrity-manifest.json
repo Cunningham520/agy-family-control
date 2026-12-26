@@ -1,20 +1,20 @@
 {
   "version": "0.8.9",
-  "generatedAtMs": 1798266625042,
+  "generatedAtMs": 1798270456341,
   "files": {
     "plugin.json": "087c50b4df51d9802ff711a69b70089b36f02236bb8ca5ce6cbf11bb866e74b8",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
-    "dist/hooks/hook-runner.mjs": "ff216798cb2058386f096020208aaaab24fdf5fb253eeebb27104f05cdd4ef6f",
-    "dist/hooks/sync-detached.mjs": "0110c43728e78e36874ed7dee695c9faa4b1d1ad64ae0605b8708e571d0fdea7",
-    "dist/mcp-app/server.mjs": "6a67a2fff38debb3f44c4d9602510531c0ad1cc2d628127cddc9e552f02bbeab",
+    "dist/hooks/hook-runner.mjs": "654b7f4d97b20f272ff1bdc84e6e0998e7b107ba0d3bf33e7f9aaf20ac908c5b",
+    "dist/hooks/sync-detached.mjs": "d885161ae78497869efdeb2d724333010bfb879719801ae51be337be8c9e3b03",
+    "dist/mcp-app/server.mjs": "891020dd765db3ff67566e4c3aabf44a4f6d8c1a81588cecc51079acd084541a",
     "dist/mcp-app/app.html": "5eca94de24ace276e06a167cf9d5ff64b75d463ed471a1a9bb75c16fa98d3a0b",
-    "sidecars/monitor/main.mjs": "af115b5f01b530d3bff53b27d3cad11a8f704bd26fccc599b1bd79aa4010e932",
+    "sidecars/monitor/main.mjs": "16938d11509e50822333f8b69b8de4083b61416a94765fcee18e9a20717e49d8",
     "sidecars/monitor/composer-hud-bridge.mjs": "bf6d4dccc3287c2d4f67c204adfb8729d1fbaae3b072ee5f3896f3db5e16f44a",
     "sidecars/monitor/composer-hud-client.js": "297f27f014e3782eb2aecef076f830853b8326018b7993c1be2f5f9fc59b9ff6",
     "sidecars/monitor/win32-toast.mjs": "e183377ee2430dc0ede0599cc71e8df11db8e08412faa95501c42f719fb4f79c",
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
     "sidecars/monitor/sidecar.json": "fb7e9a9012016de62bf6646e8093b776445219b00ef9b3aacee1479d849ba695"
   },
-  "clientBuildHash": "2501b6b9c69a52a21fb0691de4b64eeed19ce3d526d7746ed3cb814f83b54171"
+  "clientBuildHash": "95bb471e0e4c3892958ea99e4e3e48c2d26b3c8a70c174ca47d6632c901616ba"
 }

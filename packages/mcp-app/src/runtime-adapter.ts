@@ -149,7 +149,7 @@ const DEFAULT_LIFECYCLE_PREFS: LocalLifecycleReminderPrefs = {
 };
 
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 export function resolveRuntimeDirectories(
   opts?: Pick<RuntimeAdapterOptions, "pluginDataDir" | "localAppDataDir">,

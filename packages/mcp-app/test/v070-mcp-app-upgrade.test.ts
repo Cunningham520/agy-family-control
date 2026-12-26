@@ -553,6 +553,20 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
         ),
       },
     );
+    const orcaWinSessionDirs = resolveRuntimeDirectories(
+      { localAppDataDir },
+      {
+        LOCALAPPDATA: localAppDataDir,
+        PLUGIN_DATA: path.join(
+          fakeHome,
+          ".gemini",
+          "sessions",
+          "abcdef0123456789".repeat(2),
+          "plugin_data",
+          "agy-family-control",
+        ),
+      },
+    );
     const remoteDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
@@ -569,6 +583,7 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     assert.equal(desktopDirs.pluginDataDir, cliDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, t3AcpDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, orcaSessionDirs.pluginDataDir);
+    assert.equal(desktopDirs.pluginDataDir, orcaWinSessionDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, remoteDirs.pluginDataDir);
 
     // Custom non-surface test sandboxes must NOT be redirected

@@ -232,6 +232,7 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   const fakeCustomGeminiAcp = join(dir, 'custom-gemini-home', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const fakeOrcaSessionId = 'abcdef0123456789'.repeat(2);
   const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', fakeOrcaSessionId, 'plugin_data', 'agy-family-control');
+  const fakeOrcaWinSessionSurface = join(fakeHome, '.gemini', 'sessions', fakeOrcaSessionId, 'plugin_data', 'agy-family-control');
   const fakeOrcaChatAcpSurface = join(fakeHome, '.config', 'orca', 'antigravity-chat', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const customSandbox = join(dir, 'custom-sandbox');
   const tmpPluginDataSandbox = join(dir, 'tmp', 'plugin_data');
@@ -250,6 +251,7 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeT3CodeDevSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomGeminiAcp }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaWinSessionSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaChatAcpSurface }, platform: 'win32' }), fakeCanonical);
 
   // Empty canonical dir must not mask populated legacy dir

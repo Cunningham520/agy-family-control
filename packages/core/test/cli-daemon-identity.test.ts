@@ -12,6 +12,7 @@ import {
   CLI_PROBE_TOKEN_ENV,
   detectActiveSurfaceFastSync,
   hasCliOauthTokenMarkerSync,
+  isExplicitCliSurfaceEnv,
   readAppStorageAccountInfoFastSync,
   readCliDaemonMtimeFastSync,
 } from "../src/app-storage-fast.ts";
@@ -910,12 +911,75 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
       t3Db.exec("CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1),(2),(3)");
       t3Db.close();
       const orcaDir = path.join(tmpDir, "orca-data");
-      const orcaConvDir = path.join(orcaDir, "agy-sessions", "abcdef0123456789".repeat(2), "conversations");
+      const orcaSlotDir = path.join(orcaDir, "agy-sessions", "abcdef0123456789".repeat(2));
+      const orcaConvDir = path.join(orcaSlotDir, "conversations");
       fs.mkdirSync(orcaConvDir, { recursive: true });
       const orcaConvDbPath = path.join(orcaConvDir, "orca-acp-session-1.db");
       const orcaDb = new DatabaseSync(orcaConvDbPath);
       orcaDb.exec("CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1),(2)");
       orcaDb.close();
+
+      // 3b) Direct Orca 32-hex session slot GEMINI_HOME support across oauth marker, daemon mtime, CLI roots, and surface env
+      fs.writeFileSync(path.join(orcaSlotDir, "antigravity-oauth-token-unified"), Buffer.from([0x01]));
+      const orcaDaemonDir = path.join(orcaSlotDir, "daemon");
+      fs.mkdirSync(orcaDaemonDir, { recursive: true });
+      const orcaDaemonFile = path.join(orcaDaemonDir, "cli-server.json");
+      fs.writeFileSync(orcaDaemonFile, JSON.stringify({ pid: process.pid, port: acpPort, csrfToken: acpState.csrfToken }), {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      assert.equal(hasCliOauthTokenMarkerSync({ userHomeDir: tmpDir, env: { GEMINI_HOME: orcaSlotDir } }), true);
+      assert.ok(readCliDaemonMtimeFastSync({ userHomeDir: tmpDir, env: { GEMINI_HOME: orcaSlotDir } }) !== null);
+      assert.ok(resolveAntigravityCliRootDirs({ userHomeDir: tmpDir, env: { GEMINI_HOME: orcaSlotDir } }).includes(orcaSlotDir));
+      fs.unlinkSync(orcaDaemonFile);
+
+      assert.equal(
+        isExplicitCliSurfaceEnv({
+          PLUGIN_DATA: path.join(tmpDir, "canonical-state"),
+          AGY_FC_PLUGIN_DATA: path.join(tmpDir, "canonical-state"),
+          AGY_FC_SURFACE_PLUGIN_DATA: path.join(tmpDir, ".gemini", "antigravity-cli", "plugin_data", "agy-family-control"),
+        }),
+        true,
+      );
+      assert.equal(
+        isExplicitCliSurfaceEnv({
+          PLUGIN_DATA: path.join(tmpDir, "canonical-state"),
+          AGY_FC_SURFACE_PLUGIN_DATA: path.join(orcaSlotDir, "plugin_data", "agy-family-control"),
+        }),
+        true,
+      );
+      assert.equal(
+        isExplicitCliSurfaceEnv({
+          PLUGIN_DATA: path.join(tmpDir, "canonical-state"),
+          AGY_FC_SURFACE_PLUGIN_DATA: path.join(tmpDir, ".gemini", "antigravity", "plugin_data", "agy-family-control"),
+        }),
+        false,
+      );
+      assert.equal(
+        isExplicitCliSurfaceEnv({
+          PLUGIN_DATA: path.join(tmpDir, "canonical-state"),
+          AGY_FC_SURFACE_PLUGIN_DATA: path.join(tmpDir, ".gemini", "antigravity-ide", "plugin_data", "agy-family-control"),
+        }),
+        false,
+      );
+      assert.equal(
+        isExplicitCliSurfaceEnv({ ANTIGRAVITY_APP_DATA_DIR: path.join(tmpDir, ".gemini", "antigravity-acp") }),
+        true,
+      );
+      assert.equal(
+        isExplicitCliSurfaceEnv({ ANTIGRAVITY_APP_DATA_DIR: path.join(tmpDir, ".gemini", "antigravity") }),
+        false,
+      );
+      assert.equal(isExplicitCliSurfaceEnv({ GEMINI_HOME: orcaSlotDir }), true);
+      assert.equal(
+        isExplicitCliSurfaceEnv({ GEMINI_HOME: path.join(tmpDir, ".gemini", "sessions", "abcdef0123456789".repeat(2)) }),
+        true,
+      );
+      assert.equal(isExplicitCliSurfaceEnv({ GEMINI_HOME: path.join(orcaDir, "antigravity-chat") }), true);
+      assert.equal(
+        isExplicitCliSurfaceEnv({ ANTIGRAVITY_SURFACE: "desktop", GEMINI_HOME: orcaSlotDir }),
+        false,
+      );
 
       const telemetry = collectLocalSessionTelemetry({
         userHomeDir: tmpDir,
@@ -1004,14 +1068,35 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
         assert.equal(snapT3.activeAccountBlindId, familyBlindId);
         assert.equal(pulseCount, 1);
 
-        // 4b) Personal ACP login enters personal_bypass with 0 hub pulses
+        // 4b) Detached worker env (PLUGIN_DATA & AGY_FC_PLUGIN_DATA redirected to canonical state dir, GEMINI_HOME unset,
+        //     raw surface path preserved in AGY_FC_SURFACE_PLUGIN_DATA) still resolves env_headless when Desktop is closed!
+        const rtDetachedCli = makeRuntime({
+          ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${acpPort}`,
+          ANTIGRAVITY_CSRF_TOKEN: acpState.csrfToken,
+          PLUGIN_DATA: pluginDataDir,
+          AGY_FC_PLUGIN_DATA: pluginDataDir,
+          AGY_FC_SURFACE_PLUGIN_DATA: path.join(tmpDir, ".gemini", "antigravity-cli", "plugin_data", "agy-family-control"),
+        });
+        try {
+          const snapDetached = await rtDetachedCli.refreshNow();
+          assert.equal(snapDetached.mode, "authorized_family");
+          assert.equal(snapDetached.quotaSource, "cli");
+          assert.equal(snapDetached.activeSurface, "cli");
+          assert.equal(snapDetached.identityError, undefined);
+          assert.equal(snapDetached.activeAccountBlindId, familyBlindId);
+          assert.equal(pulseCount, 2);
+        } finally {
+          rtDetachedCli.close();
+        }
+
+        // 4c) Personal ACP login enters personal_bypass with 0 hub pulses
         acpState.email = personalEmail;
         const snapPersonal = await rtT3.refreshNow();
         assert.equal(snapPersonal.mode, "personal_bypass");
         assert.equal(snapPersonal.activeAccountBlindId, null);
-        assert.equal(pulseCount, 1);
+        assert.equal(pulseCount, 2);
 
-        // 4c) Alive Desktop hub_*.json MUST still take precedence and trigger identity_mismatch conflict check!
+        // 4d) Alive Desktop hub_*.json MUST still take precedence and trigger identity_mismatch conflict check!
         acpState.email = familyEmail;
         const deskDaemonDir = path.join(tmpDir, ".gemini", "antigravity", "daemon");
         fs.mkdirSync(deskDaemonDir, { recursive: true });
@@ -1029,7 +1114,7 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
         assert.equal(snapDesktopConflict.identityError, "identity_mismatch");
         assert.equal(snapDesktopConflict.pendingSwitch, true);
         assert.equal(snapDesktopConflict.activeAccountBlindId, null);
-        assert.equal(pulseCount, 1);
+        assert.equal(pulseCount, 2);
       } finally {
         rtT3.close();
       }

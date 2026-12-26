@@ -32,6 +32,7 @@ import {
 } from "@agy-family-control/core";
 
 import {
+  buildDetachedWorkerEnv,
   type DetachedSpawnRequest,
   executeHookEvent,
   HOOK_CLIENT_VERSION,
@@ -699,6 +700,19 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
       "agy-family-control",
     ),
   });
+  const orcaWinSessionDir = resolveHookPluginDataDir({
+    LOCALAPPDATA: fakeLocalAppData,
+    USERPROFILE: fakeHome,
+    HOME: fakeHome,
+    PLUGIN_DATA: path.join(
+      fakeHome,
+      ".gemini",
+      "sessions",
+      "abcdef0123456789".repeat(2),
+      "plugin_data",
+      "agy-family-control",
+    ),
+  });
   const remoteDir = resolveHookPluginDataDir({
     LOCALAPPDATA: fakeLocalAppData,
     USERPROFILE: fakeHome,
@@ -726,6 +740,7 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
   assert.equal(desktopDir, cliDir, "Desktop and CLI PLUGIN_DATA must unify to the same canonical directory");
   assert.equal(desktopDir, t3AcpDir, "T3 Code antigravity-acp PLUGIN_DATA must redirect to canonical directory");
   assert.equal(desktopDir, orcaSessionDir, "Orca agy-sessions PLUGIN_DATA must redirect to canonical directory");
+  assert.equal(desktopDir, orcaWinSessionDir, "Windows Orca .gemini/sessions PLUGIN_DATA must redirect to canonical directory");
   assert.equal(desktopDir, remoteDir, "Remote-SSH antigravity-remote PLUGIN_DATA must redirect to canonical directory");
   assert.equal(desktopDir, customGeminiAcpDir, "Custom GEMINI_HOME antigravity-acp PLUGIN_DATA must redirect to canonical directory");
   assert.equal(
@@ -735,6 +750,13 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
   // Custom test sandboxes and explicit overrides MUST remain untouched
   const customSandbox = path.join(dataDir, "custom-sandbox");
   const tmpPluginData = path.join(dataDir, "tmp", "plugin_data");
+  const nonGeminiSessionsSandbox = path.join(
+    dataDir,
+    "sessions",
+    "abcdef0123456789".repeat(2),
+    "plugin_data",
+    "agy-family-control",
+  );
   const explicitOverride = path.join(dataDir, "explicit-state-override");
   assert.equal(
     resolveHookPluginDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome, PLUGIN_DATA: customSandbox }),
@@ -744,6 +766,37 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
     resolveHookPluginDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome, PLUGIN_DATA: tmpPluginData }),
     tmpPluginData,
   );
+  assert.equal(
+    resolveHookPluginDataDir({
+      LOCALAPPDATA: fakeLocalAppData,
+      USERPROFILE: fakeHome,
+      HOME: fakeHome,
+      PLUGIN_DATA: nonGeminiSessionsSandbox,
+    }),
+    nonGeminiSessionsSandbox,
+  );
+  // buildDetachedWorkerEnv must preserve raw surface PLUGIN_DATA in AGY_FC_SURFACE_PLUGIN_DATA across canonical redirection and nested spawns
+  const rawCliPluginData = path.join(fakeHome, ".gemini", "antigravity-cli", "plugin_data", "agy-family-control");
+  const detachedEnv = buildDetachedWorkerEnv(
+    {
+      pluginDataDir: desktopDir,
+      pluginRootDir: path.join(fakeHome, ".gemini", "config", "plugins", "agy-family-control"),
+      reason: "post_invocation",
+    },
+    { LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome, PLUGIN_DATA: rawCliPluginData },
+  );
+  assert.equal(detachedEnv.PLUGIN_DATA, desktopDir);
+  assert.equal(detachedEnv.AGY_FC_PLUGIN_DATA, desktopDir);
+  assert.equal(detachedEnv.AGY_FC_SURFACE_PLUGIN_DATA, rawCliPluginData);
+  const nestedDetachedEnv = buildDetachedWorkerEnv(
+    {
+      pluginDataDir: desktopDir,
+      pluginRootDir: path.join(fakeHome, ".gemini", "config", "plugins", "agy-family-control"),
+      reason: "stop_idle",
+    },
+    detachedEnv,
+  );
+  assert.equal(nestedDetachedEnv.AGY_FC_SURFACE_PLUGIN_DATA, rawCliPluginData);
   assert.equal(
     resolveHookPluginDataDir({
       LOCALAPPDATA: fakeLocalAppData,

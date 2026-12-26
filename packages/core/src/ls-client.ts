@@ -85,13 +85,18 @@ export function resolveAntigravityCliRootDirs(opts?: LsClientOptions): string[] 
   const configuredBase = path.dirname(resolveAntigravityRootDir(opts));
   const defaultBase = path.join(home, ".gemini");
   const out: string[] = [];
+  const pushUnique = (dir: string) => {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      out.push(dir);
+    }
+  };
   for (const base of [configuredBase, defaultBase]) {
     for (const surfaceDir of ["antigravity-cli", "antigravity-acp"] as const) {
-      const dir = path.join(base, surfaceDir);
-      const key = platform === "win32" ? dir.toLowerCase() : dir;
-      if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
-        out.push(dir);
-      }
+      pushUnique(path.join(base, surfaceDir));
+    }
+    if (/(?:^|[\\/])(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}[\\/]?$/i.test(base)) {
+      pushUnique(base);
     }
   }
   return out;

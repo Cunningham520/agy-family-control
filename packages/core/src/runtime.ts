@@ -8,6 +8,7 @@ import {
   type SwitchTargetMode,
 } from "./account-guard.ts";
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
+import { isExplicitCliSurfaceEnv } from "./app-storage-fast.ts";
 import { syncLocalAccountVaultAndPowertoolsInterop } from "./local-account-switcher.ts";
 import { approvedLanOrigin } from "./lan-http.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
@@ -998,39 +999,7 @@ export class FamilyControlRuntime {
   }
 
   private isExplicitCliEnv(lsOptions: LsClientOptions): boolean {
-    const env = lsOptions.env ?? process.env;
-    const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
-    if (
-      explicit === "cli" ||
-      explicit === "acp" ||
-      env.ANTIGRAVITY_CLI === "1" ||
-      env.AGY_CLI === "1" ||
-      env.ANTIGRAVITY_ACP === "1" ||
-      env.AGY_ACP === "1"
-    ) {
-      return true;
-    }
-    const pluginDataCandidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
-    for (const candidate of pluginDataCandidates) {
-      if (
-        typeof candidate === "string" &&
-        /(?:^|[\\/])(?:antigravity-(?:cli|acp)|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data(?:[\\/]|$)/i.test(
-          candidate.trim(),
-        )
-      ) {
-        return true;
-      }
-    }
-    const geminiHome = env.GEMINI_HOME?.trim() ?? "";
-    if (
-      geminiHome &&
-      /(?:^|[\\/])(?:antigravity-acp|providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i.test(
-        geminiHome,
-      )
-    ) {
-      return true;
-    }
-    return false;
+    return isExplicitCliSurfaceEnv(lsOptions.env ?? process.env);
   }
 
   /**
@@ -1121,13 +1090,14 @@ export class FamilyControlRuntime {
     if (!conn) {
       return false;
     }
-    if (standaloneKind === "cli_daemon") {
-      if (conn.pid !== null && !isProcessAliveRuntime(conn.pid)) {
-        return false;
-      }
-      if (hasAliveDesktopHubFileSync(lsOptions)) {
-        return false;
-      }
+    if (standaloneKind === "cli_daemon" && conn.pid !== null && !isProcessAliveRuntime(conn.pid)) {
+      return false;
+    }
+    if (
+      (standaloneKind === "cli_daemon" || standaloneKind === "env_headless") &&
+      hasAliveDesktopHubFileSync(lsOptions)
+    ) {
+      return false;
     }
     const status = await getUserStatusAndBlindIdentity(conn, { lsOptions }).catch(() => null);
     return Boolean(status?.signedIn && status.localIdentityFingerprint === expectedFingerprint);

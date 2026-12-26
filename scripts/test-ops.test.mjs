@@ -1044,6 +1044,7 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   const fakeRemoteSurface = join(fakeHome, '.gemini', 'antigravity-remote', 'plugin_data', 'agy-family-control');
   const fakeT3CodeSurface = join(fakeHome, '.t3', 'userdata', 'providers', 'antigravity', '0123456789abcdef'.repeat(4), 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', 'abcdef0123456789'.repeat(2), 'plugin_data', 'agy-family-control');
+  const fakeOrcaWinSessionSurface = join(fakeHome, '.gemini', 'sessions', 'abcdef0123456789'.repeat(2), 'plugin_data', 'agy-family-control');
   const fakeCustomSandbox = join(dataDir, 'custom-sandbox');
   const fakeTmpPluginData = join(dataDir, 'tmp', 'plugin_data');
   const fakeOverrideDir = join(dataDir, 'explicit-override');
@@ -1057,6 +1058,7 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaWinSessionSurface }, platform: 'win32' }), fakeCanonical);
 
   // Empty canonical dir + populated legacy dir -> must fall back to legacy dir until canonical gets config/quota-state
   mkdirSync(fakeCanonical, { recursive: true });

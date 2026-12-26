@@ -28,6 +28,8 @@ import {
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
   FamilyControlRuntime,
   getUserStatusAndBlindIdentity,
+  hasAliveDesktopHubFileSync,
+  isExplicitCliSurfaceEnv,
   prepareAddLocalAccount,
   readAppStorageAccountInfoSync,
   reconcileFiveHourQuotaWithUserStatus,
@@ -552,7 +554,9 @@ async function refreshLocalAccountProfileFromLs(
     }
     const isStandaloneVerifiedLs =
       conn.source === "cli_daemon" ||
-      (conn.source === "env" && !status.storageConfirmedFingerprint);
+      (conn.source === "env" &&
+        (!status.storageConfirmedFingerprint ||
+          (isExplicitCliSurfaceEnv(env) && !hasAliveDesktopHubFileSync(lsOpts))));
     const safeToRecord = canRecordQuota({
       pendingSwitch: false,
       lsAccountBlindId: status.localIdentityFingerprint,
@@ -899,7 +903,7 @@ export async function executeDetachedSyncWorker(
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
       await coreMod.runDetachedSync({
-        ...(options.env ? { env } : {}),
+        env,
         pluginDataDir,
         ...(pluginRootDir ? { pluginRootDir } : {}),
         ...(localAppDataDir ? { localAppDataDir } : {}),

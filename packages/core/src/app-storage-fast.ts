@@ -350,8 +350,60 @@ const CLI_OAUTH_TOKEN_FILENAMES = [
 ] as const;
 const CLI_OR_ACP_SURFACE_DIRS = ["antigravity-cli", "antigravity-acp"] as const;
 const T3_PROVIDER_SLOT_RE = /^[a-f0-9]{64}$/i;
+const ORCA_DIRECT_SESSION_ROOT_RE =
+  /(?:^|[\\/])(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}[\\/]?$/i;
+const CLI_OR_ACP_PLUGIN_DATA_RE =
+  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data(?:[\\/]|$)/i;
+const CLI_OR_ACP_APP_DATA_DIR_RE =
+  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]?$/i;
+const CLI_OR_ACP_GEMINI_HOME_RE =
+  /(?:^|[\\/])(?:antigravity-acp|antigravity-(?:agy-)?chat|providers[\\/]antigravity[\\/][a-f0-9]{64}|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})(?:[\\/]|$)/i;
 const CLI_PROBE_TOKEN_RE = /^[0-9a-f]{32}$/;
 const CLI_PROBE_MAX_TTL_MS = 20_000;
+
+/**
+ * Pure zero-I/O check determining whether the process environment explicitly belongs to a
+ * CLI / ACP / hosted ACP surface (standard `agy`, Paseo, T3 Code, Orca, or detached hook workers
+ * carrying `AGY_FC_SURFACE_PLUGIN_DATA`). Always paired with `!hasAliveDesktopHubFileSync(...)`
+ * so live Desktop `hub_*.json` precedence and conflict checks remain strictly intact.
+ */
+export function isExplicitCliSurfaceEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+  if (explicit === "desktop" || explicit === "ide") {
+    return false;
+  }
+  if (
+    explicit === "cli" ||
+    explicit === "acp" ||
+    env.ANTIGRAVITY_CLI === "1" ||
+    env.AGY_CLI === "1" ||
+    env.ANTIGRAVITY_ACP === "1" ||
+    env.AGY_ACP === "1"
+  ) {
+    return true;
+  }
+  const pluginDataCandidates = [
+    env.AGY_FC_SURFACE_PLUGIN_DATA,
+    env.PLUGIN_DATA,
+    env.AGY_FC_PLUGIN_DATA,
+  ];
+  for (const candidate of pluginDataCandidates) {
+    if (typeof candidate === "string" && CLI_OR_ACP_PLUGIN_DATA_RE.test(candidate.trim())) {
+      return true;
+    }
+  }
+  const appDataDir = env.ANTIGRAVITY_APP_DATA_DIR?.trim() ?? "";
+  if (appDataDir && CLI_OR_ACP_APP_DATA_DIR_RE.test(appDataDir)) {
+    return true;
+  }
+  const geminiHome = env.GEMINI_HOME?.trim() ?? "";
+  if (geminiHome && CLI_OR_ACP_GEMINI_HOME_RE.test(geminiHome)) {
+    return true;
+  }
+  return false;
+}
 
 function resolveFastHomeDir(opts?: AppStorageFastOptions): string {
   const env = opts?.env ?? process.env;
@@ -384,8 +436,11 @@ function resolveGeminiRootsFast(opts?: AppStorageFastOptions): string[] {
 
 export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
   for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
-      const cliDir = path.join(geminiRoot, surfaceDir);
+    const candidateDirs = [
+      ...CLI_OR_ACP_SURFACE_DIRS.map((surfaceDir) => path.join(geminiRoot, surfaceDir)),
+      ...(ORCA_DIRECT_SESSION_ROOT_RE.test(geminiRoot) ? [geminiRoot] : []),
+    ];
+    for (const cliDir of candidateDirs) {
       for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
         if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
           return true;
@@ -429,8 +484,12 @@ export function readCliDaemonMtimeFastSync(opts?: AppStorageFastOptions): number
   const platform = opts?.platform ?? process.platform;
   let latest: number | null = null;
   for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
-      const fullPath = path.join(geminiRoot, surfaceDir, "daemon", "cli-server.json");
+    const candidateDirs = [
+      ...CLI_OR_ACP_SURFACE_DIRS.map((surfaceDir) => path.join(geminiRoot, surfaceDir)),
+      ...(ORCA_DIRECT_SESSION_ROOT_RE.test(geminiRoot) ? [geminiRoot] : []),
+    ];
+    for (const cliDir of candidateDirs) {
+      const fullPath = path.join(cliDir, "daemon", "cli-server.json");
       try {
         const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
         if (!stat || !stat.isFile()) continue;

@@ -96,7 +96,7 @@ const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
 const SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
 const FC_SLASH_CMD_RE = /^\/fc(?:\s+(status|leases|doctor|open|help|\?))?\s*$/i;
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 /**
  * Hard-lock, per-pool lock, and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
@@ -1455,6 +1455,28 @@ function buildTerminationMessage(
 
 }
 
+export function buildDetachedWorkerEnv(
+  req: Pick<DetachedSpawnRequest, "pluginDataDir" | "pluginRootDir" | "reason">,
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const rawSurfacePluginData =
+    env.AGY_FC_SURFACE_PLUGIN_DATA?.trim() ||
+    env.PLUGIN_DATA?.trim() ||
+    env.AGY_FC_PLUGIN_DATA?.trim() ||
+    "";
+  return {
+    ...env,
+    ...(rawSurfacePluginData
+      ? { AGY_FC_SURFACE_PLUGIN_DATA: rawSurfacePluginData }
+      : {}),
+    AGY_FC_PLUGIN_DATA: req.pluginDataDir,
+    AGY_FC_PLUGIN_ROOT: req.pluginRootDir,
+    PLUGIN_DATA: req.pluginDataDir,
+    PLUGIN_ROOT: req.pluginRootDir,
+    AGY_FC_SYNC_REASON: req.reason,
+  };
+}
+
 function spawnDetachedSyncWorker(
   req: DetachedSpawnRequest,
   env: NodeJS.ProcessEnv,
@@ -1508,14 +1530,7 @@ function spawnDetachedSyncWorker(
       stdio: "ignore",
       shell: false,
       windowsHide: true,
-      env: {
-        ...env,
-        AGY_FC_PLUGIN_DATA: req.pluginDataDir,
-        AGY_FC_PLUGIN_ROOT: req.pluginRootDir,
-        PLUGIN_DATA: req.pluginDataDir,
-        PLUGIN_ROOT: req.pluginRootDir,
-        AGY_FC_SYNC_REASON: req.reason,
-      },
+      env: buildDetachedWorkerEnv(req, env),
     });
     child.unref();
   } catch {
