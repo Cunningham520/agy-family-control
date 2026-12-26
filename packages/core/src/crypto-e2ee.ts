@@ -2306,3 +2306,22 @@ export function extractHookHeartbeatSecurityFields(hb: {
     lastEvent: hb.lastEvent,
   };
 }
+
+/**
+ * Canonical security-critical subset of a detached hook trigger timestamp handoff (`"hook-trigger"`).
+ * Binds hook invocation time to the confirmed family seat & surface verification state so forged or
+ * cross-seat CLI arguments can never pull an `identity_gaps` end boundary earlier.
+ */
+export function extractHookTriggerSecurityFields(trigger: {
+  triggeredAtMs: number;
+  accountBlindId: string;
+  localFingerprint: string | null;
+  desktopFpVerified: boolean;
+}): Record<string, unknown> {
+  return {
+    triggeredAtMs: Math.trunc(trigger.triggeredAtMs),
+    accountBlindId: trigger.accountBlindId.trim().toLowerCase(),
+    localFingerprint: trigger.localFingerprint ? trigger.localFingerprint.trim().toLowerCase() : null,
+    desktopFpVerified: Boolean(trigger.desktopFpVerified),
+  };
+}

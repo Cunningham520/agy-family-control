@@ -464,6 +464,41 @@ export function decodeToolExecutionMs(blob: Uint8Array): number | null {
 }
 
 /**
+ * Decodes the exact millisecond step creation timestamp (`steps.metadata` `tag 1` ONLY).
+ * Used to restore sub-second precision when `transcript_full.jsonl` truncates `created_at` to whole seconds.
+ */
+export function decodeStepCreatedTimestampMs(
+  blob: Uint8Array,
+): number | null {
+  if (!blob || blob.byteLength === 0) return null;
+  const topFields = scanProtoFields(blob, 256);
+  if (!topFields) return null;
+  const ts1 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 1 && f.wireType === 2)?.bytesValue,
+  );
+  if (ts1 !== null && Number.isSafeInteger(ts1) && ts1 > 0) return ts1;
+  return null;
+}
+
+/**
+ * Decodes ONLY the strict finalized step completion timestamp (`steps.metadata` `tag 8` ONLY).
+ * NEVER falls back to `tag 7` (`updated_at`) or `tag 1` (`created_at`), preventing later UI/compaction
+ * metadata touches from shifting a step's account attribution across an `identity_gaps` boundary.
+ */
+export function decodeStepStrictCompletionTimestampMs(
+  blob: Uint8Array,
+): number | null {
+  if (!blob || blob.byteLength === 0) return null;
+  const topFields = scanProtoFields(blob, 256);
+  if (!topFields) return null;
+  const ts8 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 8 && f.wireType === 2)?.bytesValue,
+  );
+  if (ts8 !== null && Number.isSafeInteger(ts8) && ts8 > 0) return ts8;
+  return null;
+}
+
+/**
  * Decodes the finalized step completion timestamp (`steps.metadata` `tag 8` preferred, `tag 7` fallback)
  * without falling back to `tag 1` (`created_at`), for half-open quota window boundary attribution.
  */

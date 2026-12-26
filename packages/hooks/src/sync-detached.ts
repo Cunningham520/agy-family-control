@@ -321,6 +321,9 @@ export interface ParsedDetachedCliArgs {
   readonly detailCode?: string;
   readonly transcriptPath?: string;
   readonly conversationId?: string;
+  readonly triggeredAtMs?: number;
+  readonly triggeredAtMac?: string;
+  readonly desktopFpVerified?: boolean;
 }
 
 const VALID_VIOLATION_KINDS = new Set<PolicyViolationKind>([
@@ -358,6 +361,9 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
   let detailCode: string | undefined;
   let transcriptPath: string | undefined;
   let conversationId: string | undefined;
+  let triggeredAtMs: number | undefined;
+  let triggeredAtMac: string | undefined;
+  let desktopFpVerified = false;
   const positionals: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -409,6 +415,21 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
     } else if (token === "--conversation-id") {
       const v = nextVal();
       if (v) conversationId = v;
+    } else if (token === "--triggered-at") {
+      const v = nextVal();
+      if (/^\d{10,16}$/.test(v)) {
+        const num = Number(v);
+        if (Number.isSafeInteger(num) && num > 0) {
+          triggeredAtMs = num;
+        }
+      }
+    } else if (token === "--triggered-at-mac") {
+      const v = nextVal();
+      if (/^[0-9a-f]{64}$/i.test(v)) {
+        triggeredAtMac = v.toLowerCase();
+      }
+    } else if (token === "--desktop-fp-verified") {
+      desktopFpVerified = true;
     } else if (!token.startsWith("--")) {
       positionals.push(token);
     }
@@ -432,6 +453,9 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
     ...(detailCode ? { detailCode } : {}),
     ...(transcriptPath ? { transcriptPath } : {}),
     ...(conversationId ? { conversationId } : {}),
+    ...(typeof triggeredAtMs === "number" ? { triggeredAtMs } : {}),
+    ...(triggeredAtMac ? { triggeredAtMac } : {}),
+    ...(desktopFpVerified ? { desktopFpVerified: true } : {}),
   };
 }
 
@@ -446,6 +470,9 @@ export interface IdentityProbeOnlyOptions {
   readonly allowLocalhostHttp?: boolean;
   readonly nowMs?: number;
   readonly triggerSyncOnRecover?: boolean;
+  readonly hookTriggeredAtMs?: number;
+  readonly hookTriggeredAtMac?: string;
+  readonly hookDesktopFpVerified?: boolean;
   /** When in `personal_bypass` and local LS quota cache is older than this threshold (default 10m), run strictly local-only LS refresh (0 cloud bytes). */
   readonly localQuotaRefreshIfStaleMs?: number;
 }
@@ -477,7 +504,19 @@ export async function identityProbeOnly(
   try {
     const before = await runtime.getSnapshot();
     let networkProbed = false;
-    const next = await runtime.refreshNow({identityOnly:true, onIdentityProbe:()=>{networkProbed=true;}});
+    const next = await runtime.refreshNow({
+      identityOnly: true,
+      onIdentityProbe: () => {
+        networkProbed = true;
+      },
+      ...(typeof options.hookTriggeredAtMs === "number"
+        ? { hookTriggeredAtMs: options.hookTriggeredAtMs }
+        : {}),
+      ...(typeof options.hookTriggeredAtMac === "string"
+        ? { hookTriggeredAtMac: options.hookTriggeredAtMac }
+        : {}),
+      ...(options.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
+    });
     const accountMatched = !next.pendingSwitch && (next.mode === "authorized_family" || next.mode === "restricted_family");
     const recovered = accountMatched && (before.pendingSwitch || before.mode !== next.mode ||
       before.activeAccountBlindId !== next.activeAccountBlindId);
@@ -642,6 +681,9 @@ export interface DetachedWorkerOptions {
   readonly allowLocalhostHttp?: boolean;
   readonly nowMs?: number;
   readonly triggerSyncOnRecover?: boolean;
+  readonly hookTriggeredAtMs?: number;
+  readonly hookTriggeredAtMac?: string;
+  readonly hookDesktopFpVerified?: boolean;
   readonly coreRuntimeLoader?: () => Promise<{
     runDetachedSync?: (opts: {
       env?: NodeJS.ProcessEnv;
@@ -656,6 +698,9 @@ export interface DetachedWorkerOptions {
       vaultProvider?: VaultProvider;
       fetchImpl?: typeof globalThis.fetch;
       allowLocalhostHttp?: boolean;
+      hookTriggeredAtMs?: number;
+      hookTriggeredAtMac?: string;
+      hookDesktopFpVerified?: boolean;
     }) => Promise<unknown>;
   } | null>;
 }
@@ -830,6 +875,13 @@ export async function executeDetachedSyncWorker(
         allowLocalhostHttp: options.allowLocalhostHttp,
         nowMs,
         triggerSyncOnRecover: options.triggerSyncOnRecover,
+        ...(typeof options.hookTriggeredAtMs === "number"
+          ? { hookTriggeredAtMs: options.hookTriggeredAtMs }
+          : {}),
+        ...(typeof options.hookTriggeredAtMac === "string"
+          ? { hookTriggeredAtMac: options.hookTriggeredAtMac }
+          : {}),
+        ...(options.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
       });
       return { delegatedToCore: true, status: res.status };
     }
@@ -923,6 +975,13 @@ export async function executeDetachedSyncWorker(
         ...(options.allowLocalhostHttp !== undefined
           ? { allowLocalhostHttp: options.allowLocalhostHttp }
           : {}),
+        ...(typeof options.hookTriggeredAtMs === "number"
+          ? { hookTriggeredAtMs: options.hookTriggeredAtMs }
+          : {}),
+        ...(typeof options.hookTriggeredAtMac === "string"
+          ? { hookTriggeredAtMac: options.hookTriggeredAtMac }
+          : {}),
+        ...(options.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
         leaseAction,
       });
       return { delegatedToCore: true, status: "core_sync_completed" };
@@ -1390,6 +1449,13 @@ if (isDirectCliExecution) {
         detailCode: parsed.detailCode,
         transcriptPath: parsed.transcriptPath,
         conversationId: parsed.conversationId,
+        ...(typeof parsed.triggeredAtMs === "number"
+          ? { hookTriggeredAtMs: parsed.triggeredAtMs }
+          : {}),
+        ...(parsed.triggeredAtMac
+          ? { hookTriggeredAtMac: parsed.triggeredAtMac }
+          : {}),
+        ...(parsed.desktopFpVerified ? { hookDesktopFpVerified: true } : {}),
       });
     }
   } catch (err) {

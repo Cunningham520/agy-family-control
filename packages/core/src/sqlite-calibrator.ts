@@ -8,8 +8,10 @@ import {
   decodeCompactionCheckpointTokens,
   decodeGenMetadataBlob,
   decodeStepCompletionTimestampMs,
+  decodeStepCreatedTimestampMs,
   decodeStepDirectUsageMetadata,
   decodeStepGenMetadataIndex,
+  decodeStepStrictCompletionTimestampMs,
   getGlobalLsSchemaHealth,
 } from "./protobuf-lite.ts";
 import { loadSqliteSync } from "./quiet-sqlite-warning.ts";
@@ -247,8 +249,12 @@ export interface SessionSqliteCalibrationResult {
   readonly stepThinkingAlreadyInOutput: ReadonlyMap<number, boolean>;
   /** Map of `stepIndex -> fallback modelName` extracted from `gen_metadata` (`field 1 -> 21 / 19`). */
   readonly stepModels: ReadonlyMap<number, string>;
+  /** Map of `stepIndex -> exact ms creation timestamp` (`steps.metadata` `tag 1` ONLY). */
+  readonly stepCreatedAtMs?: ReadonlyMap<number, number>;
   /** Map of `stepIndex -> step completion timestamp ms` (`steps.metadata` `tag 8` / `tag 7`). */
   readonly stepCompletedAtMs: ReadonlyMap<number, number>;
+  /** Map of `stepIndex -> strict step completion timestamp ms` (`steps.metadata` `tag 8` ONLY, never `tag 7`). */
+  readonly stepStrictCompletedAtMs?: ReadonlyMap<number, number>;
   /** Map of `stepIndex -> SQLite step_type` (`15` planner turn or `23` billed compaction). */
   readonly stepTypes?: ReadonlyMap<number, number>;
   /** Map of `stepIndex -> deterministic stepFingerprint` (`sha256(rawMetadataBlob).base64url.slice(0,22):ordinal`). */
@@ -296,7 +302,9 @@ export function calibrateSessionFromSqlite(
     stepThinkingTokens: new Map(),
     stepThinkingAlreadyInOutput: new Map(),
     stepModels: new Map(),
+    stepCreatedAtMs: new Map(),
     stepCompletedAtMs: new Map(),
+    stepStrictCompletedAtMs: new Map(),
     stepTypes: new Map(),
     stepFingerprints: new Map(),
     stepBlobDigests: new Map(),
@@ -365,7 +373,9 @@ export function calibrateSessionFromSqlite(
         const stepThinkingTokens = new Map<number, number>();
         const stepThinkingAlreadyInOutput = new Map<number, boolean>();
         const stepModels = new Map<number, string>();
+        const stepCreatedAtMs = new Map<number, number>();
         const stepCompletedAtMs = new Map<number, number>();
+        const stepStrictCompletedAtMs = new Map<number, number>();
         const stepTypes = new Map<number, number>();
         const stepFingerprints = new Map<number, string>();
         const stepBlobDigests = new Map<number, string>();
@@ -412,9 +422,18 @@ export function calibrateSessionFromSqlite(
                 ? decodeStepDirectUsageMetadata(metaBytes)
                 : null;
               if (metaBytes && stepIdx >= 0) {
+                const createdMs = decodeStepCreatedTimestampMs(metaBytes);
+                if (createdMs !== null && createdMs > 0) {
+                  stepCreatedAtMs.set(stepIdx, createdMs);
+                }
                 const completedMs = decodeStepCompletionTimestampMs(metaBytes);
                 if (completedMs !== null && completedMs > 0) {
                   stepCompletedAtMs.set(stepIdx, completedMs);
+                }
+                const strictCompletedMs =
+                  decodeStepStrictCompletionTimestampMs(metaBytes);
+                if (strictCompletedMs !== null && strictCompletedMs > 0) {
+                  stepStrictCompletedAtMs.set(stepIdx, strictCompletedMs);
                 }
               }
               const isBilledStatus =
@@ -493,9 +512,18 @@ export function calibrateSessionFromSqlite(
               }
               stepTypes.set(stepIdx, 15);
               if (metaBytes) {
+                const createdMs = decodeStepCreatedTimestampMs(metaBytes);
+                if (createdMs !== null && createdMs > 0) {
+                  stepCreatedAtMs.set(stepIdx, createdMs);
+                }
                 const completedMs = decodeStepCompletionTimestampMs(metaBytes);
                 if (completedMs !== null && completedMs > 0) {
                   stepCompletedAtMs.set(stepIdx, completedMs);
+                }
+                const strictCompletedMs =
+                  decodeStepStrictCompletionTimestampMs(metaBytes);
+                if (strictCompletedMs !== null && strictCompletedMs > 0) {
+                  stepStrictCompletedAtMs.set(stepIdx, strictCompletedMs);
                 }
               }
               const direct = metaBytes
@@ -579,7 +607,9 @@ export function calibrateSessionFromSqlite(
           stepThinkingTokens,
           stepThinkingAlreadyInOutput,
           stepModels,
+          stepCreatedAtMs,
           stepCompletedAtMs,
+          stepStrictCompletedAtMs,
           stepTypes,
           stepFingerprints,
           stepBlobDigests,
@@ -725,6 +755,8 @@ export interface ExtractedConversationDbStep {
   readonly createdAtMs: number;
   /** Finalized completion timestamp (`steps.metadata` `tag 8` / `tag 7`) when available. */
   readonly completedAtMs?: number | null;
+  /** Strict finalized completion timestamp (`steps.metadata` `tag 8` ONLY, never `tag 7`). */
+  readonly strictCompletedAtMs?: number | null;
   readonly status: number | null;
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -917,6 +949,29 @@ export function extractStepsFromConversationSqlite(
             metadata?: unknown;
           }>;
 
+          const resolveDbStepCreatedAtMs = (
+            tsVal: unknown,
+            tag1CreatedMs: number | null,
+            directTimestampMs: number | null | undefined,
+          ): number => {
+            if (tsVal !== undefined && tsVal !== null && String(tsVal).trim() !== "") {
+              const rawColMs = normalizeDbTimestampMs(tsVal, fallbackTimeMs);
+              if (
+                tag1CreatedMs !== null &&
+                rawColMs % 1000 === 0 &&
+                tag1CreatedMs >= rawColMs &&
+                tag1CreatedMs < rawColMs + 1_000
+              ) {
+                return tag1CreatedMs;
+              }
+              return rawColMs;
+            }
+            if (tag1CreatedMs !== null && tag1CreatedMs > 0) {
+              return tag1CreatedMs;
+            }
+            return normalizeDbTimestampMs(directTimestampMs, fallbackTimeMs);
+          };
+
           for (const sRow of stepRows) {
             const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
             const metaBytes = toUint8Array(sRow.metadata);
@@ -994,12 +1049,19 @@ export function extractStepsFromConversationSqlite(
               }
 
               const model = gen?.modelName ?? direct?.modelName ?? "unknown";
-              const createdAtMs = normalizeDbTimestampMs(
-                sRow.ts_val ?? direct?.timestampMs,
-                fallbackTimeMs,
+              const tag1CreatedMs = metaBytes
+                ? decodeStepCreatedTimestampMs(metaBytes)
+                : null;
+              const createdAtMs = resolveDbStepCreatedAtMs(
+                sRow.ts_val,
+                tag1CreatedMs,
+                direct?.timestampMs,
               );
               const completedAtMs = metaBytes
                 ? decodeStepCompletionTimestampMs(metaBytes)
+                : null;
+              const strictCompletedAtMs = metaBytes
+                ? decodeStepStrictCompletionTimestampMs(metaBytes)
                 : null;
               const { stepBlobDigest, stepFingerprint } = nextStepFingerprint(
                 metaBytes,
@@ -1014,6 +1076,9 @@ export function extractStepsFromConversationSqlite(
                 createdAtMs,
                 ...(completedAtMs !== null && completedAtMs > 0
                   ? { completedAtMs }
+                  : {}),
+                ...(strictCompletedAtMs !== null && strictCompletedAtMs > 0
+                  ? { strictCompletedAtMs }
                   : {}),
                 status: typeof sRow.status === "number" ? sRow.status : null,
                 inputTokens,
@@ -1093,12 +1158,19 @@ export function extractStepsFromConversationSqlite(
             }
 
             const model = gen?.modelName ?? direct?.modelName ?? "unknown";
-            const createdAtMs = normalizeDbTimestampMs(
-              sRow.ts_val ?? direct?.timestampMs,
-              fallbackTimeMs,
+            const tag1CreatedMs = metaBytes
+              ? decodeStepCreatedTimestampMs(metaBytes)
+              : null;
+            const createdAtMs = resolveDbStepCreatedAtMs(
+              sRow.ts_val,
+              tag1CreatedMs,
+              direct?.timestampMs,
             );
             const completedAtMs = metaBytes
               ? decodeStepCompletionTimestampMs(metaBytes)
+              : null;
+            const strictCompletedAtMs = metaBytes
+              ? decodeStepStrictCompletionTimestampMs(metaBytes)
               : null;
             const { stepBlobDigest, stepFingerprint } = nextStepFingerprint(
               metaBytes,
@@ -1113,6 +1185,9 @@ export function extractStepsFromConversationSqlite(
               createdAtMs,
               ...(completedAtMs !== null && completedAtMs > 0
                 ? { completedAtMs }
+                : {}),
+              ...(strictCompletedAtMs !== null && strictCompletedAtMs > 0
+                ? { strictCompletedAtMs }
                 : {}),
               status: typeof sRow.status === "number" ? sRow.status : null,
               inputTokens,

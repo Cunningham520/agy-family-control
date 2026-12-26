@@ -30,6 +30,7 @@ import {
   extractActiveIdentitySecurityFields,
   extractConfigSecurityFields,
   extractHookHeartbeatSecurityFields,
+  extractHookTriggerSecurityFields,
   extractQuotaStateSecurityFields,
   generateDeviceEd25519KeyPair,
   generateMemberEcdhKeyPair,
@@ -2013,7 +2014,14 @@ export class FamilyControlRuntime {
     inFlightReservedPpm?: number;
     /** Explicit enrollment timestamp recorded in `account_timeline` so pre-enrollment history never leaks. */
     enrollmentAtMs?: number;
+    /** Optional hook invocation timestamp passed from `hook-runner` to prevent >10m idle resume startup race. */
+    hookTriggeredAtMs?: number;
+    /** HMAC-SHA256 seal (`"hook-trigger"`) authenticating `hookTriggeredAtMs` against `local-seal.key`. */
+    hookTriggeredAtMac?: string;
+    /** True ONLY when `hook-runner` synchronously verified the matching Desktop `app_storage.json` fingerprint at `hookTriggeredAtMs`. */
+    hookDesktopFpVerified?: boolean;
   }): Promise<QuotaStateSnapshot> {
+    const probeStartedAtMs = Date.now();
     let config = this.loadOrCreateConfig();
     let prevSnapshot = this.readSnapshotSync();
     const lsOpts = this.getLsOptions();
@@ -2117,7 +2125,11 @@ export class FamilyControlRuntime {
       return active.deviceId === binding.deviceId && active.familyId === binding.familyId && active.hubApiBaseUrl === binding.hubApiBaseUrl;
     };
     const effectiveIdentityMtimeMs =
-      standaloneKind === "cli_daemon" ? liveSession.mtimeMs : appStorageInfo.mtimeMs;
+      standaloneKind === "cli_daemon"
+        ? liveSession.mtimeMs
+        : standaloneKind
+          ? null
+          : appStorageInfo.mtimeMs;
     const combinedActiveMtimeMs =
       Math.max(
         appStorageInfo.mtimeMs ?? 0,
@@ -2271,6 +2283,82 @@ export class FamilyControlRuntime {
         quotaUpdatedAtMs: prior.quotaUpdatedAtMs, quotaSource: prior.quotaSource,
       };
     }
+    const postProbeNowMs = Date.now();
+    const MAX_HOOK_TRIGGER_AGE_MS = 5_000;
+    const MAX_PROBE_BACKDATE_MS = 10_000;
+    const MAX_PROBE_WALL_MS = 30_000;
+    const sleepDetectedDuringProbe =
+      postProbeNowMs < probeStartedAtMs ||
+      postProbeNowMs - probeStartedAtMs > MAX_PROBE_WALL_MS;
+    const effectiveConfirmNowMs = sleepDetectedDuringProbe ? postProbeNowMs : nowMs;
+    let identityBoundaryAtMs = effectiveConfirmNowMs;
+    const sameConfirmedFamilySeat =
+      familyConfirmed &&
+      Boolean(activeAccountBlindId) &&
+      !changed &&
+      !opts?.enrollmentAtMs &&
+      !configSealBroken &&
+      !snapshotSealBroken &&
+      !prevSnapshot.pendingSwitch &&
+      prevSnapshot.activeAccountBlindId === activeAccountBlindId &&
+      (!confirmedFingerprint ||
+        prevSnapshot.confirmedAccountFingerprint === confirmedFingerprint);
+
+    if (
+      sameConfirmedFamilySeat &&
+      !sleepDetectedDuringProbe &&
+      nowMs >= probeStartedAtMs &&
+      nowMs - probeStartedAtMs <= MAX_PROBE_BACKDATE_MS
+    ) {
+      const effectiveMtimeInt =
+        typeof effectiveIdentityMtimeMs === "number" &&
+        Number.isFinite(effectiveIdentityMtimeMs) &&
+        effectiveIdentityMtimeMs > 0
+          ? Math.trunc(effectiveIdentityMtimeMs)
+          : 0;
+      const rawHookAt =
+        typeof opts?.hookTriggeredAtMs === "number" &&
+        Number.isFinite(opts.hookTriggeredAtMs)
+          ? Math.trunc(opts.hookTriggeredAtMs)
+          : null;
+      const hookLagMs = rawHookAt !== null ? probeStartedAtMs - rawHookAt : -1;
+      const hookDesktopFpVerified = Boolean(opts?.hookDesktopFpVerified);
+      const validHookTrigger =
+        rawHookAt !== null &&
+        rawHookAt > 0 &&
+        hookLagMs >= 0 &&
+        hookLagMs <= MAX_HOOK_TRIGGER_AGE_MS &&
+        nowMs - rawHookAt <= MAX_PROBE_BACKDATE_MS &&
+        (!isEnrolled ||
+          verifyStateSealMac(
+            cryptoMat.kSeal,
+            "hook-trigger",
+            extractHookTriggerSecurityFields({
+              triggeredAtMs: rawHookAt,
+              accountBlindId: activeAccountBlindId!,
+              localFingerprint: confirmedFingerprint ?? null,
+              desktopFpVerified: hookDesktopFpVerified,
+            }),
+            opts?.hookTriggeredAtMac,
+          ));
+      const verifiedDesktopFpAtHook = validHookTrigger && hookDesktopFpVerified;
+      if (!verifiedDesktopFpAtHook && effectiveMtimeInt > probeStartedAtMs) {
+        // Fail-closed: non-Desktop (or unverified) identity file mutated after `probeStartedAtMs`
+        // (or ahead-of-clock FS mtime) — refuse all backdating below `effectiveConfirmNowMs`!
+        identityBoundaryAtMs = effectiveConfirmNowMs;
+      } else if (validHookTrigger && rawHookAt !== null) {
+        const surfaceIdentityMtimeMs = !verifiedDesktopFpAtHook
+          ? effectiveMtimeInt
+          : 0;
+        identityBoundaryAtMs = Math.min(
+          probeStartedAtMs,
+          Math.max(rawHookAt, surfaceIdentityMtimeMs),
+        );
+      } else {
+        identityBoundaryAtMs = probeStartedAtMs;
+      }
+    }
+
     const identityState = {
       identityGeneration, identityError, realtimeAvailable, mode, activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint, pendingSwitch, storageUnverified,
@@ -2279,8 +2367,11 @@ export class FamilyControlRuntime {
       stateDb.recordAccountTimelineTransition(
         familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
           isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
-        familyConfirmed ? opts?.enrollmentAtMs ?? nowMs : changed ? boundaryMs : nowMs,
+        familyConfirmed ? opts?.enrollmentAtMs ?? identityBoundaryAtMs : changed ? boundaryMs : effectiveConfirmNowMs,
         effectiveIdentityMtimeMs ?? null,
+        familyConfirmed && !opts?.enrollmentAtMs
+          ? Math.max(identityBoundaryAtMs, effectiveConfirmNowMs)
+          : undefined,
       );
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
@@ -5421,6 +5512,9 @@ export async function runDetachedSync(opts: {
   vaultProvider?: VaultProvider;
   fetchImpl?: typeof globalThis.fetch;
   allowLocalhostHttp?: boolean;
+  hookTriggeredAtMs?: number;
+  hookTriggeredAtMac?: string;
+  hookDesktopFpVerified?: boolean;
 }): Promise<QuotaStateSnapshot> {
   const runtime = new FamilyControlRuntime({
     env: opts.env,
@@ -5441,6 +5535,13 @@ export async function runDetachedSync(opts: {
       conversationId: opts.conversationId,
       leaseAction: opts.leaseAction ?? { op: "none" },
       inFlightReservedPpm: opts.inFlightReservedPpm,
+      ...(typeof opts.hookTriggeredAtMs === "number"
+        ? { hookTriggeredAtMs: opts.hookTriggeredAtMs }
+        : {}),
+      ...(typeof opts.hookTriggeredAtMac === "string"
+        ? { hookTriggeredAtMac: opts.hookTriggeredAtMac }
+        : {}),
+      ...(opts.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
     });
   } finally {
     runtime.close();

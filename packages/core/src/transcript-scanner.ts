@@ -45,6 +45,7 @@ export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days fo
 export const FIVE_HOUR_WINDOW_MS = 5 * 3_600_000;
 export const WEEKLY_WINDOW_MS = 7 * 86_400_000;
 export const PRE_TIMELINE_GRACE_MS = 0;
+export const SAME_SEAT_RESUME_RACE_GRACE_MS = 3_000;
 export const MAX_JSONL_LINE_BYTES = 1 * 1024 * 1024; // 1 MiB per JSONL line (P17 OOM/stall guard)
 export const MAX_JSONL_TAIL_BYTES = 32 * 1024 * 1024; // 32 MiB bounded streaming read per scan pass
 const JSONL_READ_CHUNK_BYTES = 64 * 1024;
@@ -136,6 +137,7 @@ export interface StepDigestSnapshot {
   readonly costMicroUsd: number;
   readonly isProvisional: number; // 0 | 1
   readonly isCompaction?: 1;
+  readonly isCanceled?: 1;
   readonly createdAtMs?: number;
   readonly hasExplicitTimestamp?: boolean;
   readonly requestId?: string;
@@ -724,11 +726,13 @@ function extractModelSelectionFromUserInput(
 interface RawParsedStep {
   readonly stepIndex: number;
   readonly isCompaction?: boolean;
+  readonly isCanceled?: boolean;
   readonly explicitModel: string | null;
   readonly inheritedModelAtStep: string;
   readonly createdAtMs: number;
   readonly completedAtMs?: number;
   readonly hasExplicitTimestamp: boolean;
+  readonly secondPrecisionTimestamp?: boolean;
   readonly explicitRequestId?: string;
   readonly checkpointEpoch: number;
   readonly inputTokens: number;
@@ -738,6 +742,17 @@ interface RawParsedStep {
   readonly baseDigest: string;
   readonly fingerprintKind: StepFingerprintKind;
 }
+
+const PROVIDER_REQUEST_ID_KEYS = [
+  "request_id",
+  "requestId",
+  "response_id",
+  "responseId",
+  "message_id",
+  "messageId",
+  "generation_id",
+  "generationId",
+] as const;
 
 const EXPLICIT_STEP_REQUEST_ID_KEYS = [
   "request_id",
@@ -758,6 +773,42 @@ const EXPLICIT_STEP_REQUEST_ID_KEYS = [
   "id",
 ] as const;
 
+function extractProviderRequestId(
+  row: Record<string, unknown>,
+): string | undefined {
+  const containers: Array<{ prefix: string; obj: Record<string, unknown> }> = [
+    { prefix: "", obj: row },
+  ];
+  if (row.usage && typeof row.usage === "object" && !Array.isArray(row.usage)) {
+    containers.push({
+      prefix: "usage.",
+      obj: row.usage as Record<string, unknown>,
+    });
+  }
+  if (
+    row.metadata &&
+    typeof row.metadata === "object" &&
+    !Array.isArray(row.metadata)
+  ) {
+    containers.push({
+      prefix: "metadata.",
+      obj: row.metadata as Record<string, unknown>,
+    });
+  }
+  for (const { prefix, obj } of containers) {
+    for (const key of PROVIDER_REQUEST_ID_KEYS) {
+      const v = obj[key];
+      if (typeof v === "string" && v.trim().length > 0) {
+        return `${prefix}${key}:${v.trim()}`.slice(0, 128);
+      }
+      if (typeof v === "number" && Number.isFinite(v)) {
+        return `${prefix}${key}:${v}`.slice(0, 128);
+      }
+    }
+  }
+  return undefined;
+}
+
 function extractExplicitStepRequestId(
   row: Record<string, unknown>,
 ): string | undefined {
@@ -770,7 +821,40 @@ function extractExplicitStepRequestId(
       return `${key}:${v}`.slice(0, 128);
     }
   }
-  return undefined;
+  return extractProviderRequestId(row);
+}
+
+function isBillableJsonlStepStatus(params: {
+  readonly statusRaw: unknown;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly providerRequestId: string | undefined;
+}): { readonly billable: boolean; readonly isCanceled: boolean } {
+  const statusUpper =
+    typeof params.statusRaw === "string" && params.statusRaw.trim().length > 0
+      ? params.statusRaw.trim().toUpperCase()
+      : "DONE";
+  if (statusUpper === "DONE") {
+    return { billable: true, isCanceled: false };
+  }
+  if (statusUpper === "CANCELED" || statusUpper === "CANCELLED") {
+    const totalTokens =
+      params.inputTokens +
+      params.outputTokens +
+      params.cacheReadTokens +
+      params.cacheWriteTokens;
+    // Require concrete upstream execution proof so aborted 0-usage or pre-flight client cancels
+    // are never billed: either a provider request ID with non-zero tokens, or actual generated
+    // output tokens alongside prompt/cache tokens (e.g. compact transcripts omitting request_id).
+    const hasUpstreamProof =
+      (Boolean(params.providerRequestId) && totalTokens > 0) ||
+      (params.outputTokens > 0 &&
+        params.inputTokens + params.cacheReadTokens + params.cacheWriteTokens > 0);
+    return { billable: hasUpstreamProof, isCanceled: true };
+  }
+  return { billable: false, isCanceled: false };
 }
 
 const STRONG_JSONL_IDENTITY_KEYS = [
@@ -874,6 +958,23 @@ export function computeJsonlStepBaseFingerprint(input: {
       strongPairs.push([key, stableSerializeValue(v)]);
     }
   }
+  if (strongPairs.length === 0) {
+    const nestedSources: Array<{ prefix: string; raw: unknown }> = [
+      { prefix: "usage.", raw: input.row.usage },
+      { prefix: "metadata.", raw: input.row.metadata },
+    ];
+    for (const { prefix, raw } of nestedSources) {
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const obj = raw as Record<string, unknown>;
+        for (const key of PROVIDER_REQUEST_ID_KEYS) {
+          const v = obj[key];
+          if (hasNonEmptyIdentityVal(v)) {
+            strongPairs.push([`${prefix}${key}`, stableSerializeValue(v)]);
+          }
+        }
+      }
+    }
+  }
 
   if (strongPairs.length > 0) {
     const payload = JSON.stringify([
@@ -925,17 +1026,58 @@ function toNonNegInt(v: unknown): number {
   return 0;
 }
 
-function parseTimestampMs(raw: unknown, fallbackMs: number): number {
+const ISO_SECOND_PRECISION_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})?$/i;
+
+function parseTimestampWithPrecision(
+  raw: unknown,
+  fallbackMs: number,
+): {
+  readonly ms: number;
+  readonly hasExplicit: boolean;
+  readonly secondPrecision: boolean;
+} {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-    return raw < 10_000_000_000 ? Math.trunc(raw * 1000) : Math.trunc(raw);
+    if (raw < 10_000_000_000) {
+      return {
+        ms: Math.trunc(raw * 1000),
+        hasExplicit: true,
+        secondPrecision: Number.isInteger(raw),
+      };
+    }
+    return { ms: Math.trunc(raw), hasExplicit: true, secondPrecision: false };
   }
   if (typeof raw === "string" && raw.trim().length > 0) {
-    const parsed = Date.parse(raw);
-    if (Number.isFinite(parsed)) {
-      return parsed;
+    const trimmed = raw.trim();
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return {
+        ms: Math.trunc(parsed),
+        hasExplicit: true,
+        secondPrecision: ISO_SECOND_PRECISION_RE.test(trimmed),
+      };
     }
   }
-  return fallbackMs;
+  return { ms: fallbackMs, hasExplicit: false, secondPrecision: false };
+}
+
+function parseTimestampMs(raw: unknown, fallbackMs: number): number {
+  return parseTimestampWithPrecision(raw, fallbackMs).ms;
+}
+
+export interface ResolveAccountTimestampOptions {
+  /**
+   * True ONLY when `occurredAtMs` came from a whole-second precision timestamp (e.g. JSONL ISO string
+   * without sub-second digits or integer Unix seconds) and no millisecond-precision `.db` `created_at`
+   * was available.
+   */
+  readonly secondPrecisionTimestamp?: boolean;
+  /**
+   * Strictly verified finalized step completion timestamp (`steps.metadata` `tag 8` ONLY — NEVER
+   * `tag 7` `updated_at` — or explicit JSONL `completed_at`). Used solely for tightly bounded
+   * (`<= SAME_SEAT_RESUME_RACE_GRACE_MS`) same-seat resume boundary resolution.
+   */
+  readonly strictCompletedAtMs?: number | null;
 }
 
 /**
@@ -991,7 +1133,8 @@ export class LocalStateDatabase {
       );
       CREATE TABLE IF NOT EXISTS identity_gaps (
         start_ms INTEGER NOT NULL,
-        end_ms INTEGER PRIMARY KEY
+        end_ms INTEGER PRIMARY KEY,
+        same_seat_account TEXT
       );
 
       CREATE TABLE IF NOT EXISTS outbound_events_queue (
@@ -1157,6 +1300,23 @@ export class LocalStateDatabase {
       // Non-fatal schema upgrade check
     }
 
+    try {
+      const gapCols = new Set(
+        (
+          this.db
+            .prepare("PRAGMA table_info(identity_gaps)")
+            .all() as Array<{ name?: string }>
+        ).map((c) => String(c.name ?? "")),
+      );
+      if (!gapCols.has("same_seat_account")) {
+        this.db.exec(
+          "ALTER TABLE identity_gaps ADD COLUMN same_seat_account TEXT;",
+        );
+      }
+    } catch {
+      // Non-fatal schema upgrade check
+    }
+
     // Seed baseline `("local_bypass", 0)` row on fresh DB init so pre-enrollment history NEVER leaks onto a family account!
     try {
       const cntRow = this.db
@@ -1240,9 +1400,16 @@ export class LocalStateDatabase {
     accountBlindIdOrBypass: string,
     sinceMs: number = Date.now(),
     storageMtimeMs?: number | null,
+    confirmedAtMs?: number | null,
   ): void {
     const next = normalizeAttributionAccount(accountBlindIdOrBypass);
-    const at = Math.trunc(sinceMs);
+    const rawAt = Math.trunc(sinceMs);
+    const confirmedAt = Math.max(
+      rawAt,
+      typeof confirmedAtMs === "number" && Number.isFinite(confirmedAtMs)
+        ? Math.trunc(confirmedAtMs)
+        : rawAt,
+    );
     const storage = Math.max(0, Math.trunc(storageMtimeMs || 0));
     const latest = this.db.prepare(`SELECT t.id, t.account_blind_id, t.since_ms,
       o.confirmed_ms, o.storage_ms FROM account_timeline t
@@ -1255,21 +1422,39 @@ export class LocalStateDatabase {
     // When the host identity source changed while observation was interrupted,
     // there is no proof that intervening steps belong to either family seat.
     // Keep only the interval locally, never send its contents or move prior charges.
-    const uncertain = latest && prior && isFamilyAccountAttribution(prior) && confirmed > 0 &&
-      at - confirmed > 10 * 60_000 && (!same || (storageMtimeMs !== undefined &&
-        (storage === 0 || (storage !== latest.storage_ms && storage > confirmed))));
+    const uncertain = Boolean(
+      latest &&
+        prior &&
+        isFamilyAccountAttribution(prior) &&
+        confirmed > 0 &&
+        confirmedAt - confirmed > 10 * 60_000 &&
+        (!same ||
+          (storageMtimeMs !== undefined &&
+            (storage === 0 || (storage !== latest.storage_ms && storage > confirmed)))),
+    );
+    let at =
+      latest && latest.since_ms > 0 && rawAt < latest.since_ms
+        ? Math.max(confirmedAt, latest.since_ms)
+        : rawAt;
+    if (uncertain && at <= confirmed) {
+      at = confirmedAt;
+    }
     if (uncertain) {
-      this.db.prepare("INSERT OR IGNORE INTO identity_gaps(start_ms,end_ms) VALUES (?,?)")
-        .run(confirmed + 1, at);
-      this.db.prepare("INSERT INTO account_timeline(account_blind_id,since_ms) VALUES (?,?)")
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO identity_gaps(start_ms,end_ms,same_seat_account) VALUES (?,?,?)",
+        )
+        .run(confirmed + 1, at, same ? next : null);
+      this.db
+        .prepare("INSERT INTO account_timeline(account_blind_id,since_ms) VALUES (?,?)")
         .run(PERSONAL_BYPASS_ACCOUNT, confirmed + 1);
     }
-    if (same && at <= confirmed) return;
+    if (same && confirmedAt <= confirmed) return;
     const id = same && !uncertain ? latest.id : this.db.prepare(
       "INSERT INTO account_timeline (account_blind_id, since_ms) VALUES (?, ?)",
     ).run(next, at).lastInsertRowid;
     this.db.prepare(`INSERT OR REPLACE INTO identity_observations
-      (transition_id,confirmed_ms,storage_ms) VALUES (?,?,?)`).run(id, at, storage);
+      (transition_id,confirmed_ms,storage_ms) VALUES (?,?,?)`).run(id, confirmedAt, storage);
   }
 
   /**
@@ -1277,21 +1462,81 @@ export class LocalStateDatabase {
    * - If a real timeline entry (`since_ms > 0`) covers `occurredAtMs`, returns it.
    * - If `occurredAtMs` predates the earliest real timeline entry by any duration, returns `"personal_bypass"`
    *   (NEVER falls back to `activeAccountBlindId`, blocking all pre-enrollment historical leaks!).
+   * - If `occurredAtMs` falls inside an `identity_gaps` interval `[start_ms, end_ms)`, returns `"personal_bypass"`
+   *   EXCEPT on a tightly bounded same-seat resume boundary (`same_seat_account` matches on all overlapping gaps)
+   *   where EITHER whole-second truncation (`<1s` before `end_ms`) OR strict `tag 8` completion after `end_ms`
+   *   (`<= SAME_SEAT_RESUME_RACE_GRACE_MS` before `end_ms`) proves the step belongs to the confirmed resumed turn.
    * - If no real timeline entry exists yet, allows `"local_only"` when explicitly requested; otherwise returns `"personal_bypass"`.
    */
   public resolveAccountAtTimestamp(
     occurredAtMs: number,
     fallbackAccountOrBypass: string,
+    opts?: ResolveAccountTimestampOptions,
   ): AccountAttributionTarget {
     const ts = Math.trunc(occurredAtMs);
     // Strict cross-account isolation: any step inside an uncertain `identity_gaps` interval
     // `[start_ms, end_ms)` MUST NEVER attribute to a family account even if forked or copied!
-    const inGap = this.db
+    const gaps = this.db
       .prepare(
-        "SELECT 1 FROM identity_gaps WHERE start_ms <= ? AND end_ms > ? LIMIT 1",
+        "SELECT start_ms, end_ms, same_seat_account FROM identity_gaps WHERE start_ms <= ? AND end_ms > ? ORDER BY end_ms DESC",
       )
-      .get(ts, ts);
-    if (inGap) {
+      .all(ts, ts) as Array<{
+      start_ms: number;
+      end_ms: number;
+      same_seat_account?: string | null;
+    }>;
+    if (gaps.length > 0) {
+      let rescuedSeat: string | null = null;
+      let maxGapEndMs = 0;
+      let allRescuable = true;
+      for (const gap of gaps) {
+        const seat =
+          typeof gap.same_seat_account === "string" &&
+          isFamilyAccountAttribution(gap.same_seat_account)
+            ? normalizeAttributionAccount(gap.same_seat_account)
+            : null;
+        if (!seat || (rescuedSeat !== null && rescuedSeat !== seat)) {
+          allRescuable = false;
+          break;
+        }
+        rescuedSeat = seat;
+        if (gap.end_ms > maxGapEndMs) {
+          maxGapEndMs = gap.end_ms;
+        }
+      }
+      if (allRescuable && rescuedSeat && opts) {
+        const sameSecondBoundaryOverlap =
+          Boolean(opts.secondPrecisionTimestamp) &&
+          ts % 1_000 === 0 &&
+          maxGapEndMs - ts > 0 &&
+          maxGapEndMs - ts < 1_000;
+        const rawComp =
+          typeof opts.strictCompletedAtMs === "number" &&
+          Number.isFinite(opts.strictCompletedAtMs)
+            ? Math.trunc(opts.strictCompletedAtMs)
+            : null;
+        const completedAfterGapInSameSeat =
+          rawComp !== null &&
+          maxGapEndMs - ts > 0 &&
+          maxGapEndMs - ts <= SAME_SEAT_RESUME_RACE_GRACE_MS &&
+          rawComp >= maxGapEndMs &&
+          rawComp - ts <= 30 * 60_000;
+
+        if (sameSecondBoundaryOverlap || completedAfterGapInSameSeat) {
+          // Verify BOTH `maxGapEndMs` and (when used) `rawComp` cleanly resolve to `rescuedSeat`
+          // with zero rescue options so subsequent/overlapping switches or gaps always fail closed.
+          const resolvedAtGapEnd = this.resolveAccountAtTimestamp(
+            maxGapEndMs,
+            fallbackAccountOrBypass,
+          );
+          const resolvedAtComp = completedAfterGapInSameSeat
+            ? this.resolveAccountAtTimestamp(rawComp!, fallbackAccountOrBypass)
+            : resolvedAtGapEnd;
+          if (resolvedAtGapEnd === rescuedSeat && resolvedAtComp === rescuedSeat) {
+            return rescuedSeat;
+          }
+        }
+      }
       return PERSONAL_BYPASS_ACCOUNT;
     }
 
@@ -2337,51 +2582,81 @@ interface ParsedStepSlotKey {
   readonly stepIndex: number;
   readonly revision: number;
   readonly isCompaction: boolean;
+  readonly isCanceled: boolean;
 }
 
-const STEP_SLOT_KEY_RE = /^(\d+)(?:#r([1-9]\d*)|#cp(\d+))?$/;
+const STEP_SLOT_KEY_RE = /^(\d+)(?:#r([1-9]\d*)|#cp(\d+)|#cx(\d+)|#cpcx(\d+))?$/;
 const STREAMING_AMENDMENT_SKEW_MS = 10_000;
 
 function parseStepSlotKey(slotKey: string): ParsedStepSlotKey | null {
   const match = STEP_SLOT_KEY_RE.exec(slotKey);
   if (!match) return null;
   const stepIndex = Number(match[1]);
-  const isCompaction = match[3] !== undefined;
-  const revision = isCompaction
-    ? Number(match[3])
-    : match[2]
-      ? Number(match[2])
-      : 0;
+  const isCpCx = match[5] !== undefined;
+  const isCompaction = isCpCx || match[3] !== undefined;
+  const isCanceled = isCpCx || match[4] !== undefined;
+  const revision = isCpCx
+    ? Number(match[5])
+    : match[4] !== undefined
+      ? Number(match[4])
+      : match[3] !== undefined
+        ? Number(match[3])
+        : match[2]
+          ? Number(match[2])
+          : 0;
   if (!Number.isSafeInteger(stepIndex) || !Number.isSafeInteger(revision)) {
     return null;
   }
-  return { stepIndex, revision, isCompaction };
+  return { stepIndex, revision, isCompaction, isCanceled };
 }
 
-function formatStepSlotFamilyKey(stepIndex: number, isCompaction: boolean): string {
-  return `${stepIndex}:${isCompaction ? "cp" : "st"}`;
+function formatStepSlotFamilyKey(
+  stepIndex: number,
+  isCompaction: boolean,
+  isCanceled = false,
+): string {
+  if (isCompaction) {
+    return `${stepIndex}:${isCanceled ? "cpcx" : "cp"}`;
+  }
+  return `${stepIndex}:${isCanceled ? "cx" : "st"}`;
 }
 
 function formatStepSlotKey(
   stepIndex: number,
   revision: number,
   isCompaction = false,
+  isCanceled = false,
 ): string {
-  if (isCompaction) {
-    return `${stepIndex}#cp${Math.max(0, revision)}`;
+  const rev = Math.max(0, revision);
+  if (isCompaction && isCanceled) {
+    return `${stepIndex}#cpcx${rev}`;
   }
-  return revision <= 0 ? String(stepIndex) : `${stepIndex}#r${revision}`;
+  if (isCompaction) {
+    return `${stepIndex}#cp${rev}`;
+  }
+  if (isCanceled) {
+    return `${stepIndex}#cx${rev}`;
+  }
+  return rev <= 0 ? String(stepIndex) : `${stepIndex}#r${rev}`;
 }
 
 function formatStepRevisionSeed(
   baseSeed: string,
   revision: number,
   isCompaction = false,
+  isCanceled = false,
 ): string {
-  if (isCompaction) {
-    return `${baseSeed}#cp${Math.max(0, revision)}`;
+  const rev = Math.max(0, revision);
+  if (isCompaction && isCanceled) {
+    return `${baseSeed}#cpcx${rev}`;
   }
-  return revision <= 0 ? baseSeed : `${baseSeed}#r${revision}`;
+  if (isCompaction) {
+    return `${baseSeed}#cp${rev}`;
+  }
+  if (isCanceled) {
+    return `${baseSeed}#cx${rev}`;
+  }
+  return rev <= 0 ? baseSeed : `${baseSeed}#r${rev}`;
 }
 
 function compareStepSlotKeysDesc(aKey: string, bKey: string): number {
@@ -2394,6 +2669,9 @@ function compareStepSlotKeysDesc(aKey: string, bKey: string): number {
     if (aParsed.isCompaction !== bParsed.isCompaction) {
       return aParsed.isCompaction ? 1 : -1;
     }
+    if (aParsed.isCanceled !== bParsed.isCanceled) {
+      return aParsed.isCanceled ? 1 : -1;
+    }
     return bParsed.revision - aParsed.revision;
   }
   if (bParsed) return 1;
@@ -2404,6 +2682,7 @@ function compareStepSlotKeysDesc(aKey: string, bKey: string): number {
 interface StepSlotSnapshotComparable {
   readonly model?: string;
   readonly isCompaction?: boolean;
+  readonly isCanceled?: boolean;
   readonly inTokens: number;
   readonly outTokens: number;
   readonly crTokens: number;
@@ -2421,9 +2700,36 @@ function isSameStepStreamingAmendment(
   intervenedByOtherStep: boolean,
 ): boolean {
   // 0. Never merge a `CHECKPOINT` compaction call with a `PLANNER_RESPONSE` turn,
+  //    never merge a terminal `CANCELED` turn with a distinct `DONE` retry (or another
+  //    `CANCELED` attempt) unless they prove identical upstream `requestId` (or identical
+  //    `CANCELED` status + exact same explicit timestamp for same-request finalization flush),
   //    and never merge across distinct explicit models on the same `step_index`.
   if (Boolean(prior.isCompaction) !== Boolean(step.isCompaction)) {
     return false;
+  }
+  if (Boolean(prior.isCanceled) !== Boolean(step.isCanceled)) {
+    if (
+      !(
+        prior.requestId &&
+        step.explicitRequestId &&
+        prior.requestId === step.explicitRequestId
+      )
+    ) {
+      return false;
+    }
+  } else if (prior.isCanceled && step.isCanceled) {
+    if (prior.requestId && step.explicitRequestId) {
+      if (prior.requestId !== step.explicitRequestId) {
+        return false;
+      }
+    } else if (
+      intervenedByOtherStep ||
+      !step.hasExplicitTimestamp ||
+      prior.createdAtMs === undefined ||
+      step.createdAtMs !== prior.createdAtMs
+    ) {
+      return false;
+    }
   }
   if (
     prior.model &&
@@ -2477,6 +2783,65 @@ function isSameStepStreamingAmendment(
     return Math.abs(stepMinuteMs - prior.occurredMinuteMs) <= 60_000;
   }
   return stepMinuteMs === prior.occurredMinuteMs;
+}
+
+function resolveMatchingSlotForStep<T extends StepSlotSnapshotComparable>(
+  latestSlotByStepFamily: ReadonlyMap<string, T>,
+  step: RawParsedStep,
+  intervenedByOtherStep: boolean,
+): {
+  readonly familyKey: string;
+  readonly latest: T | undefined;
+  readonly isAmendment: boolean;
+  readonly slotIsCanceled: boolean;
+} {
+  const stepIsCompaction = Boolean(step.isCompaction);
+  const stepIsCanceled = Boolean(step.isCanceled);
+  const primaryFamilyKey = formatStepSlotFamilyKey(
+    step.stepIndex,
+    stepIsCompaction,
+    stepIsCanceled,
+  );
+  const primaryLatest = latestSlotByStepFamily.get(primaryFamilyKey);
+  if (
+    primaryLatest &&
+    isSameStepStreamingAmendment(primaryLatest, step, intervenedByOtherStep)
+  ) {
+    return {
+      familyKey: primaryFamilyKey,
+      latest: primaryLatest,
+      isAmendment: true,
+      slotIsCanceled: stepIsCanceled,
+    };
+  }
+  // If a `DONE` row and a prior `CANCELED` slot (or vice versa) prove the EXACT same explicit
+  // requestId on the same `step_index`, amend the existing slot in place instead of double-billing.
+  if (step.explicitRequestId) {
+    const crossFamilyKey = formatStepSlotFamilyKey(
+      step.stepIndex,
+      stepIsCompaction,
+      !stepIsCanceled,
+    );
+    const crossLatest = latestSlotByStepFamily.get(crossFamilyKey);
+    if (
+      crossLatest?.requestId &&
+      crossLatest.requestId === step.explicitRequestId &&
+      isSameStepStreamingAmendment(crossLatest, step, intervenedByOtherStep)
+    ) {
+      return {
+        familyKey: crossFamilyKey,
+        latest: crossLatest,
+        isAmendment: true,
+        slotIsCanceled: !stepIsCanceled,
+      };
+    }
+  }
+  return {
+    familyKey: primaryFamilyKey,
+    latest: primaryLatest,
+    isAmendment: false,
+    slotIsCanceled: stepIsCanceled,
+  };
 }
 
 interface PreParsedJsonlBatch {
@@ -2652,10 +3017,6 @@ function readJsonlBatchBounded(params: {
           // Pre-barrier separates pre-compact turns from this compaction LLM call
           checkpointEpoch += 1;
 
-          const statusUpper =
-            typeof parsedRow.status === "string"
-              ? parsedRow.status.toUpperCase()
-              : "DONE";
           const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
           const usageNode =
             parsedRow.usage && typeof parsedRow.usage === "object"
@@ -2685,8 +3046,17 @@ function readJsonlBatchBounded(params: {
               usageNode?.cache_write_tokens ??
               usageNode?.cacheWriteTokens,
           );
+          const providerRequestId = extractProviderRequestId(parsedRow);
+          const statusEval = isBillableJsonlStepStatus({
+            statusRaw: parsedRow.status,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            providerRequestId,
+          });
           if (
-            statusUpper === "DONE" &&
+            statusEval.billable &&
             typeof rawStepIdx === "number" &&
             Number.isInteger(rawStepIdx) &&
             rawStepIdx >= 0 &&
@@ -2701,11 +3071,9 @@ function readJsonlBatchBounded(params: {
                 : null;
             const rawTs =
               parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp;
-            const explicitTsMs = parseTimestampMs(rawTs, -1);
-            const hasExplicitTimestamp = explicitTsMs > 0;
-            const createdAtMs = hasExplicitTimestamp
-              ? explicitTsMs
-              : mtimeMs || nowMs;
+            const parsedTs = parseTimestampWithPrecision(rawTs, mtimeMs || nowMs);
+            const hasExplicitTimestamp = parsedTs.hasExplicit;
+            const createdAtMs = parsedTs.ms;
             const rawCompletedTs =
               parsedRow.completed_at ??
               parsedRow.completedAt ??
@@ -2726,11 +3094,15 @@ function readJsonlBatchBounded(params: {
             parsedStepsInBatch.push({
               stepIndex: rawStepIdx,
               isCompaction: true,
+              ...(statusEval.isCanceled ? { isCanceled: true } : {}),
               explicitModel,
               inheritedModelAtStep: inheritedModel,
               createdAtMs,
               ...(completedTsMs > 0 ? { completedAtMs: completedTsMs } : {}),
               hasExplicitTimestamp,
+              ...(parsedTs.secondPrecision
+                ? { secondPrecisionTimestamp: true }
+                : {}),
               explicitRequestId,
               checkpointEpoch,
               inputTokens,
@@ -2760,14 +3132,6 @@ function readJsonlBatchBounded(params: {
         }
 
         if (rowType === "PLANNER_RESPONSE") {
-          // Only bill finalized `DONE` steps (`audit/01` M-01)
-          if (
-            typeof parsedRow.status === "string" &&
-            parsedRow.status.toUpperCase() !== "DONE"
-          ) {
-            return;
-          }
-
           const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
           if (
             typeof rawStepIdx !== "number" ||
@@ -2806,6 +3170,20 @@ function readJsonlBatchBounded(params: {
               usageNode?.cache_write_tokens ??
               usageNode?.cacheWriteTokens,
           );
+          const providerRequestId = extractProviderRequestId(parsedRow);
+          // Bill finalized `DONE` steps (`audit/01` M-01) and terminal `CANCELED` steps that
+          // carry concrete upstream billing proof (`providerRequestId` + tokens or generated output).
+          const statusEval = isBillableJsonlStepStatus({
+            statusRaw: parsedRow.status,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            providerRequestId,
+          });
+          if (!statusEval.billable) {
+            return;
+          }
 
           const explicitModel =
             typeof parsedRow.model === "string" &&
@@ -2820,11 +3198,9 @@ function readJsonlBatchBounded(params: {
 
           const rawTs =
             parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp;
-          const explicitTsMs = parseTimestampMs(rawTs, -1);
-          const hasExplicitTimestamp = explicitTsMs > 0;
-          const createdAtMs = hasExplicitTimestamp
-            ? explicitTsMs
-            : mtimeMs || nowMs;
+          const parsedTs = parseTimestampWithPrecision(rawTs, mtimeMs || nowMs);
+          const hasExplicitTimestamp = parsedTs.hasExplicit;
+          const createdAtMs = parsedTs.ms;
           const rawCompletedTs =
             parsedRow.completed_at ??
             parsedRow.completedAt ??
@@ -2848,11 +3224,15 @@ function readJsonlBatchBounded(params: {
           // amendments can be distinguished from rewind / retry / `/compact` `step_index` reuse.
           parsedStepsInBatch.push({
             stepIndex: rawStepIdx,
+            ...(statusEval.isCanceled ? { isCanceled: true } : {}),
             explicitModel,
             inheritedModelAtStep: inheritedModel,
             createdAtMs,
             ...(completedTsMs > 0 ? { completedAtMs: completedTsMs } : {}),
             hasExplicitTimestamp,
+            ...(parsedTs.secondPrecision
+              ? { secondPrecisionTimestamp: true }
+              : {}),
             explicitRequestId,
             checkpointEpoch,
             inputTokens,
@@ -3376,6 +3756,7 @@ async function scanTranscriptIncrementalAttempt(
   interface ResolvedBatchTurn {
     readonly slotKey: string;
     readonly revision: number;
+    readonly slotIsCanceled: boolean;
     step: RawParsedStep;
     resolvedAccount: AccountAttributionTarget;
     readonly persistedOldDig?: StepDigestSnapshot;
@@ -3384,14 +3765,24 @@ async function scanTranscriptIncrementalAttempt(
 
   const latestSlotByStepFamily = new Map<string, ActiveSlotTracker>();
   const latestOverallSlotKeyByStep = new Map<number, string>();
+  const knownSlotKeysByStep = new Map<number, Set<string>>();
   const priorBlobDigestsByStep = new Map<number, Set<string>>();
   const priorMaxCreatedAtByStep = new Map<number, number>();
   let lastStepIndex: number | null = null;
+  const registerKnownSlotKey = (stepIndex: number, slotKey: string) => {
+    let set = knownSlotKeysByStep.get(stepIndex);
+    if (!set) {
+      set = new Set<string>();
+      knownSlotKeysByStep.set(stepIndex, set);
+    }
+    set.add(slotKey);
+  };
   if (!fullRescanned) {
     let inferredMaxStepIdx = -1;
     for (const [slotKey, dig] of Object.entries(oldStepDigests)) {
       const parsed = parseStepSlotKey(slotKey);
       if (!parsed) continue;
+      registerKnownSlotKey(parsed.stepIndex, slotKey);
       if (parsed.stepIndex > inferredMaxStepIdx) {
         inferredMaxStepIdx = parsed.stepIndex;
       }
@@ -3417,6 +3808,7 @@ async function scanTranscriptIncrementalAttempt(
       const familyKey = formatStepSlotFamilyKey(
         parsed.stepIndex,
         parsed.isCompaction,
+        parsed.isCanceled,
       );
       const prevLatest = latestSlotByStepFamily.get(familyKey);
       if (!prevLatest || parsed.revision > prevLatest.revision) {
@@ -3427,6 +3819,7 @@ async function scanTranscriptIncrementalAttempt(
           revision: parsed.revision,
           model: dig.model,
           isCompaction: parsed.isCompaction || dig.isCompaction === 1,
+          isCanceled: dig.isCanceled === 1,
           inTokens: dig.inTokens,
           outTokens: dig.outTokens,
           crTokens: dig.crTokens,
@@ -3452,10 +3845,16 @@ async function scanTranscriptIncrementalAttempt(
     }
   }
 
+  const lastBatchIdxByStep = new Map<number, number>();
+  for (let i = 0; i < parsedStepsInBatch.length; i++) {
+    lastBatchIdxByStep.set(parsedStepsInBatch[i]!.stepIndex, i);
+  }
+
   const resolvedBatchTurns: ResolvedBatchTurn[] = [];
   const latestBypassedByStep = new Map<string, RawParsedStep>();
 
-  for (const rawStep of parsedStepsInBatch) {
+  for (let batchPos = 0; batchPos < parsedStepsInBatch.length; batchPos++) {
+    const rawStep = parsedStepsInBatch[batchPos]!;
     const promptWindow = rawStep.inputTokens + rawStep.cacheReadTokens;
     if (promptWindow > 0) {
       activeContextTokens = promptWindow;
@@ -3467,16 +3866,74 @@ async function scanTranscriptIncrementalAttempt(
     lastStepIndex = rawStep.stepIndex;
 
     const stepIsCompaction = Boolean(rawStep.isCompaction);
-    const familyKey = formatStepSlotFamilyKey(rawStep.stepIndex, stepIsCompaction);
+    const stepIsCanceled = Boolean(rawStep.isCanceled);
+    const bypassFamilyKey = formatStepSlotFamilyKey(
+      rawStep.stepIndex,
+      stepIsCompaction,
+      stepIsCanceled,
+    );
+
+    const sqliteStepTypeForAttr = sqliteCal?.stepTypes?.get(rawStep.stepIndex);
+    const sqliteTypeMatchesForAttr =
+      Boolean(sqliteCal) &&
+      (stepIsCompaction
+        ? sqliteStepTypeForAttr === 23
+        : sqliteStepTypeForAttr !== 23);
+
+    let attributionCreatedAtMs = rawStep.createdAtMs;
+    let attributionSecondPrecision = Boolean(rawStep.secondPrecisionTimestamp);
+    let attributionStrictCompletedAtMs: number | null =
+      rawStep.completedAtMs ?? null;
+
+    if (sqliteTypeMatchesForAttr) {
+      const dbCreatedMs = sqliteCal?.stepCreatedAtMs?.get(rawStep.stepIndex);
+      if (
+        typeof dbCreatedMs === "number" &&
+        Number.isFinite(dbCreatedMs) &&
+        rawStep.secondPrecisionTimestamp &&
+        dbCreatedMs >= rawStep.createdAtMs &&
+        dbCreatedMs < rawStep.createdAtMs + 1_000
+      ) {
+        attributionCreatedAtMs = dbCreatedMs;
+        attributionSecondPrecision = false;
+      }
+
+      const dbStrictCompletedMs = sqliteCal?.stepStrictCompletedAtMs?.get(
+        rawStep.stepIndex,
+      );
+      if (
+        typeof dbStrictCompletedMs === "number" &&
+        Number.isFinite(dbStrictCompletedMs) &&
+        dbStrictCompletedMs >= attributionCreatedAtMs &&
+        dbStrictCompletedMs - attributionCreatedAtMs <= 30 * 60_000
+      ) {
+        const dbCreatedMatchesStep =
+          typeof dbCreatedMs === "number" && Number.isFinite(dbCreatedMs)
+            ? rawStep.secondPrecisionTimestamp
+              ? dbCreatedMs >= rawStep.createdAtMs &&
+                dbCreatedMs < rawStep.createdAtMs + 1_000
+              : Math.abs(dbCreatedMs - rawStep.createdAtMs) <= 2_000
+            : !priorMaxCreatedAtByStep.has(rawStep.stepIndex) &&
+              lastBatchIdxByStep.get(rawStep.stepIndex) === batchPos;
+        if (dbCreatedMatchesStep) {
+          attributionStrictCompletedAtMs = dbStrictCompletedMs;
+        }
+      }
+    }
 
     const resolvedAccount = params.stateDb.resolveAccountAtTimestamp(
-      rawStep.createdAtMs,
+      attributionCreatedAtMs,
       params.fallbackAccountOrBypass,
+      {
+        secondPrecisionTimestamp: attributionSecondPrecision,
+        strictCompletedAtMs: attributionStrictCompletedAtMs,
+      },
     );
     if (isPersonalBypassAttribution(resolvedAccount)) {
-      const prevBypassed = latestBypassedByStep.get(familyKey);
+      const prevBypassed = latestBypassedByStep.get(bypassFamilyKey);
       const isSameBypassedStream =
         prevBypassed !== undefined &&
+        Boolean(rawStep.isCanceled) === Boolean(prevBypassed.isCanceled) &&
         rawStep.checkpointEpoch === prevBypassed.checkpointEpoch &&
         rawStep.inputTokens >= prevBypassed.inputTokens &&
         rawStep.outputTokens >= prevBypassed.outputTokens &&
@@ -3487,11 +3944,12 @@ async function scanTranscriptIncrementalAttempt(
           : !rawStep.hasExplicitTimestamp && !prevBypassed.hasExplicitTimestamp
             ? !intervenedByOtherStep
             : rawStep.createdAtMs === prevBypassed.createdAtMs ||
-              (!intervenedByOtherStep &&
+              (!rawStep.isCanceled &&
+                !intervenedByOtherStep &&
                 rawStep.createdAtMs > prevBypassed.createdAtMs &&
                 rawStep.createdAtMs - prevBypassed.createdAtMs <=
                   STREAMING_AMENDMENT_SKEW_MS));
-      latestBypassedByStep.set(familyKey, rawStep);
+      latestBypassedByStep.set(bypassFamilyKey, rawStep);
       if (!isSameBypassedStream) {
         bypassDroppedSteps++;
       }
@@ -3500,14 +3958,16 @@ async function scanTranscriptIncrementalAttempt(
 
     const stepIdx = rawStep.stepIndex;
     const stepOccurredMinuteMs = Math.floor(rawStep.createdAtMs / 60_000) * 60_000;
-    const latest = latestSlotByStepFamily.get(familyKey);
-    const isAmendment = Boolean(
-      latest &&
-        isSameStepStreamingAmendment(latest, rawStep, intervenedByOtherStep),
+    const matchedSlot = resolveMatchingSlotForStep(
+      latestSlotByStepFamily,
+      rawStep,
+      intervenedByOtherStep,
     );
+    const { familyKey, latest, isAmendment, slotIsCanceled } = matchedSlot;
 
     if (isAmendment && latest) {
       latestOverallSlotKeyByStep.set(stepIdx, latest.slotKey);
+      registerKnownSlotKey(stepIdx, latest.slotKey);
       if (latest.source === "batch") {
         const targetTurn = resolvedBatchTurns[latest.batchTurnIndex]!;
         targetTurn.step = rawStep;
@@ -3516,6 +3976,7 @@ async function scanTranscriptIncrementalAttempt(
           ...latest,
           model: rawStep.explicitModel ?? latest.model,
           isCompaction: stepIsCompaction,
+          isCanceled: stepIsCanceled,
           inTokens: rawStep.inputTokens,
           outTokens: rawStep.outputTokens,
           crTokens: rawStep.cacheReadTokens,
@@ -3531,6 +3992,7 @@ async function scanTranscriptIncrementalAttempt(
         resolvedBatchTurns.push({
           slotKey: latest.slotKey,
           revision: latest.revision,
+          slotIsCanceled,
           step: rawStep,
           resolvedAccount,
           persistedOldDig: latest.persistedOldDig,
@@ -3543,6 +4005,7 @@ async function scanTranscriptIncrementalAttempt(
           revision: latest.revision,
           model: rawStep.explicitModel ?? latest.model,
           isCompaction: stepIsCompaction,
+          isCanceled: stepIsCanceled,
           inTokens: rawStep.inputTokens,
           outTokens: rawStep.outputTokens,
           crTokens: rawStep.cacheReadTokens,
@@ -3558,18 +4021,25 @@ async function scanTranscriptIncrementalAttempt(
       }
     } else {
       const nextRevision = latest ? latest.revision + 1 : 0;
-      const slotKey = formatStepSlotKey(stepIdx, nextRevision, stepIsCompaction);
+      const slotKey = formatStepSlotKey(
+        stepIdx,
+        nextRevision,
+        stepIsCompaction,
+        slotIsCanceled,
+      );
       const persistedOldDig = fullRescanned ? oldStepDigests[slotKey] : undefined;
       const turnIdx = resolvedBatchTurns.length;
       resolvedBatchTurns.push({
         slotKey,
         revision: nextRevision,
+        slotIsCanceled,
         step: rawStep,
         resolvedAccount,
         persistedOldDig,
         isPersistedAmendment: false,
       });
       latestOverallSlotKeyByStep.set(stepIdx, slotKey);
+      registerKnownSlotKey(stepIdx, slotKey);
       latestSlotByStepFamily.set(familyKey, {
         source: "batch",
         batchTurnIndex: turnIdx,
@@ -3581,6 +4051,7 @@ async function scanTranscriptIncrementalAttempt(
             ? rawStep.inheritedModelAtStep
             : undefined),
         isCompaction: stepIsCompaction,
+        isCanceled: stepIsCanceled,
         inTokens: rawStep.inputTokens,
         outTokens: rawStep.outputTokens,
         crTokens: rawStep.cacheReadTokens,
@@ -3595,7 +4066,7 @@ async function scanTranscriptIncrementalAttempt(
     }
   }
 
-  // Lazily extract full SQLite step details ONLY when a rewound `#rN`/`#cpN` slot is eligible for
+  // Lazily extract full SQLite step details ONLY when a rewound/multi-slot `#rN`/`#cpN`/`#cxN` step is eligible for
   // Tier-B calibration so we can reject stale `.db` rows even when revision 0 used `"strong"`/`"coarse"`.
   let sqliteExtractedByStepIdx: Map<number, ExtractedConversationDbStep> | null =
     null;
@@ -3604,7 +4075,7 @@ async function scanTranscriptIncrementalAttempt(
       params.sessionSqliteDbPath &&
       resolvedBatchTurns.some(
         (t) =>
-          t.revision > 0 &&
+          (t.revision > 0 || (knownSlotKeysByStep.get(t.step.stepIndex)?.size ?? 0) > 1) &&
           latestOverallSlotKeyByStep.get(t.step.stepIndex) === t.slotKey,
       ),
   );
@@ -3643,18 +4114,21 @@ async function scanTranscriptIncrementalAttempt(
   }
 
   for (const turn of resolvedBatchTurns) {
-    const { slotKey, revision, step, resolvedAccount } = turn;
+    const { slotKey, revision, slotIsCanceled, step, resolvedAccount } = turn;
     const stepIdx = step.stepIndex;
     const oldDig = turn.persistedOldDig;
 
     // `conversations/<sid>.db` reflects only the active branch for `stepIdx`.
     // Never attach active-branch Tier-B SQLite metadata to superseded pre-rewind slots,
     // never cross-contaminate `step_type = 23` (CHECKPOINT) vs `step_type = 15` (PLANNER_RESPONSE),
-    // and never reuse a stale pre-rewind SQLite row on a newly rewound `#rN`/`#cpN` slot.
+    // and never reuse a stale pre-rewind SQLite row on a newly rewound/retried `#rN`/`#cpN`/`#cxN` slot.
     const stepIsCompaction = Boolean(step.isCompaction);
+    const isMultiSlotForStep =
+      revision > 0 || (knownSlotKeysByStep.get(stepIdx)?.size ?? 0) > 1;
     const maxRevForStepFamily =
-      latestSlotByStepFamily.get(formatStepSlotFamilyKey(stepIdx, stepIsCompaction))
-        ?.revision ?? 0;
+      latestSlotByStepFamily.get(
+        formatStepSlotFamilyKey(stepIdx, stepIsCompaction, slotIsCanceled),
+      )?.revision ?? 0;
     const isLatestOverallSlotForStep =
       latestOverallSlotKeyByStep.get(stepIdx) === slotKey;
     const sqliteStepType = sqliteCal?.stepTypes?.get(stepIdx);
@@ -3670,14 +4144,14 @@ async function scanTranscriptIncrementalAttempt(
         ? oldDig.stepBlobDigest
         : undefined;
     const sqliteBlobStolenFromPriorSlot = Boolean(
-      revision > 0 &&
+      isMultiSlotForStep &&
         rawSqliteBlobDigest &&
         priorBlobDigestsByStep.get(stepIdx)?.has(rawSqliteBlobDigest) &&
         rawSqliteBlobDigest !== ownPersistedBlob,
     );
     let sqliteStaleForRewoundSlot = false;
     if (
-      revision > 0 &&
+      isMultiSlotForStep &&
       isLatestOverallSlotForStep &&
       !sqliteTypeMismatch &&
       !sqliteBlobStolenFromPriorSlot &&
@@ -3913,6 +4387,7 @@ async function scanTranscriptIncrementalAttempt(
       eventIdSessionSeed,
       revision,
       stepIsCompaction,
+      slotIsCanceled,
     );
     const eventId =
       oldDig?.eventId ??
@@ -3962,6 +4437,7 @@ async function scanTranscriptIncrementalAttempt(
       costMicroUsd: priced.costMicroUsd,
       isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
       ...(stepIsCompaction ? { isCompaction: 1 as const } : {}),
+      ...(step.isCanceled ? { isCanceled: 1 as const } : {}),
       createdAtMs: step.createdAtMs,
       hasExplicitTimestamp: step.hasExplicitTimestamp,
       ...(step.explicitRequestId ? { requestId: step.explicitRequestId } : {}),
@@ -4787,6 +5263,9 @@ async function scanConversationDbIncrementalAttempt(
     const resolvedAccount = params.stateDb.resolveAccountAtTimestamp(
       step.createdAtMs,
       params.fallbackAccountOrBypass,
+      {
+        strictCompletedAtMs: step.strictCompletedAtMs ?? null,
+      },
     );
     if (isPersonalBypassAttribution(resolvedAccount)) {
       bypassDroppedSteps++;
@@ -5819,6 +6298,7 @@ export async function scanBrainDirectoryIncremental(params: {
                   const famKey = formatStepSlotFamilyKey(
                     parsed.stepIndex,
                     parsed.isCompaction,
+                    parsed.isCanceled,
                   );
                   const prev = slotTrackers.get(famKey);
                   if (!prev || parsed.revision > prev.revision) {
@@ -5827,6 +6307,7 @@ export async function scanBrainDirectoryIncremental(params: {
                       revision: parsed.revision,
                       model: d.model,
                       isCompaction: parsed.isCompaction || d.isCompaction === 1,
+                      isCanceled: d.isCanceled === 1,
                       inTokens: d.inTokens,
                       outTokens: d.outTokens,
                       crTokens: d.crTokens,
@@ -5861,16 +6342,19 @@ export async function scanBrainDirectoryIncremental(params: {
             phase2LastStepIdx = st.stepIndex;
             const stMinuteMs = Math.floor(st.createdAtMs / 60_000) * 60_000;
             const stIsCompaction = Boolean(st.isCompaction);
-            const famKey = formatStepSlotFamilyKey(st.stepIndex, stIsCompaction);
-            const latest = slotTrackers.get(famKey);
-            if (
-              latest &&
-              isSameStepStreamingAmendment(latest, st, intervened)
-            ) {
+            const stIsCanceled = Boolean(st.isCanceled);
+            const matched = resolveMatchingSlotForStep(
+              slotTrackers,
+              st,
+              intervened,
+            );
+            const { familyKey: famKey, latest, isAmendment, slotIsCanceled } = matched;
+            if (isAmendment && latest) {
               slotTrackers.set(famKey, {
                 ...latest,
                 model: st.explicitModel ?? latest.model,
                 isCompaction: stIsCompaction,
+                isCanceled: stIsCanceled,
                 inTokens: st.inputTokens,
                 outTokens: st.outputTokens,
                 crTokens: st.cacheReadTokens,
@@ -5887,6 +6371,7 @@ export async function scanBrainDirectoryIncremental(params: {
                 st.stepIndex,
                 nextRev,
                 stIsCompaction,
+                slotIsCanceled,
               );
               slotKeys.add(nextKey);
               slotTrackers.set(famKey, {
@@ -5898,6 +6383,7 @@ export async function scanBrainDirectoryIncremental(params: {
                     ? st.inheritedModelAtStep
                     : undefined),
                 isCompaction: stIsCompaction,
+                isCanceled: stIsCanceled,
                 inTokens: st.inputTokens,
                 outTokens: st.outputTokens,
                 crTokens: st.cacheReadTokens,

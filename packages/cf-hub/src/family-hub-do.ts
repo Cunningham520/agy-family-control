@@ -116,6 +116,7 @@ const MAX_5H_SPAN_MS = 5 * 3_600_000 + 15 * 60_000;
 const REFILL_PEER_SKEW_MS = 5 * 60_000;
 const HEAVY_COOLDOWN_MS = 2 * 60_000;
 const CALIBRATION_SAMPLE_MAX_AGE_MS = 30 * 86_400_000;
+const NONCE_CLEANUP_INTERVAL_MS = 60_000;
 
 function poolGroup(bucket: string): string {
   return bucket.replace(/-(?:5h|weekly|7d)$/i, "");
@@ -421,6 +422,7 @@ export class FamilyHubDO implements DurableObject {
   private familyIdHint: string | null = null;
   private cachedPolicy: CachedFamilyPolicySnapshot | null = null;
   private cachedPolicyAtMs = 0;
+  private lastNonceCleanupAtMs = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -509,8 +511,14 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       "ALTER TABLE ingested_events ADD COLUMN occurred_minute_ms INTEGER NOT NULL DEFAULT 0",
     );
-    sql.exec(`CREATE INDEX IF NOT EXISTS events_by_pool_reset
-      ON ingested_events(bucket_id, window_reset_at_ms, account_blind_id)`);
+    // Covering index for both per-pulse high-water SUM and refill/rollover `sumWindowCost`.
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_ingested_events_window_cover
+      ON ingested_events(account_blind_id, bucket_id, window_reset_at_ms, occurred_minute_ms, total_tokens, cost_micro_usd)`);
+    // Retention cleanup index for 90-day alarm purge (`DELETE FROM ingested_events WHERE ingested_at_ms <= ?`).
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_ingested_events_ingested_at
+      ON ingested_events(ingested_at_ms)`);
+    // Superseded by `idx_ingested_events_window_cover`; drop to avoid +1 `rows_written` per event write.
+    sql.exec(`DROP INDEX IF EXISTS events_by_pool_reset`);
     sql.exec(`CREATE TABLE IF NOT EXISTS pool_refills (
       bucket_id TEXT PRIMARY KEY, reset_ms INTEGER NOT NULL,
       cutoff_ms INTEGER NOT NULL DEFAULT 0, candidate_ms INTEGER NOT NULL DEFAULT 0,
@@ -586,6 +594,8 @@ export class FamilyHubDO implements DurableObject {
         expires_at_ms        INTEGER NOT NULL
       )
     `);
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_seen_nonces_expires_at
+      ON seen_nonces(expires_at_ms)`);
 
     // 6. Real-time Anti-Carpool Pool Reconciliation state (grace + dynamic clear + cooldown)
     sql.exec(`
@@ -714,6 +724,8 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       `ALTER TABLE calibration_samples_buffer ADD COLUMN window_reset_at_ms INTEGER NOT NULL DEFAULT 0`,
     );
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_calibration_samples_bucket_source_time
+      ON calibration_samples_buffer(bucket_id, sample_source, sampled_at_ms DESC)`);
 
     // 10b. Full-family verified coverage watermarks for multi-device Q37 calibration learning
     sql.exec(`
@@ -797,9 +809,9 @@ export class FamilyHubDO implements DurableObject {
     }
     // Seed per-device pool spend clocks once on rolling upgrade so post-peer solo
     // checkpoints already open across a peer's recent spend are fenced immediately.
-    const seededSpendClock =
-      sql.exec<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM pool_device_spend_clock").toArray()[0]?.cnt ?? 0;
-    if (seededSpendClock === 0) {
+    const hasSeededSpendClock =
+      sql.exec("SELECT 1 FROM pool_device_spend_clock LIMIT 1").toArray().length > 0;
+    if (!hasSeededSpendClock) {
       for (const r of sql.exec<{ bucket_id: string; device_id: string; account_blind_id: string; last_ms: number }>(
         `SELECT bucket_id, device_id, account_blind_id, MAX(ingested_at_ms) AS last_ms
          FROM ingested_events
@@ -848,9 +860,12 @@ export class FamilyHubDO implements DurableObject {
     this.ensureSchema();
     const sql = this.ctx.storage.sql;
     const nonceKey = `${deviceId}:${nonce}`;
+    const shouldCleanup =
+      this.lastNonceCleanupAtMs === 0 ||
+      nowMs < this.lastNonceCleanupAtMs ||
+      nowMs - this.lastNonceCleanupAtMs >= NONCE_CLEANUP_INTERVAL_MS;
 
-    return this.ctx.storage.transactionSync(() => {
-      sql.exec(`DELETE FROM seen_nonces WHERE expires_at_ms <= ?`, nowMs);
+    const accepted = this.ctx.storage.transactionSync(() => {
       const existing = sql
         .exec<{ expires_at_ms: number }>(
           `SELECT expires_at_ms FROM seen_nonces WHERE nonce_key = ?`,
@@ -860,6 +875,9 @@ export class FamilyHubDO implements DurableObject {
       if (existing.length > 0 && existing[0]!.expires_at_ms > nowMs) {
         return false;
       }
+      if (shouldCleanup) {
+        sql.exec(`DELETE FROM seen_nonces WHERE expires_at_ms <= ?`, nowMs);
+      }
       sql.exec(
         `INSERT OR REPLACE INTO seen_nonces (nonce_key, expires_at_ms) VALUES (?, ?)`,
         nonceKey,
@@ -867,6 +885,11 @@ export class FamilyHubDO implements DurableObject {
       );
       return true;
     });
+
+    if (accepted && shouldCleanup) {
+      this.lastNonceCleanupAtMs = nowMs;
+    }
+    return accepted;
   }
 
   private async loadPolicySnapshot(
@@ -3344,7 +3367,7 @@ export class FamilyHubDO implements DurableObject {
                     sampled_at_ms, COALESCE(interval_end_ms, 0) AS interval_end_ms
              FROM calibration_samples_buffer
              WHERE bucket_id = ?
-               AND COALESCE(sample_source, 'legacy') = 'full_coverage_verified'
+               AND sample_source = 'full_coverage_verified'
                AND (price_catalog_version = 0 OR price_catalog_version = ?)
                AND sampled_at_ms >= ?
              ORDER BY sampled_at_ms DESC
@@ -3888,24 +3911,13 @@ export class FamilyHubDO implements DurableObject {
    */
   private async scheduleNextAlarmIfNeeded(nowMs: number): Promise<void> {
     const sql = this.ctx.storage.sql;
-    const pendingCount =
+    const hasPendingWork =
+      sql.exec(`SELECT 1 FROM pending_d1_flush LIMIT 1`).toArray().length > 0 ||
+      sql.exec(`SELECT 1 FROM pending_rollup_breakdowns LIMIT 1`).toArray()
+        .length > 0 ||
       sql
-        .exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM pending_d1_flush`)
-        .toArray()[0]?.cnt ?? 0;
-
-    const pendingBreakdownsCount =
-      sql
-        .exec<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM pending_rollup_breakdowns`,
-        )
-        .toArray()[0]?.cnt ?? 0;
-
-    const pendingAdjCount =
-      sql
-        .exec<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM pending_d1_rollup_adjustments`,
-        )
-        .toArray()[0]?.cnt ?? 0;
+        .exec(`SELECT 1 FROM pending_d1_rollup_adjustments LIMIT 1`)
+        .toArray().length > 0;
 
     const earliestLeaseExpiry =
       sql
@@ -3925,9 +3937,7 @@ export class FamilyHubDO implements DurableObject {
         .toArray()[0]?.min_exp ?? null;
 
     if (
-      pendingCount === 0 &&
-      pendingBreakdownsCount === 0 &&
-      pendingAdjCount === 0 &&
+      !hasPendingWork &&
       earliestLeaseExpiry === null &&
       earliestSlotExpiry === null
     ) {
@@ -4200,14 +4210,11 @@ export class FamilyHubDO implements DurableObject {
       );
 
       // 1. Reclaim expired leases first
-      const expiredCount =
+      const hasExpiredLeases =
         sql
-          .exec<{ cnt: number }>(
-            `SELECT COUNT(*) AS cnt FROM active_leases WHERE expires_at_ms <= ?`,
-            nowMs,
-          )
-          .toArray()[0]?.cnt ?? 0;
-      if (expiredCount > 0) {
+          .exec(`SELECT 1 FROM active_leases WHERE expires_at_ms <= ? LIMIT 1`, nowMs)
+          .toArray().length > 0;
+      if (hasExpiredLeases) {
         sql.exec(`DELETE FROM active_leases WHERE expires_at_ms <= ?`, nowMs);
         leaseChanged = true;
       }
@@ -7179,14 +7186,11 @@ export class FamilyHubDO implements DurableObject {
     // 1. Purge expired active_leases, seen_nonces, and >90d ingested_events
     let expiredLeasesRemoved = false;
     this.ctx.storage.transactionSync(() => {
-      const expLeaseCnt =
+      const hasExpiredLeases =
         sql
-          .exec<{ cnt: number }>(
-            `SELECT COUNT(*) AS cnt FROM active_leases WHERE expires_at_ms <= ?`,
-            nowMs,
-          )
-          .toArray()[0]?.cnt ?? 0;
-      if (expLeaseCnt > 0) {
+          .exec(`SELECT 1 FROM active_leases WHERE expires_at_ms <= ? LIMIT 1`, nowMs)
+          .toArray().length > 0;
+      if (hasExpiredLeases) {
         sql.exec(`DELETE FROM active_leases WHERE expires_at_ms <= ?`, nowMs);
         expiredLeasesRemoved = true;
       }
@@ -7197,6 +7201,7 @@ export class FamilyHubDO implements DurableObject {
         nowMs - INGESTED_RETENTION_MS,
       );
     });
+    this.lastNonceCleanupAtMs = nowMs;
 
     if (expiredLeasesRemoved) {
       this.broadcastLeaseUpdated(nowMs);

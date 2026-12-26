@@ -40,6 +40,7 @@ import {
 import {
   computeStateSealMac,
   extractHookHeartbeatSecurityFields,
+  extractHookTriggerSecurityFields,
   extractQuotaStateSecurityFields,
   verifyStateSealMac,
 } from "@agy-family-control/core/src/crypto-e2ee.ts";
@@ -201,6 +202,9 @@ export interface DetachedSpawnRequest {
   readonly bucketId?: string;
   readonly violationKind?: PolicyViolationKind;
   readonly detailCode?: string;
+  readonly triggeredAtMs?: number;
+  readonly triggeredAtMac?: string;
+  readonly desktopFpVerified?: boolean;
 }
 
 export interface LocalActiveLeaseState {
@@ -1509,6 +1513,22 @@ function spawnDetachedSyncWorker(
     if (req.conversationId) {
       cliArgs.push("--conversation-id", req.conversationId);
     }
+    if (
+      typeof req.triggeredAtMs === "number" &&
+      Number.isFinite(req.triggeredAtMs) &&
+      req.triggeredAtMs > 0
+    ) {
+      cliArgs.push("--triggered-at", String(Math.trunc(req.triggeredAtMs)));
+      if (
+        typeof req.triggeredAtMac === "string" &&
+        /^[0-9a-f]{64}$/i.test(req.triggeredAtMac)
+      ) {
+        cliArgs.push("--triggered-at-mac", req.triggeredAtMac.toLowerCase());
+      }
+      if (req.desktopFpVerified) {
+        cliArgs.push("--desktop-fp-verified");
+      }
+    }
 
     const originalPluginData =
       env.AGY_FC_ORIGINAL_PLUGIN_DATA?.trim() ||
@@ -1772,6 +1792,47 @@ function evaluatePreToolPoolState(
   };
 }
 
+function buildHookTriggerProof(params: {
+  readonly state: QuotaStateSnapshot | null;
+  readonly nowMs: number;
+  readonly sealKey: Buffer | null;
+  readonly desktopFpVerified: boolean;
+}): {
+  readonly triggeredAtMs?: number;
+  readonly triggeredAtMac?: string;
+  readonly desktopFpVerified?: boolean;
+} {
+  const { state, nowMs, sealKey, desktopFpVerified } = params;
+  if (
+    !state ||
+    state.mode !== "authorized_family" ||
+    state.pendingSwitch ||
+    !state.activeAccountBlindId ||
+    !Number.isFinite(nowMs) ||
+    nowMs <= 0
+  ) {
+    return {};
+  }
+  const triggeredAtMs = Math.trunc(nowMs);
+  const triggeredAtMac = sealKey
+    ? computeStateSealMac(
+        sealKey,
+        "hook-trigger",
+        extractHookTriggerSecurityFields({
+          triggeredAtMs,
+          accountBlindId: state.activeAccountBlindId,
+          localFingerprint: state.confirmedAccountFingerprint ?? null,
+          desktopFpVerified,
+        }),
+      )
+    : undefined;
+  return {
+    triggeredAtMs,
+    ...(triggeredAtMac ? { triggeredAtMac } : {}),
+    ...(desktopFpVerified ? { desktopFpVerified: true } : {}),
+  };
+}
+
 function handleSessionStart(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
@@ -1779,9 +1840,10 @@ function handleSessionStart(params: {
   pluginRootDir: string;
   nowMs: number;
   env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
 
   const cfg = readLocalEnrollmentSummaryFast(pluginDataDir);
 
@@ -1845,6 +1907,55 @@ function handleSessionStart(params: {
     (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) &&
     claimQuotaRefresh(pluginDataDir, nowMs)
   ) {
+    let triggerProof: ReturnType<typeof buildHookTriggerProof> = {};
+    if (state?.mode === "authorized_family" && !state.pendingSwitch) {
+      const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+      const checkedActive = readActiveIdentityFastSync(pluginDataDir, sealKey);
+      const activeSwitched = Boolean(
+        checkedActive.tampered ||
+          (checkedActive.identity &&
+            checkedActive.identity.detectedAtMs >= stateTs &&
+            (checkedActive.identity.mode !== "authorized_family" ||
+              (checkedActive.identity.accountBlindId &&
+                state.activeAccountBlindId &&
+                checkedActive.identity.accountBlindId.toLowerCase() !==
+                  state.activeAccountBlindId.toLowerCase()))),
+      );
+      const appStorageInfo = readAppStorageAccountInfoFastSync({ env });
+      const cliDaemonMtimeMs = readCliDaemonMtimeFastSync({ env });
+      const explicitCliOrAcp = hasExplicitCliOrAcpEnvHints(env);
+      const hasVerifiedLsEnv = Boolean(
+        env.ANTIGRAVITY_LS_ADDRESS?.trim() && env.ANTIGRAVITY_CSRF_TOKEN?.trim(),
+      );
+      const activeCliSession =
+        (state.activeSurface === "cli" && cliDaemonMtimeMs !== null) ||
+        (explicitCliOrAcp &&
+          (hasVerifiedLsEnv || state.activeSurface === "cli") &&
+          !hasAliveDesktopHubFileFastSync({ env }));
+      const desktopFpMismatch = Boolean(
+        !activeCliSession &&
+          appStorageInfo.localIdentityFingerprint &&
+          state.confirmedAccountFingerprint &&
+          appStorageInfo.localIdentityFingerprint !== state.confirmedAccountFingerprint,
+      );
+      if (!activeSwitched && !desktopFpMismatch) {
+        const desktopFpVerified = Boolean(
+          !activeCliSession &&
+            !explicitCliOrAcp &&
+            state.activeSurface !== "cli" &&
+            state.activeSurface !== "ide" &&
+            appStorageInfo.localIdentityFingerprint &&
+            state.confirmedAccountFingerprint &&
+            appStorageInfo.localIdentityFingerprint === state.confirmedAccountFingerprint,
+        );
+        triggerProof = buildHookTriggerProof({
+          state,
+          nowMs,
+          sealKey,
+          desktopFpVerified,
+        });
+      }
+    }
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -1854,6 +1965,7 @@ function handleSessionStart(params: {
         reason: "session_start",
         mode: "sync",
         leaseOp: "none",
+        ...triggerProof,
       },
       env,
       onSpawnDetached,
@@ -2335,6 +2447,7 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
   effectiveState: QuotaStateSnapshot | null;
   switchedAwayFromStaleFamily: boolean;
   spawnedIdentityProbe: boolean;
+  desktopFpVerified: boolean;
 } {
   const {
     input,
@@ -2347,7 +2460,12 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     onSpawnDetached,
   } = params;
   if (!state) {
-    return { effectiveState: null, switchedAwayFromStaleFamily: false, spawnedIdentityProbe: false };
+    return {
+      effectiveState: null,
+      switchedAwayFromStaleFamily: false,
+      spawnedIdentityProbe: false,
+      desktopFpVerified: false,
+    };
   }
 
   const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
@@ -2500,7 +2618,29 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     }
   }
 
+  const desktopFpVerified = Boolean(
+    !switchedAwayFromStaleFamily &&
+      !identityTampered &&
+      effectiveState.mode === "authorized_family" &&
+      !effectiveState.pendingSwitch &&
+      effectiveState.activeSurface !== "cli" &&
+      effectiveState.activeSurface !== "ide" &&
+      !hasExplicitCliOrAcpEnvHints(env) &&
+      appStorageInfo.localIdentityFingerprint &&
+      effectiveState.confirmedAccountFingerprint &&
+      appStorageInfo.localIdentityFingerprint === effectiveState.confirmedAccountFingerprint,
+  );
+
   if (shouldSpawnIdentityProbe) {
+    const probeTriggerProof =
+      !switchedAwayFromStaleFamily && !identityTampered
+        ? buildHookTriggerProof({
+            state: effectiveState,
+            nowMs,
+            sealKey,
+            desktopFpVerified,
+          })
+        : {};
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -2513,13 +2653,19 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
             : "account_switch_identity_probe",
         mode: "identity-probe",
         leaseOp: "none",
+        ...probeTriggerProof,
       },
       env,
       onSpawnDetached,
     );
   }
 
-  return { effectiveState, switchedAwayFromStaleFamily, spawnedIdentityProbe: shouldSpawnIdentityProbe };
+  return {
+    effectiveState,
+    switchedAwayFromStaleFamily,
+    spawnedIdentityProbe: shouldSpawnIdentityProbe,
+    desktopFpVerified,
+  };
 }
 
 function repeatedQuotaStop(input: HookStdinPayload, pluginDataDir: string, state: QuotaStateSnapshot,
@@ -2576,7 +2722,7 @@ function handlePreInvocation(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
-  const { effectiveState: state, switchedAwayFromStaleFamily } =
+  const { effectiveState: state, switchedAwayFromStaleFamily, desktopFpVerified } =
     resolveLiveHookStateWithAccountSwitchCheck({
       eventName: "PreInvocation",
       input,
@@ -2622,6 +2768,7 @@ function handlePreInvocation(params: {
     spawnDetachedSyncWorker({
       transcriptPath: input.transcriptPath ?? "", conversationId: input.conversationId ?? "",
       pluginDataDir, pluginRootDir, reason: "pre_invocation_refresh", mode: "sync", leaseOp: "none",
+      ...buildHookTriggerProof({ state, nowMs, sealKey, desktopFpVerified }),
     }, env, onSpawnDetached);
   }
 
@@ -2746,6 +2893,7 @@ function handlePreInvocation(params: {
         workload: workloadKind,
         leaseId,
         bucketId,
+        ...buildHookTriggerProof({ state, nowMs, sealKey, desktopFpVerified }),
       },
       env,
       onSpawnDetached,
@@ -3237,7 +3385,7 @@ function handlePostInvocation(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
-  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe } =
+  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe, desktopFpVerified } =
     resolveLiveHookStateWithAccountSwitchCheck({
       eventName: "PostInvocation",
       input,
@@ -3303,6 +3451,7 @@ function handlePostInvocation(params: {
         workload: activeLease.workloadKind,
         leaseId: activeLease.leaseId,
         bucketId: activeLease.bucketId,
+        ...buildHookTriggerProof({ state, nowMs, sealKey, desktopFpVerified }),
       },
       env,
       onSpawnDetached,
@@ -3317,6 +3466,7 @@ function handlePostInvocation(params: {
         reason: "post_invocation",
         mode: "sync",
         leaseOp: "none",
+        ...buildHookTriggerProof({ state, nowMs, sealKey, desktopFpVerified }),
       },
       env,
       onSpawnDetached,
@@ -3401,7 +3551,7 @@ function handleStop(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
-  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe } =
+  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe, desktopFpVerified } =
     resolveLiveHookStateWithAccountSwitchCheck({
       eventName: "Stop",
       input,
@@ -3419,6 +3569,12 @@ function handleStop(params: {
     !switchedAwayFromStaleFamily &&
     state?.mode !== "personal_bypass"
   ) {
+    const stopTriggerProof = buildHookTriggerProof({
+      state,
+      nowMs,
+      sealKey,
+      desktopFpVerified,
+    });
     const activeLease = readLocalActiveLease(pluginDataDir, nowMs, true);
     if (activeLease) {
       clearLocalActiveLease(pluginDataDir);
@@ -3433,6 +3589,7 @@ function handleStop(params: {
           leaseOp: "release",
           leaseId: activeLease.leaseId,
           bucketId: activeLease.bucketId,
+          ...stopTriggerProof,
         },
         env,
         onSpawnDetached,
@@ -3447,6 +3604,7 @@ function handleStop(params: {
           reason: "stop_idle",
           mode: "sync",
           leaseOp: "none",
+          ...stopTriggerProof,
         },
         env,
         onSpawnDetached,
@@ -3573,6 +3731,7 @@ export async function executeHookEvent(
           pluginRootDir,
           nowMs,
           env,
+          sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
         break;

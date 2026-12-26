@@ -30,9 +30,11 @@
 
 ### [v0.9.0 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.0) 核心更新
 
+- **空闲恢复首步边界精度修复与已计费 `CANCELED` 步骤纳统（`Q50`，[#11](https://github.com/Cunningham520/agy-family-control/issues/11)，感谢 `@Dvanis` · 2026-12-26 同版本修订）**：在 100% 保留 `Q25–Q27` 零个人账号泄露底线的前提下，通过带 HMAC 封签的 `"hook-trigger"` 触发时刻透传、探测前 `probeStartedAtMs` 捕获、`.db` `tag 1` 与严格 `tag 8` 有界同席位恢复及无桌面/非桌面 fail-closed 钳制，消除超过 10 分钟空闲恢复时因延迟与整秒截断导致的冷缓存首步漏计；同时对具备上游真实计费证据的 `CANCELED`/`CANCELLED` 步骤按独立 `#cxN`/`#cpcxN` 槽位精准计费。
+- **`FamilyHubDO` 嵌入式 SQLite 索引与 O(1) 存在性查询加固（`P21`，[#12](https://github.com/Cunningham520/agy-family-control/issues/12)，感谢 `@Dvanis` · 2026-12-26 同版本修订）**：新增覆盖索引 `idx_ingested_events_window_cover`（同时覆盖高水位汇总与回满重建 `sumWindowCost`，并移除已被取代的 `events_by_pool_reset` 以保护 Cloudflare DO 免费层 `100K rows_written/day` 限额）、90 天清理索引 `idx_ingested_events_ingested_at`、`idx_seen_nonces_expires_at`（叠加先主键判重防 0 写重放与 60s 时钟安全清理节流）、`idx_calibration_samples_bucket_source_time` 及 `scheduleNextAlarmIfNeeded` 等 O(1) `LIMIT 1` 改造，消除全表扫描导致的 Cloudflare DO 免费层 `5M rows_read/day` 耗尽。
 - **T3 Code / Orca / 托管 `antigravity-acp` 与 Remote-SSH 状态统一、合成回环 `SSH_CONNECTION` 防护与表面对齐（`A30`，[#10](https://github.com/Cunningham520/agy-family-control/pull/10)，感谢 `@youngestdriver`）**：四端入口统一将桌面/CLI/IDE/托管 ACP/Remote-SSH、T3 Code（`<T3CODE_HOME|~/.t3>/{userdata|dev}/providers/antigravity/<64-hex>/antigravity-acp`）与 Orca（`agy-sessions/<32-hex>` 及 Windows 跨盘符 `.gemini/sessions/<32-hex>`）的 `plugin_data/agy-family-control` 重定向至规范状态目录，并支持非符号链接旧绑定无损回退/复制迁移；精准忽略 T3 Code `oauth-personal` 合成回环 `SSH_CONNECTION="127.0.0.1 0 127.0.0.1 0"`；经 `AGY_FC_ORIGINAL_PLUGIN_DATA` 保留子进程表面提示并防止已关闭桌面的 `app_storage.json` 误降级活跃 ACP Hook，同时补齐 `T3CODE_HOME` `~` 展开与多跳符号链接/联接点拦截。
 - **桌面端 `env` 连接 `safeToSwitch` 隔离与诊断/卸载/HUD/安全日志 ACP 对齐（`U32`，[#10](https://github.com/Cunningham520/agy-family-control/pull/10)）**：限定 `inspectActiveConversationsAndSwarmTree` 仅在活跃 CLI/ACP 表面且无活桌面时扫描 CLI/ACP 与 Orca 对话库（防陈旧 CLI/ACP 记录阻塞桌面端自动更新）；`agy-family-control doctor`、`uninstall.ps1`、`scripts/install.sh`、`composer-hud-bridge.mjs` 与 `safety-logs.ts` 同步补齐 `antigravity-acp`、`antigravity-remote` 与 `GEMINI_HOME` 支持。
-- **升级提示**：`v0.9.0` 为**客户端导向升级，零服务端业务逻辑与数据库迁移改动**，与 `v0.8.2`–`v0.8.9` 自托管 Hub 100% 协议兼容（既有 `v0.8.9` 服务端无需重部署）；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。
+- **升级提示**：**无新增 D1 / 主库迁移**，与 `v0.8.2`–`v0.9.0` 自托管 Hub 100% 协议兼容（`FamilyHubDO` 新索引在启动时自动无损创建）。**建议 Cloudflare Workers 免费层及自托管 Hub 管理员重新部署服务端**以获得 `P21`（`#12`）DO `rows_read` 读放大消除；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级至本次 `v0.9.0` 同版本修订。
 
 ---
 
