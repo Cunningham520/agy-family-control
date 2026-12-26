@@ -22,28 +22,26 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.8.9</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.0</a>
   </p>
 </div>
 
 ---
 
-### [v0.8.9 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.9) 核心更新
+### [v0.9.0 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.0) 核心更新
+
+- **T3 Code / Orca / 托管 `antigravity-acp` 与 Remote-SSH 状态统一、合成回环 `SSH_CONNECTION` 防护与表面对齐（`A30`，[#10](https://github.com/Cunningham520/agy-family-control/pull/10)，感谢 `@youngestdriver`）**：四端入口统一将桌面/CLI/IDE/托管 ACP/Remote-SSH、T3 Code（`<T3CODE_HOME|~/.t3>/{userdata|dev}/providers/antigravity/<64-hex>/antigravity-acp`）与 Orca（`agy-sessions/<32-hex>` 及 Windows 跨盘符 `.gemini/sessions/<32-hex>`）的 `plugin_data/agy-family-control` 重定向至规范状态目录，并支持非符号链接旧绑定无损回退/复制迁移；精准忽略 T3 Code `oauth-personal` 合成回环 `SSH_CONNECTION="127.0.0.1 0 127.0.0.1 0"`；经 `AGY_FC_ORIGINAL_PLUGIN_DATA` 保留子进程表面提示并防止已关闭桌面的 `app_storage.json` 误降级活跃 ACP Hook，同时补齐 `T3CODE_HOME` `~` 展开与多跳符号链接/联接点拦截。
+- **桌面端 `env` 连接 `safeToSwitch` 隔离与诊断/卸载/HUD/安全日志 ACP 对齐（`U32`，[#10](https://github.com/Cunningham520/agy-family-control/pull/10)）**：限定 `inspectActiveConversationsAndSwarmTree` 仅在活跃 CLI/ACP 表面且无活桌面时扫描 CLI/ACP 与 Orca 对话库（防陈旧 CLI/ACP 记录阻塞桌面端自动更新）；`agy-family-control doctor`、`uninstall.ps1`、`scripts/install.sh`、`composer-hud-bridge.mjs` 与 `safety-logs.ts` 同步补齐 `antigravity-acp`、`antigravity-remote` 与 `GEMINI_HOME` 支持。
+- **升级提示**：`v0.9.0` 为**客户端导向升级，零服务端业务逻辑与数据库迁移改动**，与 `v0.8.2`–`v0.8.9` 自托管 Hub 100% 协议兼容（既有 `v0.8.9` 服务端无需重部署）；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。
+
+---
+
+### 上版核心更新（[v0.8.9](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.9)）
 
 - **JSONL `/compact`（`CHECKPOINT`）压缩计费、Protobuf 思考计数修正与防模型伪造（`Q47`，[#8](https://github.com/Cunningham520/agy-family-control/issues/8)、[#9](https://github.com/Cunningham520/agy-family-control/pull/9)，感谢 `@youngestdriver`）**：以独立 `${stepIdx}#cp${cpRev}` 槽位命名空间计入已定稿 `CHECKPOINT`（`step_type=23`）上下文压缩消耗（避免 `v0.8.8 -> v0.8.9` 升级全扫冲突），拆分 Protobuf `tag 9`（思考）与 `tag 10`（回复）并消除 `!direct && gen` 双倍累计，加固三层模型解析防止提示词伪造低价模型。
 - **5 小时边界完成时间归窗、Helium/生图模型价表与临时估价安全迁移（`Q48`，[#8](https://github.com/Cunningham520/agy-family-control/issues/8)、[#9](https://github.com/Cunningham520/agy-family-control/pull/9)）**：解析 `steps.metadata` `tag 8 ?? tag 7` 步骤完成时间并统一以 `billingInstantMs` 推导 `occurredMinuteMs`/`hourKeyMs`/`windowResetAtMs`（服务端 `lateMinutesByBucket` 按 `window_reset_at_ms` 精确隔离）；补齐 `gemini-helium`（`1556`/`1557`）与 `imagen`/`nano-banana`/`image-generator` 归入 `gemini` 池，并支持临时估价跨池重归类（`3p -> gemini`）同步迁移目标池重置点且严格拦截过期/远期窗口洗白。
 - **每日 `models.dev` 无变动 ETag 防清缓存、多设备安全小幅回满与 `preserveSamples` 重置（`Q49`，[#8](https://github.com/Cunningham520/agy-family-control/issues/8)、[#9](https://github.com/Cunningham520/agy-family-control/pull/9)）**：`syncPricingCatalogWithD1` 引入行级差异比对，无实质变更时不再递增 `price_catalog_version` 清空 `calibration_samples_buffer`；扩展 `Q43` 支持多设备安全的小幅持续回满切分（`>= +2%` 回至 `>= 995,000 ppm` + 5 分钟跨设备迟滞）；`/api/v1/dashboard/pool-calibration` `op: "reset"` 新增可选 `preserveSamples?: boolean`。
 - **自托管 Node 22 DO FIFO 串行化互斥门（`U31`，[#9](https://github.com/Cunningham520/agy-family-control/pull/9)）**：在 `packages/server-node/src/do-sqlite.mjs` 引入按 DO 隔离的 `runExclusive` 互斥队列（外部 `waitUntils` 移至门外排空、支持 `SIGTERM` 关停 `force = true` 刷盘），对齐 Cloudflare Durable Object 串行语义。
-- **升级提示**：`v0.8.9` **无新增主库/D1 迁移**（沿用 `v0.8.8` 非破坏性 `0009_forensics_watermark_dedup.sql`，DO 账本新列启动自动无损补齐），与 `v0.8.2`–`v0.8.8` 客户端及服务端 100% 协议兼容；现有客户端可直接通过插件面板「检查更新 → 一键更新」或发行安装脚本升级。升级自托管服务端前，请先一致备份主库与 `do-state` 家庭账本。
-
----
-
-### 上版核心更新（[v0.8.8](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.8)）
-
-- **无桌面 `agy` CLI 身份发现、安全探测锁与多 `agy acp` 并发去重（`A29`，[#5](https://github.com/Cunningham520/agy-family-control/issues/5)、[#6](https://github.com/Cunningham520/agy-family-control/pull/6)，感谢 `@youngestdriver` 与 `@kimminjeong-win`）**：关闭桌面端时支持经 POSIX `O_NOFOLLOW` 属主/权限核验与 CSRF `GetUserStatus` 验证发现 `cli-server.json` 及受验回环 `env` 语言服务（活桌面 `hub_*.json` 存在时继续 fail-closed 冲突保护）；移除静态环境变量旁路，改为仅限未入组 `SessionStart` 的临时 `.cli-probe.lock` + `AGY_FC_CLI_PROBE_TOKEN` 防递归锁；合并多 `agy acp` 并发脉冲（`SessionStart` / 无租约 `Stop` / `identity-probe` / 跨进程去重），并确保多分片同步逐片传递 `nextAttestNonce`。
-- **并发同步随机数收敛与「非文件篡改」告警解耦（`F2`，[#5](https://github.com/Cunningham520/agy-family-control/issues/5)、[#6](https://github.com/Cunningham520/agy-family-control/pull/6)）**：在 60 秒宽限窗口内收敛并发 `prev_attest_nonce` 脉冲（兼顾 `hooksHash`、排除 `hook_suspect`、旧版客户端与并发乱序 `hookSeq` 防护），并在服务端、网页看板、插件面板与零隐私 Webhook 全面区分 `attest_nonce_mismatch` 与「插件文件被修改」（单次孤立异常在 13 项文件完好时不翻红设备完整性，连续 `>= 2` 次才升级）。
-- **会话回退、重试与 `/compact` 复用 `step_index` 精准计量（`Q46`，[#7](https://github.com/Cunningham520/agy-family-control/pull/7)，感谢 `@youngestdriver`）**：按文件顺序保留全部已定稿步骤并分配 `#rN` 修订槽位与 `CHECKPOINT` 屏障，严格以 JSONL Token 计数判别流式更新，平滑兼容 `v0.8.7` 历史检查点（`occurredMinuteMs`）、重复块序数与 `thinkingTokens`，并在回退槽位懒核查陈旧 `.db` 行。
-- **取证水位去重（`0009` 迁移）、成本缩减闭环与掉额快照去重（`F3`，[#7](https://github.com/Cunningham520/agy-family-control/pull/7)）**：新增非破坏性迁移 `0009_forensics_watermark_dedup.sql`（`last_seen_tokens`、`last_seen_cost_micro_usd`），拆分 `monotonic_floor_breach` 与 `cost_floor_breach` 彻底消除 `metric_num=0` 刷屏，封堵 Case 3 修正事件静默缩减成本/跨窗/跨号漏洞（`event_cost_shrunk`），并过滤 `forensics_drop_snapshots` 中 `drop<=0%` 与冷却期重复快照。
 
 ---
 

@@ -492,12 +492,13 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     );
     assert.equal(isSidecarHeartbeatFreshForOwnership(recoveryDataDir, nowMs), false);
 
-    // Desktop vs CLI surface-scoped AGY_FC_PLUGIN_DATA unification
+    // Desktop vs CLI/ACP/Remote/T3/Orca surface-scoped AGY_FC_PLUGIN_DATA unification
     const fakeHome = path.join(tempRootDir, "fake_home");
+    const isoHomeEnv = { HOME: fakeHome, USERPROFILE: fakeHome, LOCALAPPDATA: localAppDataDir };
     const desktopDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
-        LOCALAPPDATA: localAppDataDir,
+        ...isoHomeEnv,
         AGY_FC_PLUGIN_DATA: path.join(
           fakeHome,
           ".gemini",
@@ -510,7 +511,7 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     const cliDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
-        LOCALAPPDATA: localAppDataDir,
+        ...isoHomeEnv,
         AGY_FC_PLUGIN_DATA: path.join(
           fakeHome,
           ".gemini",
@@ -524,7 +525,7 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     const t3AcpDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
-        LOCALAPPDATA: localAppDataDir,
+        ...isoHomeEnv,
         PLUGIN_DATA: path.join(
           fakeHome,
           ".t3",
@@ -541,7 +542,7 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     const orcaSessionDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
-        LOCALAPPDATA: localAppDataDir,
+        ...isoHomeEnv,
         PLUGIN_DATA: path.join(
           fakeHome,
           ".config",
@@ -553,10 +554,24 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
         ),
       },
     );
+    const orcaWinCrossDriveDirs = resolveRuntimeDirectories(
+      { localAppDataDir },
+      {
+        ...isoHomeEnv,
+        PLUGIN_DATA: path.join(
+          fakeHome,
+          ".gemini",
+          "sessions",
+          "abcdef0123456789".repeat(2),
+          "plugin_data",
+          "agy-family-control",
+        ),
+      },
+    );
     const remoteDirs = resolveRuntimeDirectories(
       { localAppDataDir },
       {
-        LOCALAPPDATA: localAppDataDir,
+        ...isoHomeEnv,
         AGY_FC_PLUGIN_DATA: path.join(
           fakeHome,
           ".gemini",
@@ -569,7 +584,38 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     assert.equal(desktopDirs.pluginDataDir, cliDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, t3AcpDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, orcaSessionDirs.pluginDataDir);
+    assert.equal(desktopDirs.pluginDataDir, orcaWinCrossDriveDirs.pluginDataDir);
     assert.equal(desktopDirs.pluginDataDir, remoteDirs.pluginDataDir);
+
+    // Pre-v0.9.0 populated Remote-SSH / T3 Code / Orca dir migrates automatically into empty canonical dir
+    const migLocalAppData = path.join(tempRootDir, "mig_local_appdata");
+    const migHome = path.join(tempRootDir, "mig_fake_home");
+    const preV090T3Data = path.join(
+      migHome,
+      ".t3",
+      "userdata",
+      "providers",
+      "antigravity",
+      t3Slot,
+      "antigravity-acp",
+      "plugin_data",
+      "agy-family-control",
+    );
+    fs.mkdirSync(preV090T3Data, { recursive: true });
+    fs.writeFileSync(path.join(preV090T3Data, "config.json"), JSON.stringify({ deviceId: "t3-pre-v090" }), "utf8");
+    const migratedDirs = resolveRuntimeDirectories(
+      { localAppDataDir: migLocalAppData },
+      {
+        HOME: migHome,
+        USERPROFILE: migHome,
+        LOCALAPPDATA: migLocalAppData,
+        PLUGIN_DATA: preV090T3Data,
+      },
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(migratedDirs.pluginDataDir, "config.json"), "utf8")).deviceId,
+      "t3-pre-v090",
+    );
 
     // Custom non-surface test sandboxes must NOT be redirected
     const customSandbox = path.join(tempRootDir, "custom-sandbox");

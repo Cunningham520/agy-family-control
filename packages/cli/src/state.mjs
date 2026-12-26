@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export const CLI_VERSION = '0.8.9';
+export const CLI_VERSION = '0.9.0';
 export const JOIN_PACKAGE_PREFIX = 'agy-join://v1/';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -43,11 +43,28 @@ export function resolveLegacyPluginDataDirs(env = process.env) {
     join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control'),
     join(home, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control'),
     join(home, '.gemini', 'antigravity-ide', 'plugin_data', 'agy-family-control'),
+    join(home, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control'),
+    join(home, '.gemini', 'antigravity-remote', 'plugin_data', 'agy-family-control'),
   ];
 }
 
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]*$/i;
+
+function hasSafeStateFiles(dir) {
+  if (!dir) return false;
+  try {
+    const dirStat = lstatSync(dir, { throwIfNoEntry: false });
+    if (!dirStat || !dirStat.isDirectory() || dirStat.isSymbolicLink()) return false;
+    for (const name of ['config.json', 'quota-state.json', 'local-state.db']) {
+      const fileStat = lstatSync(join(dir, name), { throwIfNoEntry: false });
+      if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink()) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 export function resolveStateDir({ dataDir = '', env = process.env, platform = process.platform } = {}) {
   if (typeof dataDir === 'string' && dataDir.trim()) return resolve(dataDir.trim());
@@ -57,23 +74,28 @@ export function resolveStateDir({ dataDir = '', env = process.env, platform = pr
     '';
   if (override) return resolve(override);
 
+  let redirectedSourceDir = null;
   for (const candidate of [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA]) {
     if (typeof candidate === 'string' && candidate.trim()) {
       const trimmed = candidate.trim();
       if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
         return resolve(trimmed);
       }
+      redirectedSourceDir = trimmed;
       break;
     }
   }
 
   const canonical = resolveCanonicalStateDir(env, platform);
-  if (existsSync(join(canonical, 'config.json')) || existsSync(join(canonical, 'quota-state.json'))) {
+  if (hasSafeStateFiles(canonical)) {
     return canonical;
   }
   const legacyDefault = resolveLegacyPluginDataDirs(env)[0];
-  if (existsSync(join(legacyDefault, 'config.json')) || existsSync(join(legacyDefault, 'quota-state.json'))) {
+  if (hasSafeStateFiles(legacyDefault)) {
     return legacyDefault;
+  }
+  if (redirectedSourceDir && isAbsolute(redirectedSourceDir) && hasSafeStateFiles(redirectedSourceDir)) {
+    return resolve(redirectedSourceDir);
   }
   return canonical;
 }

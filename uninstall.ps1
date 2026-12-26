@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.8.9).
+  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.9.0).
 
 .DESCRIPTION
   Removes the installed agy-family-control plugin bundle while preserving user
@@ -95,7 +95,11 @@ function Assert-SafeRemovalPath {
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli'),
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli\plugin_data'),
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data')
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-acp'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-acp\plugin_data'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-remote'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-remote\plugin_data')
     )) {
         if (-not [string]::IsNullOrWhiteSpace($protected)) {
             $normProtected = [System.IO.Path]::GetFullPath($protected).TrimEnd('\', '/')
@@ -353,7 +357,9 @@ foreach ($candDir in @(
     @(
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli\plugin_data\agy-family-control'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data\agy-family-control')
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data\agy-family-control'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-acp\plugin_data\agy-family-control'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-remote\plugin_data\agy-family-control')
     )
 } else { @() })) {
     if ([string]::IsNullOrWhiteSpace($candDir)) { continue }

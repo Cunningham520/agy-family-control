@@ -47,6 +47,7 @@ import {
   removeLocalAccountProfile,
   resolveRuntimeDirectories as resolveCoreRuntimeDirectories,
   signCanonicalRequest,
+  SURFACE_SCOPED_PLUGIN_DATA_RE,
   SyncPulseRequestSchema,
   verifyPluginIntegrity,
   verifyStateSealMac,
@@ -148,14 +149,15 @@ const DEFAULT_LIFECYCLE_PREFS: LocalLifecycleReminderPrefs = {
   currency: "CNY",
 };
 
-const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
-
 export function resolveRuntimeDirectories(
   opts?: Pick<RuntimeAdapterOptions, "pluginDataDir" | "localAppDataDir">,
   env: NodeJS.ProcessEnv = process.env,
 ): { pluginDataDir: string; localAppDataDir: string; auditFilePath: string } {
-  const home = os.homedir();
+  const envHome =
+    process.platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = envHome || os.homedir();
   const localAppDataDir = path.resolve(
     opts?.localAppDataDir ||
       env.LOCALAPPDATA ||
@@ -163,7 +165,8 @@ export function resolveRuntimeDirectories(
   );
 
   // Honor explicit opts.pluginDataDir, AGY_FC_DATA_DIR_OVERRIDE, AGY_FC_STATE_DIR, or custom (non-surface-scoped) test sandboxes;
-  // redirect surface-scoped Antigravity Desktop/CLI/IDE `plugin_data` paths to core's unified canonical state dir!
+  // redirect surface-scoped Antigravity Desktop/CLI/IDE/ACP/Remote/T3 Code/Orca `plugin_data` paths to core's unified canonical state dir
+  // (with automatic symlink-safe copy-migration from legacy/pre-v0.9.0 populated surface dirs when canonical is empty).
   const explicitOverride =
     opts?.pluginDataDir?.trim() ||
     env.AGY_FC_DATA_DIR_OVERRIDE?.trim() ||
@@ -171,10 +174,12 @@ export function resolveRuntimeDirectories(
     "";
   const envPluginData =
     env.AGY_FC_PLUGIN_DATA?.trim() || env.PLUGIN_DATA?.trim() || "";
+  const isSurfaceScopedEnvDir =
+    envPluginData.length > 0 && SURFACE_SCOPED_PLUGIN_DATA_RE.test(envPluginData);
   const useCustomEnvDir =
     !explicitOverride &&
     envPluginData.length > 0 &&
-    !SURFACE_SCOPED_PLUGIN_DATA_RE.test(envPluginData);
+    !isSurfaceScopedEnvDir;
 
   const useWinLocalAppData =
     process.platform === "win32" || Boolean(opts?.localAppDataDir);
@@ -184,6 +189,7 @@ export function resolveRuntimeDirectories(
       : useCustomEnvDir
         ? { pluginDataDir: envPluginData }
         : {}),
+    ...(isSurfaceScopedEnvDir ? { legacySourceDirs: [envPluginData] } : {}),
     ...(useWinLocalAppData ? { localAppDataDir } : {}),
     env,
   });

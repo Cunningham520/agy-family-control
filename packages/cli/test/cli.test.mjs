@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { runCli } from '../src/cli.mjs';
-import { CLI_VERSION, JOIN_PACKAGE_PREFIX, parseJoinPackageUri, resolveStateDir } from '../src/state.mjs';
+import { CLI_VERSION, JOIN_PACKAGE_PREFIX, parseJoinPackageUri, resolveLegacyPluginDataDirs, resolveStateDir } from '../src/state.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = resolve(__dirname, '..', 'bin', 'agy-family-control.mjs');
@@ -232,6 +233,7 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   const fakeCustomGeminiAcp = join(dir, 'custom-gemini-home', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const fakeOrcaSessionId = 'abcdef0123456789'.repeat(2);
   const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', fakeOrcaSessionId, 'plugin_data', 'agy-family-control');
+  const fakeOrcaWinCrossDriveSurface = join(fakeHome, '.gemini', 'sessions', fakeOrcaSessionId, 'plugin_data', 'agy-family-control');
   const fakeOrcaChatAcpSurface = join(fakeHome, '.config', 'orca', 'antigravity-chat', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const customSandbox = join(dir, 'custom-sandbox');
   const tmpPluginDataSandbox = join(dir, 'tmp', 'plugin_data');
@@ -239,6 +241,11 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   const badOrcaSessionSandbox = join(fakeHome, '.config', 'orca', 'agy-sessions', 'not-a-32-hex-id', 'plugin_data', 'agy-family-control');
   const overrideDir = join(dir, 'override-dir');
   const baseEnv = { USERPROFILE: fakeHome, HOME: fakeHome, LOCALAPPDATA: fakeLocalAppData };
+
+  // resolveLegacyPluginDataDirs covers Desktop, CLI, IDE, ACP, and Remote-SSH
+  const legacyDirs = resolveLegacyPluginDataDirs(baseEnv);
+  assert.ok(legacyDirs.includes(fakeAcpSurface));
+  assert.ok(legacyDirs.includes(fakeRemoteSurface));
 
   // Surface-scoped Desktop/CLI/IDE/ACP/Remote/T3 Code/Orca plugin_data env vars redirect to canonical dir
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
@@ -250,14 +257,32 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeT3CodeDevSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomGeminiAcp }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaWinCrossDriveSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaChatAcpSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(
+    resolveStateDir({
+      env: { ...baseEnv, PLUGIN_DATA: 'C:\\TestHome\\.gemini\\sessions\\ABCDEF0123456789ABCDEF0123456789\\plugin_data\\agy-family-control\\' },
+      platform: 'win32',
+    }),
+    fakeCanonical,
+  );
 
-  // Empty canonical dir must not mask populated legacy dir
+  // Populated pre-v0.9.0 Remote-SSH / T3 Code dir is preserved when canonical & default legacy are empty (symlink-safe)
+  mkdirSync(fakeRemoteSurface, { recursive: true });
+  writeFileSync(join(fakeRemoteSurface, 'config.json'), '{}', 'utf8');
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), resolve(fakeRemoteSurface));
+  const symlinkedT3Parent = join(fakeHome, '.t3', 'dev', 'providers', 'antigravity', fakeT3CodeSlot, 'antigravity-acp', 'plugin_data');
+  mkdirSync(symlinkedT3Parent, { recursive: true });
+  symlinkSync(fakeRemoteSurface, fakeT3CodeDevSurface, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeDevSurface }, platform: 'win32' }), fakeCanonical);
+
+  // Empty canonical dir must not mask populated legacy dir (default legacy still precedes redirected dir)
   mkdirSync(fakeCanonical, { recursive: true });
   mkdirSync(fakeLegacy, { recursive: true });
   writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeLegacy);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeLegacy);
 
   // Once canonical has config.json or quota-state.json, canonical wins
   writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
@@ -292,11 +317,45 @@ test('overview isolates authorizations, denied hosts and offline hosts, without 
 
 test('doctor distinguishes the hook clock, a live idle sidecar and an unattached HUD',async t=>{
   const dir=makeTempDir('fc-cli-health-');
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:50}));
   writeFileSync(join(dir,'hook-heartbeat.json'),JSON.stringify({lastTriggeredAtMs:Date.now()-10000}));
   writeFileSync(join(dir,'sidecar-heartbeat.json'),JSON.stringify({pid:process.pid,heartbeatMs:Date.now()-3600000,hudAttached:false,hudReason:'no_eligible_workbench'}));
   const {stdout}=await captureCli(['doctor','--json','--data-dir',dir]);
   const checks=JSON.parse(stdout).checks;
   assert.match(checks.find(c => c.id === 'composer_hud').detail, /without an eligible workbench/);
   assert.deepEqual(['hook_heartbeat','sidecar_liveness','composer_hud'].map(id=>checks.find(c=>c.id===id).status),['ok','ok','warn']);
+});
+
+test('doctor local_ls_discovery probes antigravity-acp cli-server.json under GEMINI_HOME', async (t) => {
+  const dir = makeTempDir('fc-cli-doctor-acp-');
+  const srv = createServer((req, res) => {
+    if (req.url === '/healthz') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const port = await new Promise((resolvePort, reject) => {
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => resolvePort(srv.address().port));
+  });
+  t.after(async () => {
+    await new Promise((r) => srv.close(r));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  const customGemini = join(dir, 't3-profile');
+  const acpDaemonDir = join(customGemini, 'antigravity-acp', 'daemon');
+  mkdirSync(acpDaemonDir, { recursive: true });
+  writeFileSync(join(acpDaemonDir, 'cli-server.json'), JSON.stringify({ pid: process.pid, port }), 'utf8');
+
+  const res = await captureCli(['doctor', '--json', '--data-dir', dir], {
+    env: { USERPROFILE: dir, HOME: dir, GEMINI_HOME: customGemini },
+  });
+  const report = JSON.parse(res.stdout);
+  const lsCheck = report.checks.find((c) => c.id === 'local_ls_discovery');
+  assert.equal(lsCheck?.status, 'ok');
+  assert.match(lsCheck?.detail ?? '', /1 healthy Language Server endpoint/);
 });

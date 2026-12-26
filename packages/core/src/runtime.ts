@@ -7,6 +7,12 @@ import {
   type SwitchSafetyCheckResult,
   type SwitchTargetMode,
 } from "./account-guard.ts";
+import {
+  hasExplicitCliOrAcpEnvHints,
+  hasSafeStateFilesSync,
+  isRealDirNoSymlinkSync,
+  SURFACE_SCOPED_PLUGIN_DATA_RE,
+} from "./app-storage-fast.ts";
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
 import { syncLocalAccountVaultAndPowertoolsInterop } from "./local-account-switcher.ts";
 import { approvedLanOrigin } from "./lan-http.ts";
@@ -204,6 +210,8 @@ export interface ResolveRuntimeDirectoriesOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** Disable legacy copy-migration when caller only wants path calculation. */
   readonly migrateLegacyIfEmpty?: boolean;
+  /** Optional additional surface-scoped legacy source dirs to consider if canonical & default legacy are empty. */
+  readonly legacySourceDirs?: readonly string[];
 }
 
 export interface ResolvedRuntimeDirectories {
@@ -269,15 +277,19 @@ function migrateLegacyPluginDataIfCanonicalEmpty(
   legacyDir: string,
 ): string[] {
   const migrated: string[] = [];
+  if (!legacyDir || !path.isAbsolute(legacyDir)) {
+    return migrated;
+  }
   if (path.resolve(canonicalDir).toLowerCase() === path.resolve(legacyDir).toLowerCase()) {
     return migrated;
   }
-  if (!fs.existsSync(legacyDir)) {
+  if (!isRealDirNoSymlinkSync(legacyDir)) {
     return migrated;
   }
-  // Only run one-time copy-migration when canonical dir does not yet have config.json or local-state.db
+  // Only run one-time copy-migration when canonical dir does not yet have config.json, quota-state.json, or local-state.db
   if (
     fs.existsSync(path.join(canonicalDir, "config.json")) ||
+    fs.existsSync(path.join(canonicalDir, "quota-state.json")) ||
     fs.existsSync(path.join(canonicalDir, "local-state.db"))
   ) {
     return migrated;
@@ -312,8 +324,8 @@ function migrateLegacyPluginDataIfCanonicalEmpty(
       continue;
     }
     try {
-      const stat = fs.statSync(src);
-      if (stat.isFile()) {
+      const stat = fs.lstatSync(src, { throwIfNoEntry: false });
+      if (stat && stat.isFile() && !stat.isSymbolicLink()) {
         safeCopyFileSync(src, dst);
         migrated.push(fileName);
       }
@@ -326,13 +338,20 @@ function migrateLegacyPluginDataIfCanonicalEmpty(
 
 /**
  * Resolves unified runtime directories and performs automatic one-time non-destructive copy-migration
- * from legacy `~/.gemini/antigravity/plugin_data/agy-family-control` when the canonical state dir is empty.
+ * from legacy `~/.gemini/antigravity/plugin_data/agy-family-control` (or a populated redirected
+ * surface-scoped `PLUGIN_DATA` source such as Remote-SSH, T3 Code, Orca, or custom `GEMINI_HOME`)
+ * when the canonical state dir is empty.
  */
 export function resolveRuntimeDirectories(
   opts?: ResolveRuntimeDirectoriesOptions,
 ): ResolvedRuntimeDirectories {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os.homedir();
+  const platform = opts?.platform ?? process.platform;
+  const envHome =
+    platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = opts?.userHomeDir || envHome || os.homedir();
   const pluginDataDir = resolveCanonicalPluginDataDir(opts);
   const legacyPluginDataDir = path.join(
     home,
@@ -343,9 +362,46 @@ export function resolveRuntimeDirectories(
   );
   const shouldMigrate =
     opts?.migrateLegacyIfEmpty !== false && !opts?.pluginDataDir;
-  const migratedFiles = shouldMigrate
-    ? migrateLegacyPluginDataIfCanonicalEmpty(pluginDataDir, legacyPluginDataDir)
-    : [];
+  let migratedFiles: string[] = [];
+  if (shouldMigrate) {
+    migratedFiles = migrateLegacyPluginDataIfCanonicalEmpty(
+      pluginDataDir,
+      legacyPluginDataDir,
+    );
+    if (migratedFiles.length === 0) {
+      const extraSources: string[] = [];
+      for (const explicitSrc of opts?.legacySourceDirs ?? []) {
+        if (typeof explicitSrc === "string" && explicitSrc.trim().length > 0) {
+          extraSources.push(explicitSrc.trim());
+        }
+      }
+      for (const envCandidate of [
+        env.AGY_FC_ORIGINAL_PLUGIN_DATA,
+        env.AGY_FC_PLUGIN_DATA,
+        env.PLUGIN_DATA,
+      ]) {
+        if (
+          typeof envCandidate === "string" &&
+          envCandidate.trim().length > 0 &&
+          SURFACE_SCOPED_PLUGIN_DATA_RE.test(envCandidate.trim())
+        ) {
+          extraSources.push(envCandidate.trim());
+        }
+      }
+      for (const candidate of extraSources) {
+        if (!path.isAbsolute(candidate) || !hasSafeStateFilesSync(candidate)) {
+          continue;
+        }
+        migratedFiles = migrateLegacyPluginDataIfCanonicalEmpty(
+          pluginDataDir,
+          path.resolve(candidate),
+        );
+        if (migratedFiles.length > 0) {
+          break;
+        }
+      }
+    }
+  }
 
   const effectiveEnv = opts?.localAppDataDir
     ? { ...env, LOCALAPPDATA: opts.localAppDataDir }
@@ -998,39 +1054,7 @@ export class FamilyControlRuntime {
   }
 
   private isExplicitCliEnv(lsOptions: LsClientOptions): boolean {
-    const env = lsOptions.env ?? process.env;
-    const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
-    if (
-      explicit === "cli" ||
-      explicit === "acp" ||
-      env.ANTIGRAVITY_CLI === "1" ||
-      env.AGY_CLI === "1" ||
-      env.ANTIGRAVITY_ACP === "1" ||
-      env.AGY_ACP === "1"
-    ) {
-      return true;
-    }
-    const pluginDataCandidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
-    for (const candidate of pluginDataCandidates) {
-      if (
-        typeof candidate === "string" &&
-        /(?:^|[\\/])(?:antigravity-(?:cli|acp)|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data(?:[\\/]|$)/i.test(
-          candidate.trim(),
-        )
-      ) {
-        return true;
-      }
-    }
-    const geminiHome = env.GEMINI_HOME?.trim() ?? "";
-    if (
-      geminiHome &&
-      /(?:^|[\\/])(?:antigravity-acp|providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i.test(
-        geminiHome,
-      )
-    ) {
-      return true;
-    }
-    return false;
+    return hasExplicitCliOrAcpEnvHints(lsOptions.env ?? process.env);
   }
 
   /**

@@ -5,6 +5,10 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  isRealDirNoSymlinkSync,
+  resolveT3CodeHomeFast,
+} from "./app-storage-fast.ts";
+import {
   computeIdempotentEventId,
   computePayloadHash,
   computePseudonymousSessionKey,
@@ -397,13 +401,19 @@ export function discoverAntigravityUsageRoots(opts?: {
     prefix = "",
   ) => {
     try {
-      if (!fs.existsSync(parent)) return;
+      if (!isRealDirNoSymlinkSync(parent)) return;
       for (const slot of fs.readdirSync(parent, { withFileTypes: true })) {
         if (slot.isDirectory() && !slot.isSymbolicLink() && slotPattern.test(slot.name)) {
+          const slotDir = path.join(parent, slot.name);
+          if (!isRealDirNoSymlinkSync(slotDir)) continue;
+          const baseDir = path.join(slotDir, ...suffix);
+          if (suffix.length > 0 && fs.existsSync(baseDir) && !isRealDirNoSymlinkSync(baseDir)) {
+            continue;
+          }
           candidates.push({
             source,
             rootId: `${prefix}${slot.name}`,
-            baseDir: path.join(parent, slot.name, ...suffix),
+            baseDir,
           });
         }
       }
@@ -446,27 +456,54 @@ export function discoverAntigravityUsageRoots(opts?: {
     }
   }
 
-  const t3Home = env.T3CODE_HOME?.trim() || path.join(home, ".t3");
-  for (const state of env.T3CODE_HOME?.trim() ? ["userdata"] : ["userdata", "dev"]) {
-    addSlots(
-      "t3code",
-      path.join(t3Home, state, "providers", "antigravity"),
-      ["antigravity-acp"],
-      /^[a-f0-9]{64}$/i,
-      `${state}/`,
-    );
+  const t3Resolved = resolveT3CodeHomeFast(env, home);
+  if (t3Resolved) {
+    for (const state of t3Resolved.states) {
+      addSlots(
+        "t3code",
+        path.join(t3Resolved.t3Home, state, "providers", "antigravity"),
+        ["antigravity-acp"],
+        /^[a-f0-9]{64}$/i,
+        `${state}/`,
+      );
+    }
   }
 
-  const defaultGemini = path.join(home, ".gemini");
-  const configuredGemini = env.GEMINI_HOME?.trim()
+  const defaultGemini = path.resolve(path.join(home, ".gemini"));
+  const configuredGeminiRaw = env.GEMINI_HOME?.trim()
     ? env.GEMINI_HOME.trim().replace(/^~(?=$|[\\/])/, () => home)
     : null;
+  const configuredGemini =
+    configuredGeminiRaw && path.isAbsolute(configuredGeminiRaw)
+      ? path.resolve(configuredGeminiRaw)
+      : null;
   const geminiBases = new Set<string>([defaultGemini]);
   if (configuredGemini) {
     geminiBases.add(configuredGemini);
   }
   for (const base of geminiBases) {
-    if (base !== defaultGemini && path.isAbsolute(base)) {
+    const isDefaultBase =
+      platform === "win32"
+        ? base.toLowerCase() === defaultGemini.toLowerCase()
+        : base === defaultGemini;
+    const baseLower = path.basename(base).toLowerCase();
+    if (!isDefaultBase && baseLower === "antigravity-acp") {
+      candidates.push({
+        source: "acp",
+        rootId: "configured",
+        baseDir: base,
+      });
+      continue;
+    }
+    if (!isDefaultBase && baseLower === "antigravity-cli") {
+      candidates.push({
+        source: "cli",
+        rootId: "configured",
+        baseDir: base,
+      });
+      continue;
+    }
+    if (!isDefaultBase && path.isAbsolute(base)) {
       candidates.push(
         { source: "desktop", rootId: "configured", baseDir: path.join(base, "antigravity") },
         { source: "ide", rootId: "configured", baseDir: path.join(base, "antigravity-ide") },
@@ -474,12 +511,15 @@ export function discoverAntigravityUsageRoots(opts?: {
       );
     }
     if (platform === "linux" && path.isAbsolute(base)) {
-      candidates.push({source:"ide",rootId:base === defaultGemini ? "remote" : "configured-remote",
-        baseDir:path.join(base,"antigravity-remote")});
+      candidates.push({
+        source: "ide",
+        rootId: isDefaultBase ? "remote" : "configured-remote",
+        baseDir: path.join(base, "antigravity-remote"),
+      });
     }
     candidates.push({
       source: "acp",
-      rootId: base === defaultGemini ? "default" : "configured",
+      rootId: isDefaultBase ? "default" : "configured",
       baseDir: path.join(base, "antigravity-acp"),
     });
   }

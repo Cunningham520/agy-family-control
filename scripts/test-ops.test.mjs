@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.8.9', 'Root package.json must be version 0.8.9');
-  assert.equal(pluginManifest.version, '0.8.9', 'plugin.json must be version 0.8.9');
-  assert.equal(cliPkg.version, '0.8.9', 'packages/cli/package.json must be version 0.8.9');
+  assert.equal(rootPkg.version, '0.9.0', 'Root package.json must be version 0.9.0');
+  assert.equal(pluginManifest.version, '0.9.0', 'plugin.json must be version 0.9.0');
+  assert.equal(cliPkg.version, '0.9.0', 'packages/cli/package.json must be version 0.9.0');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.8.9');
+  assert.equal(manifest.version, '0.9.0');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,12 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.8.9"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.9.0"'));
+  assert.ok(installShText.includes('antigravity-acp/plugin_data/agy-family-control'));
+  assert.ok(installShText.includes('antigravity-remote/plugin_data/agy-family-control'));
+  const uninstallPsText = readFileSync(join(REPO_ROOT, 'uninstall.ps1'), 'utf8');
+  assert.ok(uninstallPsText.includes('antigravity-acp\\plugin_data\\agy-family-control'));
+  assert.ok(uninstallPsText.includes('antigravity-remote\\plugin_data\\agy-family-control'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -735,7 +740,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.9'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.9.0'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -1043,7 +1048,12 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   const fakeAcpSurface = join(fakeHome, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const fakeRemoteSurface = join(fakeHome, '.gemini', 'antigravity-remote', 'plugin_data', 'agy-family-control');
   const fakeT3CodeSurface = join(fakeHome, '.t3', 'userdata', 'providers', 'antigravity', '0123456789abcdef'.repeat(4), 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeT3CodeDevSurface = join(fakeHome, '.t3', 'dev', 'providers', 'antigravity', '0123456789abcdef'.repeat(4), 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeCustomGeminiAcp = join(dataDir, 'custom-gemini-home', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', 'abcdef0123456789'.repeat(2), 'plugin_data', 'agy-family-control');
+  const fakeOrcaWinCrossDrive = join(fakeHome, '.gemini', 'sessions', 'abcdef0123456789'.repeat(2), 'plugin_data', 'agy-family-control');
+  const fakeOrcaChatAcp = join(fakeHome, '.config', 'orca', 'antigravity-chat', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeBadOrcaSession = join(fakeHome, '.config', 'orca', 'agy-sessions', 'not-a-32-hex', 'plugin_data', 'agy-family-control');
   const fakeCustomSandbox = join(dataDir, 'custom-sandbox');
   const fakeTmpPluginData = join(dataDir, 'tmp', 'plugin_data');
   const fakeOverrideDir = join(dataDir, 'explicit-override');
@@ -1056,7 +1066,22 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeAcpSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeDevSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomGeminiAcp }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaWinCrossDrive }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaChatAcp }, platform: 'win32' }), fakeCanonical);
+  assert.equal(
+    resolvePluginDataDir({
+      env: { ...baseEnv, PLUGIN_DATA: 'C:\\TestHome\\.gemini\\sessions\\ABCDEF0123456789ABCDEF0123456789\\plugin_data\\agy-family-control\\' },
+      platform: 'win32',
+    }),
+    fakeCanonical,
+  );
+  // Pre-v0.9.0 populated Remote-SSH dir falls back cleanly when canonical & default legacy are empty
+  mkdirSync(fakeRemoteSurface, { recursive: true });
+  writeFileSync(join(fakeRemoteSurface, 'config.json'), '{}', 'utf8');
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), resolve(fakeRemoteSurface));
 
   // Empty canonical dir + populated legacy dir -> must fall back to legacy dir until canonical gets config/quota-state
   mkdirSync(fakeCanonical, { recursive: true });
@@ -1064,6 +1089,7 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeLegacy);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeLegacy);
 
   // Populated canonical dir -> prefers canonical over legacy
   writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
@@ -1071,9 +1097,24 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
 
   // Explicit AGY_FC_DATA_DIR_OVERRIDE, AGY_FC_STATE_DIR, and non-surface custom PLUGIN_DATA are honored
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_DATA_DIR_OVERRIDE: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
-  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
-  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), fakeCustomSandbox);
-  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeTmpPluginData }, platform: 'win32' }), fakeTmpPluginData);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: fakeOverrideDir, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), resolve(fakeOverrideDir));
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeCustomSandbox));
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeTmpPluginData }, platform: 'win32' }), resolve(fakeTmpPluginData));
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeBadOrcaSession }, platform: 'win32' }), resolve(fakeBadOrcaSession));
+
+  // Composer HUD visibleDatabaseStamp & probeConversationActivityStamp include antigravity-acp & GEMINI_HOME
+  const { visibleDatabaseStamp, probeConversationActivityStamp } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const hudGemini = join(dataDir, 'hud-acp-gemini');
+  const hudAcpConvDir = join(hudGemini, 'antigravity-acp', 'conversations');
+  mkdirSync(hudAcpConvDir, { recursive: true });
+  const hudConvId = '11111111-2222-4333-8444-555555555577';
+  const beforeStamp = visibleDatabaseStamp([hudConvId], { USERPROFILE: fakeHome, HOME: fakeHome, GEMINI_HOME: hudGemini });
+  const beforeAct = probeConversationActivityStamp({ env: { USERPROFILE: fakeHome, HOME: fakeHome, GEMINI_HOME: hudGemini } });
+  writeFileSync(join(hudAcpConvDir, `${hudConvId}.db`), 'sqlite-bytes', 'utf8');
+  const afterStamp = visibleDatabaseStamp([hudConvId], { USERPROFILE: fakeHome, HOME: fakeHome, GEMINI_HOME: hudGemini });
+  const afterAct = probeConversationActivityStamp({ env: { USERPROFILE: fakeHome, HOME: fakeHome, GEMINI_HOME: hudGemini } });
+  assert.notEqual(beforeStamp, afterStamp, 'visibleDatabaseStamp must detect antigravity-acp DB mutations under GEMINI_HOME');
+  assert.notEqual(beforeAct, afterAct, 'probeConversationActivityStamp must detect antigravity-acp activity under GEMINI_HOME');
 
   // 1. Missing quota-state.json -> Chinese Standby by default + English via locale override
   const missingSummary = readQuotaStateSummary({ statePath: join(dataDir, 'quota-state.json') });

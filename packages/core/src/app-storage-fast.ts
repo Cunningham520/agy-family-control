@@ -344,6 +344,18 @@ export function extractEmailFromIdeStateValues(
 export const CLI_PROBE_LOCK_FILENAME = ".cli-probe.lock";
 export const CLI_PROBE_TOKEN_ENV = "AGY_FC_CLI_PROBE_TOKEN";
 
+export const SURFACE_SCOPED_PLUGIN_DATA_RE =
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]*$/i;
+
+const EXPLICIT_CLI_ACP_PLUGIN_DATA_RE =
+  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data(?:[\\/]|$)/i;
+const EXPLICIT_CLI_ACP_PLUGIN_DATA_ROOT_RE =
+  /^(.*(?:^|[\\/])(?:antigravity-(?:cli|acp)|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}))[\\/]plugin_data(?:[\\/]|$)/i;
+const EXPLICIT_CLI_ACP_GEMINI_HOME_RE =
+  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i;
+const SYNTHETIC_LOOPBACK_SSH_CONNECTION_RE =
+  /^(?:127\.0\.0\.1|::1)\s+0\s+(?:127\.0\.0\.1|::1)\s+0$/;
+
 const CLI_OAUTH_TOKEN_FILENAMES = [
   "antigravity-oauth-token-unified",
   "antigravity-oauth-token",
@@ -352,6 +364,128 @@ const CLI_OR_ACP_SURFACE_DIRS = ["antigravity-cli", "antigravity-acp"] as const;
 const T3_PROVIDER_SLOT_RE = /^[a-f0-9]{64}$/i;
 const CLI_PROBE_TOKEN_RE = /^[0-9a-f]{32}$/;
 const CLI_PROBE_MAX_TTL_MS = 20_000;
+
+/**
+ * Returns `true` for real OpenSSH `SSH_CONNECTION` values while ignoring synthetic loopback
+ * port-0 values (e.g. T3 Code's `127.0.0.1 0 127.0.0.1 0` used for `oauth-personal` file storage).
+ */
+export function isRealSshConnectionValue(raw: string | undefined): boolean {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  return trimmed.length > 0 && !SYNTHETIC_LOOPBACK_SSH_CONNECTION_RE.test(trimmed);
+}
+
+/**
+ * Returns `true` only when `dirPath` exists as a real non-symlink/non-junction directory.
+ */
+export function isRealDirNoSymlinkSync(dirPath: string): boolean {
+  try {
+    const st = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+    return Boolean(st && st.isDirectory() && !st.isSymbolicLink());
+  } catch {
+    return false;
+  }
+}
+
+function safeRegularFileMtimeNoSymlinkMs(filePath: string): number | null {
+  try {
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.isSymbolicLink()) return null;
+    return Number.isFinite(st.mtimeMs) ? Math.trunc(st.mtimeMs) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether `dirPath` is a real non-symlink directory containing at least one regular
+ * non-symlink core state file (`config.json`, `quota-state.json`, or `local-state.db`).
+ */
+export function hasSafeStateFilesSync(dirPath: string): boolean {
+  if (!dirPath || !isRealDirNoSymlinkSync(dirPath)) {
+    return false;
+  }
+  for (const name of ["config.json", "quota-state.json", "local-state.db"] as const) {
+    if (safeRegularFileMtimeNoSymlinkMs(path.join(dirPath, name)) !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects explicit CLI / hosted ACP (T3 Code, Orca, `antigravity-acp`, `antigravity-cli`)
+ * environment hints, inspecting `AGY_FC_ORIGINAL_PLUGIN_DATA` alongside `PLUGIN_DATA` and
+ * `AGY_FC_PLUGIN_DATA` so redirected child workers preserve their originating surface.
+ */
+export function hasExplicitCliOrAcpEnvHints(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+  if (explicit === "desktop" || explicit === "ide") {
+    return false;
+  }
+  if (
+    explicit === "cli" ||
+    explicit === "acp" ||
+    env.ANTIGRAVITY_CLI === "1" ||
+    env.AGY_CLI === "1" ||
+    env.ANTIGRAVITY_ACP === "1" ||
+    env.AGY_ACP === "1"
+  ) {
+    return true;
+  }
+  const pluginDataCandidates = [
+    env.AGY_FC_ORIGINAL_PLUGIN_DATA,
+    env.PLUGIN_DATA,
+    env.AGY_FC_PLUGIN_DATA,
+  ];
+  for (const candidate of pluginDataCandidates) {
+    if (
+      typeof candidate === "string" &&
+      EXPLICIT_CLI_ACP_PLUGIN_DATA_RE.test(candidate.trim())
+    ) {
+      return true;
+    }
+  }
+  const geminiHome = env.GEMINI_HOME?.trim() ?? "";
+  if (geminiHome && EXPLICIT_CLI_ACP_GEMINI_HOME_RE.test(geminiHome)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Extracts the session/surface root directory from an explicit CLI/ACP/Orca `PLUGIN_DATA` path
+ * (e.g. `<orca>/agy-sessions/<32-hex>` or `<home>/.gemini/sessions/<32-hex>`).
+ */
+export function extractExplicitCliOrAcpRootFromPluginData(
+  raw: string | undefined,
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = EXPLICIT_CLI_ACP_PLUGIN_DATA_ROOT_RE.exec(trimmed);
+  return match?.[1] ? match[1] : null;
+}
+
+/**
+ * Resolves `T3CODE_HOME` with leading `~` expansion and strict `path.isAbsolute()` validation.
+ * Returns `null` when an explicit `T3CODE_HOME` is non-absolute (blocks CWD traversal).
+ */
+export function resolveT3CodeHomeFast(
+  env: NodeJS.ProcessEnv,
+  home: string,
+): { readonly t3Home: string; readonly states: readonly ("userdata" | "dev")[] } | null {
+  const raw = env.T3CODE_HOME?.trim();
+  if (raw) {
+    const expanded = raw.replace(/^~(?=$|[\\/])/, () => home);
+    if (!path.isAbsolute(expanded)) {
+      return null;
+    }
+    return { t3Home: path.resolve(expanded), states: ["userdata"] };
+  }
+  return { t3Home: path.join(home, ".t3"), states: ["userdata", "dev"] };
+}
 
 function resolveFastHomeDir(opts?: AppStorageFastOptions): string {
   const env = opts?.env ?? process.env;
@@ -363,57 +497,87 @@ function resolveFastHomeDir(opts?: AppStorageFastOptions): string {
   return opts?.userHomeDir || envHome || os.homedir();
 }
 
-function resolveGeminiRootsFast(opts?: AppStorageFastOptions): string[] {
+function resolveConfiguredGeminiHomeFast(opts?: AppStorageFastOptions): string | null {
+  const env = opts?.env ?? process.env;
+  const home = resolveFastHomeDir(opts);
+  const configured = env.GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
+  if (!configured || !path.isAbsolute(configured)) {
+    return null;
+  }
+  return path.resolve(configured);
+}
+
+/**
+ * Resolves all CLI & hosted ACP surface directories (`antigravity-cli`, `antigravity-acp`, and
+ * symlink-safe T3 Code `<64-hex>/antigravity-acp` slots) without doubling `antigravity-{cli,acp}`
+ * when `GEMINI_HOME` already points directly at a surface directory.
+ */
+export function resolveCliAndAcpSurfaceDirsFast(opts?: AppStorageFastOptions): string[] {
   const env = opts?.env ?? process.env;
   const platform = opts?.platform ?? process.platform;
   const home = resolveFastHomeDir(opts);
-  const roots: string[] = [];
+  const defaultGemini = path.resolve(path.join(home, ".gemini"));
+  const configured = resolveConfiguredGeminiHomeFast(opts);
+  const out: string[] = [];
   const pushUnique = (dir: string) => {
-    const key = platform === "win32" ? dir.toLowerCase() : dir;
-    if (!roots.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
-      roots.push(dir);
+    const resolved = path.resolve(dir);
+    const key = platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      out.push(resolved);
     }
   };
-  const configured = env.GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
-  if (configured && path.isAbsolute(configured)) {
-    pushUnique(configured);
-  }
-  pushUnique(path.join(home, ".gemini"));
-  return roots;
-}
 
-export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
-  for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
-      const cliDir = path.join(geminiRoot, surfaceDir);
-      for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
-        if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
-          return true;
+  if (configured) {
+    const baseLower = path.basename(configured).toLowerCase();
+    if (baseLower === "antigravity-acp" || baseLower === "antigravity-cli") {
+      pushUnique(configured);
+    } else {
+      for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
+        pushUnique(path.join(configured, surfaceDir));
+      }
+    }
+  }
+  for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
+    pushUnique(path.join(defaultGemini, surfaceDir));
+  }
+
+  const configuredIsDefault =
+    !configured ||
+    (platform === "win32"
+      ? configured.toLowerCase() === defaultGemini.toLowerCase()
+      : configured === defaultGemini);
+  if (configuredIsDefault) {
+    const t3 = resolveT3CodeHomeFast(env, home);
+    if (t3) {
+      for (const state of t3.states) {
+        const providersDir = path.join(t3.t3Home, state, "providers", "antigravity");
+        if (!isRealDirNoSymlinkSync(providersDir)) continue;
+        try {
+          for (const slot of fs.readdirSync(providersDir, { withFileTypes: true })) {
+            if (!slot.isDirectory() || slot.isSymbolicLink() || !T3_PROVIDER_SLOT_RE.test(slot.name)) {
+              continue;
+            }
+            const slotDir = path.join(providersDir, slot.name);
+            if (!isRealDirNoSymlinkSync(slotDir)) continue;
+            const acpDir = path.join(slotDir, "antigravity-acp");
+            if (!isRealDirNoSymlinkSync(acpDir)) continue;
+            pushUnique(acpDir);
+          }
+        } catch {
+          // Ignore absent or unreadable T3 Code provider directory
         }
       }
     }
   }
-  const env = opts?.env ?? process.env;
-  if (!env.GEMINI_HOME?.trim()) {
-    const home = resolveFastHomeDir(opts);
-    const t3HomeRaw = env.T3CODE_HOME?.trim();
-    const t3Home = t3HomeRaw || path.join(home, ".t3");
-    for (const state of t3HomeRaw ? ["userdata"] : ["userdata", "dev"]) {
-      const providersDir = path.join(t3Home, state, "providers", "antigravity");
-      try {
-        for (const slot of fs.readdirSync(providersDir, { withFileTypes: true })) {
-          if (!slot.isDirectory() || slot.isSymbolicLink() || !T3_PROVIDER_SLOT_RE.test(slot.name)) {
-            continue;
-          }
-          const acpDir = path.join(providersDir, slot.name, "antigravity-acp");
-          for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
-            if (safeFileMtimeMs(path.join(acpDir, fileName)) !== null) {
-              return true;
-            }
-          }
-        }
-      } catch {
-        // Ignore absent or unreadable T3 Code provider directory
+  return out;
+}
+
+export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
+  for (const surfaceDir of resolveCliAndAcpSurfaceDirsFast(opts)) {
+    if (!isRealDirNoSymlinkSync(surfaceDir)) continue;
+    for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
+      if (safeRegularFileMtimeNoSymlinkMs(path.join(surfaceDir, fileName)) !== null) {
+        return true;
       }
     }
   }
@@ -422,34 +586,35 @@ export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolea
 
 /**
  * Synchronously reads the latest regular-file `mtimeMs` of `antigravity-cli/daemon/cli-server.json`
- * and `antigravity-acp/daemon/cli-server.json`
- * (`<0.1ms`, zero file content reads, rejects symlinks and non-owner/group-accessible files on POSIX).
+ * and `antigravity-acp/daemon/cli-server.json` (including T3 Code slots when applicable)
+ * (`<0.1ms`, zero file content reads, rejects symlinks/junctions and non-owner/group-accessible files on POSIX).
  */
 export function readCliDaemonMtimeFastSync(opts?: AppStorageFastOptions): number | null {
   const platform = opts?.platform ?? process.platform;
   let latest: number | null = null;
-  for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
-      const fullPath = path.join(geminiRoot, surfaceDir, "daemon", "cli-server.json");
-      try {
-        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-        if (!stat || !stat.isFile()) continue;
-        if (
-          platform !== "win32" &&
-          process.getuid &&
-          (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
-        ) {
-          continue;
-        }
-        if (Number.isFinite(stat.mtimeMs)) {
-          const mt = Math.trunc(stat.mtimeMs);
-          if (latest === null || mt > latest) {
-            latest = mt;
-          }
-        }
-      } catch {
-        // Ignore absent or unreadable daemon directory
+  for (const surfaceDir of resolveCliAndAcpSurfaceDirsFast(opts)) {
+    if (!isRealDirNoSymlinkSync(surfaceDir)) continue;
+    const daemonDir = path.join(surfaceDir, "daemon");
+    if (!isRealDirNoSymlinkSync(daemonDir)) continue;
+    const fullPath = path.join(daemonDir, "cli-server.json");
+    try {
+      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!stat || !stat.isFile() || stat.isSymbolicLink()) continue;
+      if (
+        platform !== "win32" &&
+        process.getuid &&
+        (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+      ) {
+        continue;
       }
+      if (Number.isFinite(stat.mtimeMs)) {
+        const mt = Math.trunc(stat.mtimeMs);
+        if (latest === null || mt > latest) {
+          latest = mt;
+        }
+      }
+    } catch {
+      // Ignore absent or unreadable daemon directory
     }
   }
   return latest;
@@ -465,6 +630,56 @@ function isPidAliveFastSync(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === "EPERM";
   }
+}
+
+/**
+ * Checks synchronously whether any Desktop/IDE/Remote `hub_*.json` daemon file currently
+ * references a live process PID (zero heavy dependencies; safe for `hook-runner.ts` and `ls-client.ts`).
+ */
+export function hasAliveDesktopHubFileFastSync(opts?: AppStorageFastOptions): boolean {
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveFastHomeDir(opts);
+  const defaultRoot = path.join(home, ".gemini");
+  const configured = resolveConfiguredGeminiHomeFast(opts);
+  const roots: string[] = [];
+  const pushUnique = (dir: string) => {
+    const resolved = path.resolve(dir);
+    const key = platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (!roots.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      roots.push(resolved);
+    }
+  };
+  if (configured) {
+    const baseLower = path.basename(configured).toLowerCase();
+    if (baseLower !== "antigravity-acp" && baseLower !== "antigravity-cli") {
+      pushUnique(path.join(configured, "antigravity"));
+    }
+  }
+  pushUnique(path.join(defaultRoot, "antigravity"));
+  pushUnique(path.join(defaultRoot, "antigravity-ide"));
+  pushUnique(path.join(defaultRoot, "antigravity-remote"));
+
+  for (const root of roots) {
+    const daemonDir = path.join(root, "daemon");
+    try {
+      for (const file of fs.readdirSync(daemonDir, { withFileTypes: true })) {
+        if (!file.isFile() || !/^hub_\d+\.json$/i.test(file.name)) continue;
+        const fullPath = path.join(daemonDir, file.name);
+        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+        if (!stat || !stat.isFile() || stat.isSymbolicLink()) continue;
+        if (process.getuid && stat.uid !== process.getuid()) continue;
+        const content = readBoundedUtf8FileSync(fullPath, 65536, defaultFastStateRetryDelays());
+        if (!content) continue;
+        const parsed = JSON.parse(content) as { pid?: unknown };
+        if (typeof parsed.pid === "number" && isPidAliveFastSync(parsed.pid)) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore missing or unreadable daemon directory
+    }
+  }
+  return false;
 }
 
 /**
@@ -523,13 +738,7 @@ export function detectActiveSurfaceFastSync(
   if (explicitSurface === "ide" || explicitSurface === "cli" || explicitSurface === "desktop") {
     return explicitSurface;
   }
-  if (
-    explicitSurface === "acp" ||
-    env.ANTIGRAVITY_CLI === "1" ||
-    env.AGY_CLI === "1" ||
-    env.ANTIGRAVITY_ACP === "1" ||
-    env.AGY_ACP === "1"
-  ) {
+  if (hasExplicitCliOrAcpEnvHints(env)) {
     return "cli";
   }
   const desktopMtime = safeFileMtimeMs(resolveAntigravityAppStoragePathFast(opts)) ?? 0;
@@ -625,7 +834,10 @@ export function readAppStorageAccountInfoFastSync(
   }
 
   const explicitSurface = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+  const explicitCliOrAcp = hasExplicitCliOrAcpEnvHints(env);
   const preferIde =
+    !explicitCliOrAcp &&
+    explicitSurface !== "desktop" &&
     Boolean(ideFp) &&
     (!desktopFp ||
       explicitSurface === "ide" ||
@@ -644,25 +856,24 @@ export function readAppStorageAccountInfoFastSync(
   }
 
   const surface: AppStorageSurface =
-    explicitSurface === "cli" ||
-    explicitSurface === "acp" ||
-    env.ANTIGRAVITY_CLI === "1" ||
-    env.AGY_CLI === "1" ||
-    env.ANTIGRAVITY_ACP === "1" ||
-    env.AGY_ACP === "1"
-      ? "cli"
-      : desktopFp
-        ? "desktop"
-        : ideMtimeMs !== null && (desktopMtimeMs === null || ideMtimeMs > desktopMtimeMs)
-          ? "ide"
-          : hasCliOauthTokenMarkerSync(opts)
-            ? "cli"
-            : "desktop";
+    explicitSurface === "desktop"
+      ? "desktop"
+      : explicitSurface === "ide"
+        ? "ide"
+        : explicitCliOrAcp
+          ? "cli"
+          : desktopFp
+            ? "desktop"
+            : ideMtimeMs !== null && (desktopMtimeMs === null || ideMtimeMs > desktopMtimeMs)
+              ? "ide"
+              : hasCliOauthTokenMarkerSync(opts)
+                ? "cli"
+                : "desktop";
 
   return {
-    localIdentityFingerprint: desktopFp,
-    mtimeMs: desktopMtimeMs,
-    storagePath,
+    localIdentityFingerprint: desktopFp ?? (explicitCliOrAcp ? ideFp : null),
+    mtimeMs: desktopFp ? desktopMtimeMs : (explicitCliOrAcp && ideFp ? ideMtimeMs : desktopMtimeMs),
+    storagePath: desktopFp ? storagePath : (explicitCliOrAcp && ideFp && ideStatePath ? ideStatePath : storagePath),
     activeSurface: surface,
     ideStatePath,
     ideMtimeMs,

@@ -28,6 +28,8 @@ import {
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
   FamilyControlRuntime,
   getUserStatusAndBlindIdentity,
+  hasAliveDesktopHubFileSync,
+  hasExplicitCliOrAcpEnvHints,
   prepareAddLocalAccount,
   readAppStorageAccountInfoSync,
   reconcileFiveHourQuotaWithUserStatus,
@@ -86,7 +88,11 @@ const UUID_RE =
 const BUCKET_ID_RE = /^[a-z0-9][a-z0-9._-]{1,47}$/;
 
 function resolveWorkerUserHomeDir(env: NodeJS.ProcessEnv): string {
-  return (process.platform !== "win32" && env.HOME?.trim()) || env.USERPROFILE?.trim() || os.homedir();
+  const envHome =
+    process.platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  return envHome || os.homedir();
 }
 
 function readExistingSnapshotFast(pluginDataDir: string): QuotaStateSnapshot | null {
@@ -551,8 +557,10 @@ async function refreshLocalAccountProfileFromLs(
       return false;
     }
     const isStandaloneVerifiedLs =
-      conn.source === "cli_daemon" ||
-      (conn.source === "env" && !status.storageConfirmedFingerprint);
+      (conn.source === "cli_daemon" && !hasAliveDesktopHubFileSync(lsOpts)) ||
+      (conn.source === "env" &&
+        (!status.storageConfirmedFingerprint ||
+          (hasExplicitCliOrAcpEnvHints(env) && !hasAliveDesktopHubFileSync(lsOpts))));
     const safeToRecord = canRecordQuota({
       pendingSwitch: false,
       lsAccountBlindId: status.localIdentityFingerprint,
@@ -645,6 +653,9 @@ export interface DetachedWorkerOptions {
       transcriptPath?: string;
       conversationId?: string;
       leaseAction?: RuntimeLeaseActionInput;
+      vaultProvider?: VaultProvider;
+      fetchImpl?: typeof globalThis.fetch;
+      allowLocalhostHttp?: boolean;
     }) => Promise<unknown>;
   } | null>;
 }
@@ -907,6 +918,11 @@ export async function executeDetachedSyncWorker(
         ...(appDataDir ? { appDataDir } : {}),
         ...(options.transcriptPath ? { transcriptPath: options.transcriptPath } : {}),
         ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+        ...(options.vaultProvider ? { vaultProvider: options.vaultProvider } : {}),
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.allowLocalhostHttp !== undefined
+          ? { allowLocalhostHttp: options.allowLocalhostHttp }
+          : {}),
         leaseAction,
       });
       return { delegatedToCore: true, status: "core_sync_completed" };

@@ -21,7 +21,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isInQuietHoursOrDnd, showWin32Toast } from './win32-toast.mjs';
@@ -754,15 +754,54 @@ function validActivity(msg) {
     Array.isArray(msg.ids) && msg.ids.length <= 12 && msg.ids.every(id => typeof id === 'string' && CONVERSATION_UUID.test(id));
 }
 
+const HUD_SURFACE_SCOPED_PLUGIN_DATA_RE =
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]*$/i;
+
+function resolveHudSurfaceDirs(env = process.env) {
+  const home =
+    (process.platform === 'win32'
+      ? ((typeof env?.USERPROFILE === 'string' && env.USERPROFILE.trim()) || (typeof env?.HOME === 'string' && env.HOME.trim()))
+      : ((typeof env?.HOME === 'string' && env.HOME.trim()) || (typeof env?.USERPROFILE === 'string' && env.USERPROFILE.trim()))) ||
+    homedir();
+  const out = [];
+  const seen = new Set();
+  const pushUnique = (dir) => {
+    const resolved = resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(resolved);
+    }
+  };
+  const configuredRaw = typeof env?.GEMINI_HOME === 'string'
+    ? env.GEMINI_HOME.trim().replace(/^~(?=$|[\\/])/, () => home)
+    : '';
+  if (configuredRaw && isAbsolute(configuredRaw)) {
+    const configured = resolve(configuredRaw);
+    const baseLower = basename(configured).toLowerCase();
+    if (baseLower === 'antigravity-acp' || baseLower === 'antigravity-cli') {
+      pushUnique(configured);
+    } else {
+      for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide', 'antigravity-acp']) {
+        pushUnique(join(configured, surface));
+      }
+    }
+  }
+  for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide', 'antigravity-acp']) {
+    pushUnique(join(home, '.gemini', surface));
+  }
+  return out;
+}
+
 // Inspect only the visible conversations, including writes that have not yet
 // been checkpointed from SQLite's WAL. Do not enumerate other conversations.
 export function visibleDatabaseStamp(ids, env = process.env) {
-  const home = env.USERPROFILE || homedir();
+  const surfaceDirs = resolveHudSurfaceDirs(env);
   const parts = [];
   for (const id of ids.slice(0, 12)) {
     if (typeof id !== 'string' || !CONVERSATION_UUID.test(id)) continue;
-    for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide']) {
-      const db = join(home, '.gemini', surface, 'conversations', id + '.db');
+    for (const surfaceDir of surfaceDirs) {
+      const db = join(surfaceDir, 'conversations', id + '.db');
       for (const file of [db, db + '-wal']) {
         try {
           const st = statSync(file, {throwIfNoEntry: false});
@@ -773,8 +812,8 @@ export function visibleDatabaseStamp(ids, env = process.env) {
   }
   // Child creation and progress are reflected in the per-surface summary index.
   // Only its file stamp is probed here. The worker follows explicit parent links.
-  if (parts.length) for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide']) {
-    const summary = join(home, '.gemini', surface, 'conversation_summaries.db');
+  if (parts.length) for (const surfaceDir of surfaceDirs) {
+    const summary = join(surfaceDir, 'conversation_summaries.db');
     for (const file of [summary, summary + '-wal']) {
       try {
         const st = statSync(file, {throwIfNoEntry: false});
@@ -790,14 +829,23 @@ export function visibleDatabaseStamp(ids, env = process.env) {
  * Gate background refreshes on hosts with no known visible conversation.
  */
 export function probeConversationActivityStamp({ env = process.env, pluginDataDir = '' } = {}) {
-  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
-  const geminiRoot = join(userHome, '.gemini');
-  const roots = [
-    join(geminiRoot, 'antigravity', 'conversations'),
-    join(geminiRoot, 'antigravity', 'brain'),
-    join(geminiRoot, 'antigravity-cli', 'conversations'),
-    join(geminiRoot, 'antigravity-ide', 'conversations'),
-  ];
+  const surfaceDirs = resolveHudSurfaceDirs(env);
+  const roots = [];
+  const seenRoots = new Set();
+  const pushRoot = (dir) => {
+    const resolved = resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (!seenRoots.has(key)) {
+      seenRoots.add(key);
+      roots.push(resolved);
+    }
+  };
+  for (const surfaceDir of surfaceDirs) {
+    pushRoot(join(surfaceDir, 'conversations'));
+    if (basename(surfaceDir).toLowerCase() === 'antigravity') {
+      pushRoot(join(surfaceDir, 'brain'));
+    }
+  }
 
   let maxMtimeMs = 0;
   let totalFiles = 0;
@@ -2846,6 +2894,18 @@ export function startComposerHudBridge({
       };
 
       try {
+        const origFromEnv = typeof env?.AGY_FC_ORIGINAL_PLUGIN_DATA === 'string'
+          ? env.AGY_FC_ORIGINAL_PLUGIN_DATA.trim()
+          : '';
+        const fcPd = typeof env?.AGY_FC_PLUGIN_DATA === 'string' ? env.AGY_FC_PLUGIN_DATA.trim() : '';
+        const pd = typeof env?.PLUGIN_DATA === 'string' ? env.PLUGIN_DATA.trim() : '';
+        const originalPluginData =
+          origFromEnv ||
+          (fcPd && HUD_SURFACE_SCOPED_PLUGIN_DATA_RE.test(fcPd) ? fcPd : '') ||
+          (pd && HUD_SURFACE_SCOPED_PLUGIN_DATA_RE.test(pd) ? pd : '') ||
+          fcPd ||
+          pd ||
+          '';
         const safeNodeExe = resolveSafeNodeExecutable({ envOverride: env });
         child = spawn(safeNodeExe, [syncDetachedPath, ...args], {
           shell: false,
@@ -2853,6 +2913,7 @@ export function startComposerHudBridge({
           stdio: ['ignore', 'pipe', 'pipe'],
           env: {
             ...env,
+            ...(originalPluginData ? { AGY_FC_ORIGINAL_PLUGIN_DATA: originalPluginData } : {}),
             PLUGIN_DATA: pluginDataDir,
             AGY_FC_PLUGIN_DATA: pluginDataDir,
           },

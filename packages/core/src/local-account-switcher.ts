@@ -30,6 +30,7 @@ import {
   type LocalAccountQuotaSlotInput,
 } from "./account-profiles.ts";
 import {
+  isRealSshConnectionValue,
   resolveAntigravityAppStoragePathFast,
 } from "./app-storage-fast.ts";
 import { isLanOrigin } from "./lan-http.ts";
@@ -3499,7 +3500,12 @@ export async function scheduleAntigravityRelaunchJob(
   if (!target) {
     const headlessNoGui =
       isHeadlessLinuxWithoutKeyring(platform, env) ||
-      Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.ANTIGRAVITY_VSCODE_HOST === "1");
+      Boolean(
+        isRealSshConnectionValue(env.SSH_CONNECTION) ||
+          env.SSH_CLIENT?.trim() ||
+          env.SSH_TTY?.trim() ||
+          env.ANTIGRAVITY_VSCODE_HOST === "1",
+      );
     return {
       scheduled: false,
       confirmed: false,

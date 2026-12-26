@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveCliAndAcpSurfaceDirsFast } from "./app-storage-fast.ts";
 
 export interface SafetyLogFileCursor {
   readonly offset: number;
@@ -113,17 +114,34 @@ function collectCandidateLogFilesInDir(dirPath: string, out: Array<{ fullPath: s
 
 function discoverDefaultLanguageServerLogs(opts?: ParseSafetyClassifierLogsOptions): string[] {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os.homedir();
+  const envHome =
+    process.platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = opts?.userHomeDir || envHome || os.homedir();
   const appData = opts?.appDataDir ?? env.APPDATA ?? path.join(home, "AppData", "Roaming");
   const localAppData =
     opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
 
-  const searchDirs = [
-    path.join(home, ".gemini", "antigravity", "logs"),
-    path.join(home, ".gemini", "antigravity", "daemon"),
-    path.join(appData, "Antigravity", "logs"),
-    path.join(localAppData, "Antigravity", "logs"),
-  ];
+  const searchDirs: string[] = [];
+  const seenDirs = new Set<string>();
+  const addSearchDir = (dir: string) => {
+    const resolved = path.resolve(dir);
+    const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (!seenDirs.has(key)) {
+      seenDirs.add(key);
+      searchDirs.push(resolved);
+    }
+  };
+
+  addSearchDir(path.join(home, ".gemini", "antigravity", "logs"));
+  addSearchDir(path.join(home, ".gemini", "antigravity", "daemon"));
+  for (const surfaceDir of resolveCliAndAcpSurfaceDirsFast({ env, userHomeDir: home })) {
+    addSearchDir(path.join(surfaceDir, "logs"));
+    addSearchDir(path.join(surfaceDir, "daemon"));
+  }
+  addSearchDir(path.join(appData, "Antigravity", "logs"));
+  addSearchDir(path.join(localAppData, "Antigravity", "logs"));
 
   const found: Array<{ fullPath: string; mtimeMs: number }> = [];
   for (const dir of searchDirs) {

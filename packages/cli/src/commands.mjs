@@ -1,8 +1,8 @@
 import { showViews } from './views.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -303,22 +303,74 @@ export async function cmdDoctor(ctx, argv) {
       : 'Sidecar not currently active (normal if Antigravity Desktop is closed)',
   });
 
-  // 6. Local Antigravity Language Server daemon discovery
-  const daemonDir = join(getUserHome(ctx.env), '.gemini', 'antigravity', 'daemon');
+  // 6. Local Antigravity Language Server daemon discovery (Desktop/IDE/Remote hub_*.json + CLI/ACP cli-server.json)
+  const homeDir = getUserHome(ctx.env);
+  const defaultGeminiDir = resolve(join(homeDir, '.gemini'));
+  const configuredGeminiRaw = typeof ctx.env?.GEMINI_HOME === 'string'
+    ? ctx.env.GEMINI_HOME.trim().replace(/^~(?=$|[\\/])/, () => homeDir)
+    : '';
+  const configuredGeminiDir = configuredGeminiRaw && isAbsolute(configuredGeminiRaw)
+    ? resolve(configuredGeminiRaw)
+    : '';
+  const hubDaemonDirs = [];
+  const cliDaemonDirs = [];
+  const seenDaemonDirs = new Set();
+  const pushDaemonDir = (list, dirPath) => {
+    const resolved = resolve(dirPath);
+    const key = `${list === cliDaemonDirs ? 'cli' : 'hub'}:${ctx.platform === 'win32' ? resolved.toLowerCase() : resolved}`;
+    if (!seenDaemonDirs.has(key)) {
+      seenDaemonDirs.add(key);
+      list.push(resolved);
+    }
+  };
+  if (configuredGeminiDir) {
+    const baseLower = basename(configuredGeminiDir).toLowerCase();
+    if (baseLower === 'antigravity-cli' || baseLower === 'antigravity-acp') {
+      pushDaemonDir(cliDaemonDirs, join(configuredGeminiDir, 'daemon'));
+    } else {
+      pushDaemonDir(hubDaemonDirs, join(configuredGeminiDir, 'antigravity', 'daemon'));
+      pushDaemonDir(cliDaemonDirs, join(configuredGeminiDir, 'antigravity-cli', 'daemon'));
+      pushDaemonDir(cliDaemonDirs, join(configuredGeminiDir, 'antigravity-acp', 'daemon'));
+    }
+  }
+  for (const s of ['antigravity', 'antigravity-ide', 'antigravity-remote']) {
+    pushDaemonDir(hubDaemonDirs, join(defaultGeminiDir, s, 'daemon'));
+  }
+  for (const s of ['antigravity-cli', 'antigravity-acp']) {
+    pushDaemonDir(cliDaemonDirs, join(defaultGeminiDir, s, 'daemon'));
+  }
+
   const ports = new Set();
-  if (existsSync(daemonDir)) {
+  const inspectDescriptorFile = (fullPath, portKeys) => {
+    try {
+      const st = lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!st || !st.isFile() || st.isSymbolicLink()) return;
+      const descriptor = readJsonSafe(fullPath);
+      if (!Number.isSafeInteger(descriptor?.pid) || descriptor.pid <= 0) return;
+      try { process.kill(descriptor.pid, 0); } catch (e) { if (e.code !== 'EPERM') return; }
+      for (const key of portKeys) {
+        const port = Number(descriptor[key]);
+        if (Number.isInteger(port) && port > 0 && port <= 65535) {
+          ports.add(port);
+          break;
+        }
+      }
+    } catch { /* ignore unreadable descriptor */ }
+  };
+  for (const daemonDir of hubDaemonDirs) {
+    if (ports.size >= 12 || !existsSync(daemonDir)) continue;
     try {
       const latest = readdirSync(daemonDir).filter(name => /^hub_\d+\.json$/i.test(name))
-        .map(name => ({name,mtime:statSync(join(daemonDir,name)).mtimeMs})).sort((a,b)=>b.mtime-a.mtime);
-      for (const {name} of latest) {
-        const descriptor = readJsonSafe(join(daemonDir,name));
-        if (!Number.isSafeInteger(descriptor?.pid) || descriptor.pid <= 0) continue;
-        try { process.kill(descriptor.pid,0); } catch (e) { if (e.code !== 'EPERM') continue; }
-        const port = Number(descriptor.httpPort);
-        if (Number.isInteger(port) && port > 0 && port <= 65535) ports.add(port);
-        if (ports.size === 12) break;
+        .map(name => ({ name, mtime: lstatSync(join(daemonDir, name)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+      for (const { name } of latest) {
+        inspectDescriptorFile(join(daemonDir, name), ['httpPort']);
+        if (ports.size >= 12) break;
       }
     } catch { /* Report unavailable below */ }
+  }
+  for (const daemonDir of cliDaemonDirs) {
+    if (ports.size >= 12 || !existsSync(daemonDir)) continue;
+    inspectDescriptorFile(join(daemonDir, 'cli-server.json'), ['port', 'httpPort']);
   }
   const checksByPort = await Promise.all([...ports].map(async port => {
     try {

@@ -23,10 +23,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  hasAliveDesktopHubFileFastSync,
+  hasExplicitCliOrAcpEnvHints,
+  hasSafeStateFilesSync,
   isValidActiveCliProbeLockSync,
   readActiveIdentityFastSync,
   readAppStorageAccountInfoFastSync,
   readCliDaemonMtimeFastSync,
+  SURFACE_SCOPED_PLUGIN_DATA_RE,
 } from "@agy-family-control/core/app-storage-fast";
 import {
   formatBucketTitle,
@@ -72,7 +76,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.8.9";
+export const HOOK_CLIENT_VERSION = "0.9.0";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -95,8 +99,6 @@ const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
 const SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
 const FC_SLASH_CMD_RE = /^\/fc(?:\s+(status|leases|doctor|open|help|\?))?\s*$/i;
-const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 /**
  * Hard-lock, per-pool lock, and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
@@ -298,46 +300,53 @@ export function resolveCanonicalHookDataDir(
 }
 
 /**
- * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, and Sidecar environments.
- * Redirects surface-scoped Antigravity `plugin_data` dirs (`antigravity`, `antigravity-cli`, `antigravity-ide`)
- * to the unified canonical data directory to eliminate Desktop vs. CLI split-brain (`P1-L3`),
- * while preserving explicit custom paths (e.g., `AGY_FC_DATA_DIR_OVERRIDE` or isolated test sandboxes).
+ * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, CLI, and Sidecar environments.
+ * Redirects surface-scoped Antigravity `plugin_data` dirs (Desktop `antigravity`, CLI `antigravity-cli`,
+ * IDE `antigravity-ide`, hosted ACP `antigravity-acp`, Remote-SSH `antigravity-remote`, T3 Code profiles,
+ * and Orca `agy-sessions` / `.gemini/sessions`) to the unified canonical data directory to eliminate
+ * cross-surface split-brain (`P1-L3`), while preserving populated legacy/pre-v0.9.0 enrollments until
+ * canonical state is initialized and honoring explicit overrides or custom test sandboxes.
  */
-export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveHookPluginDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const override =
     env.AGY_FC_DATA_DIR_OVERRIDE?.trim() || env.AGY_FC_STATE_DIR?.trim();
   if (override) {
     return path.resolve(override);
   }
+  let redirectedSourceDir: string | null = null;
   const candidates = [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA];
   for (const c of candidates) {
     if (typeof c === "string" && c.trim().length > 0) {
       const trimmed = c.trim();
       if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
-        return trimmed;
+        return path.resolve(trimmed);
       }
+      redirectedSourceDir = trimmed;
       break;
     }
   }
-  const canonical = resolveCanonicalHookDataDir(env);
-  if (
-    fs.existsSync(path.join(canonical, "quota-state.json")) ||
-    fs.existsSync(path.join(canonical, "config.json"))
-  ) {
+  const canonical = resolveCanonicalHookDataDir(env, platform);
+  if (hasSafeStateFilesSync(canonical)) {
     return canonical;
   }
   const home =
-    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
-      ? env.USERPROFILE.trim()
-      : typeof env.HOME === "string" && env.HOME.trim().length > 0
-        ? env.HOME.trim()
-        : "") || os.homedir();
+    (platform === "win32" ? env.USERPROFILE?.trim() : env.HOME?.trim()) ||
+    env.HOME?.trim() ||
+    env.USERPROFILE?.trim() ||
+    os.homedir();
   const legacyDir = path.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
-  if (
-    fs.existsSync(path.join(legacyDir, "quota-state.json")) ||
-    fs.existsSync(path.join(legacyDir, "config.json"))
-  ) {
+  if (hasSafeStateFilesSync(legacyDir)) {
     return legacyDir;
+  }
+  if (
+    redirectedSourceDir &&
+    path.isAbsolute(redirectedSourceDir) &&
+    hasSafeStateFilesSync(redirectedSourceDir)
+  ) {
+    return path.resolve(redirectedSourceDir);
   }
   return canonical;
 }
@@ -1501,6 +1510,19 @@ function spawnDetachedSyncWorker(
       cliArgs.push("--conversation-id", req.conversationId);
     }
 
+    const originalPluginData =
+      env.AGY_FC_ORIGINAL_PLUGIN_DATA?.trim() ||
+      (env.AGY_FC_PLUGIN_DATA?.trim() &&
+      SURFACE_SCOPED_PLUGIN_DATA_RE.test(env.AGY_FC_PLUGIN_DATA.trim())
+        ? env.AGY_FC_PLUGIN_DATA.trim()
+        : "") ||
+      (env.PLUGIN_DATA?.trim() &&
+      SURFACE_SCOPED_PLUGIN_DATA_RE.test(env.PLUGIN_DATA.trim())
+        ? env.PLUGIN_DATA.trim()
+        : "") ||
+      env.AGY_FC_PLUGIN_DATA?.trim() ||
+      env.PLUGIN_DATA?.trim() ||
+      "";
     const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
     const child = spawn(nodeExe, cliArgs, {
       cwd: req.pluginRootDir,
@@ -1510,6 +1532,7 @@ function spawnDetachedSyncWorker(
       windowsHide: true,
       env: {
         ...env,
+        ...(originalPluginData ? { AGY_FC_ORIGINAL_PLUGIN_DATA: originalPluginData } : {}),
         AGY_FC_PLUGIN_DATA: req.pluginDataDir,
         AGY_FC_PLUGIN_ROOT: req.pluginRootDir,
         PLUGIN_DATA: req.pluginDataDir,
@@ -2452,10 +2475,17 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
       // Account changed on disk away from cached family snapshot -> probe LS asynchronously!
       shouldSpawnIdentityProbe = true;
       // `P1-L4`: NEVER optimistically downgrade `restricted_family` to `personal_bypass` from unauthenticated
-      // `app_storage.json` mtime alone — and never falsely downgrade an active `cli` daemon session when stale
-      // closed-Desktop `app_storage.json` touches occur before LS confirms surface takeover.
+      // `app_storage.json` mtime alone — and never falsely downgrade an active `cli` / hosted ACP (`env_headless`)
+      // session when stale closed-Desktop `app_storage.json` touches occur before LS confirms surface takeover.
+      const explicitCliOrAcp = hasExplicitCliOrAcpEnvHints(env);
+      const hasVerifiedLsEnv = Boolean(
+        env.ANTIGRAVITY_LS_ADDRESS?.trim() && env.ANTIGRAVITY_CSRF_TOKEN?.trim(),
+      );
       const activeCliSession =
-        effectiveState.activeSurface === "cli" && cliDaemonMtimeMs !== null;
+        (effectiveState.activeSurface === "cli" && cliDaemonMtimeMs !== null) ||
+        (explicitCliOrAcp &&
+          (hasVerifiedLsEnv || effectiveState.activeSurface === "cli") &&
+          !hasAliveDesktopHubFileFastSync({ env }));
       if (effectiveState.mode === "authorized_family" && !activeCliSession) {
         switchedAwayFromStaleFamily = true;
         effectiveState = {

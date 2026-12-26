@@ -473,7 +473,12 @@ export function collectLocalSessionTelemetry(opts?: {
   visibleOnly?: boolean;
 }): LocalSessionTelemetrySnapshot | null {
   const nowMs = opts?.nowMs ?? Date.now();
-  const home = opts?.userHomeDir ?? os.homedir();
+  const env = opts?.env ?? process.env;
+  const envHome =
+    process.platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = opts?.userHomeDir || envHome || os.homedir();
   const limit = Math.max(
     1,
     Math.min(
@@ -490,6 +495,7 @@ export function collectLocalSessionTelemetry(opts?: {
     .flatMap(root => {
       const folder = root.conversationsDir;
       if (!opts?.visibleOnly) return listRecentConversationDbs(folder);
+      if (!fs.existsSync(folder)) return [];
       return [...preferred].slice(0, MAX_TELEMETRY_CONVERSATIONS).flatMap(conversationId => {
         if (!/^[a-z0-9_-]{8,128}$/i.test(conversationId)) return [];
         const dbPath = path.join(folder, conversationId + ".db");

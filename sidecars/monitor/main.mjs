@@ -21,6 +21,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -41,7 +42,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.8.9';
+export const SIDECAR_VERSION = '0.9.0';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -152,20 +153,57 @@ export function resolveCanonicalStateDir(env = process.env, platform = process.p
 }
 
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]*$/i;
+
+function hasSafeStateFiles(dir) {
+  if (!dir) return false;
+  try {
+    const dirStat = lstatSync(dir, { throwIfNoEntry: false });
+    if (!dirStat || !dirStat.isDirectory() || dirStat.isSymbolicLink()) return false;
+    for (const name of ['config.json', 'quota-state.json', 'local-state.db']) {
+      const fileStat = lstatSync(join(dir, name), { throwIfNoEntry: false });
+      if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink()) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function buildWorkerEnvWithPluginData(env, pluginDataDir) {
+  const origFromEnv = typeof env?.AGY_FC_ORIGINAL_PLUGIN_DATA === 'string'
+    ? env.AGY_FC_ORIGINAL_PLUGIN_DATA.trim()
+    : '';
+  const fcPd = typeof env?.AGY_FC_PLUGIN_DATA === 'string' ? env.AGY_FC_PLUGIN_DATA.trim() : '';
+  const pd = typeof env?.PLUGIN_DATA === 'string' ? env.PLUGIN_DATA.trim() : '';
+  const originalPluginData =
+    origFromEnv ||
+    (fcPd && SURFACE_SCOPED_PLUGIN_DATA_RE.test(fcPd) ? fcPd : '') ||
+    (pd && SURFACE_SCOPED_PLUGIN_DATA_RE.test(pd) ? pd : '') ||
+    fcPd ||
+    pd ||
+    '';
+  return {
+    ...env,
+    ...(originalPluginData ? { AGY_FC_ORIGINAL_PLUGIN_DATA: originalPluginData } : {}),
+    PLUGIN_DATA: pluginDataDir,
+    AGY_FC_PLUGIN_DATA: pluginDataDir,
+  };
+}
 
 /**
  * Resolves `${PLUGIN_DATA}` directory path safely without hardcoding usernames, matching
- * `packages/hooks` and `packages/mcp-app` (`P1-L3`):
+ * `packages/hooks`, `packages/cli`, and `packages/mcp-app` (`P1-L3`):
  * - Honors explicit `--data-dir`, `AGY_FC_DATA_DIR_OVERRIDE`, `AGY_FC_STATE_DIR`, or custom
  *   (non-surface-scoped) `PLUGIN_DATA` / `AGY_FC_PLUGIN_DATA` sandboxes;
- * - Redirects surface-scoped Antigravity Desktop/CLI/IDE/ACP `plugin_data` paths to the unified
- *   canonical state directory (falling back to populated legacy `~/.gemini/antigravity/plugin_data`
- *   only when canonical has neither `config.json` nor `quota-state.json`).
+ * - Redirects surface-scoped Antigravity Desktop/CLI/IDE/ACP/Remote/T3 Code/Orca `plugin_data`
+ *   paths to the unified canonical state directory (falling back to populated legacy
+ *   `~/.gemini/antigravity/plugin_data` or a populated pre-v0.9.0 redirected surface source dir
+ *   only when canonical has no state files yet).
  */
 export function resolvePluginDataDir({ dataDir = '', env = process.env, platform = process.platform } = {}) {
   if (typeof dataDir === 'string' && dataDir.trim()) {
-    return dataDir.trim();
+    return resolve(dataDir.trim());
   }
   const override =
     (typeof env.AGY_FC_DATA_DIR_OVERRIDE === 'string' && env.AGY_FC_DATA_DIR_OVERRIDE.trim()) ||
@@ -174,26 +212,32 @@ export function resolvePluginDataDir({ dataDir = '', env = process.env, platform
   if (override) {
     return resolve(override);
   }
+  let redirectedSourceDir = null;
   for (const candidate of [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA]) {
     if (typeof candidate === 'string' && candidate.trim()) {
       const trimmed = candidate.trim();
       if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
-        return trimmed;
+        return resolve(trimmed);
       }
+      redirectedSourceDir = trimmed;
       break;
     }
   }
   const canonicalDir = resolveCanonicalStateDir(env, platform);
-  if (existsSync(join(canonicalDir, 'config.json')) || existsSync(join(canonicalDir, 'quota-state.json'))) {
+  if (hasSafeStateFiles(canonicalDir)) {
     return canonicalDir;
   }
   const userHome =
-    (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
-    (typeof env.HOME === 'string' && env.HOME.trim()) ||
+    (platform === 'win32'
+      ? ((typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || (typeof env.HOME === 'string' && env.HOME.trim()))
+      : ((typeof env.HOME === 'string' && env.HOME.trim()) || (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()))) ||
     homedir();
   const legacyDir = join(userHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
-  if (existsSync(join(legacyDir, 'config.json')) || existsSync(join(legacyDir, 'quota-state.json'))) {
+  if (hasSafeStateFiles(legacyDir)) {
     return legacyDir;
+  }
+  if (redirectedSourceDir && isAbsolute(redirectedSourceDir) && hasSafeStateFiles(redirectedSourceDir)) {
+    return resolve(redirectedSourceDir);
   }
   return canonicalDir;
 }
@@ -1498,7 +1542,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.9' : '配额简栏 · v0.8.9'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.9.0' : '配额简栏 · v0.9.0'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1611,7 +1655,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.8.9',
+          subTag: '配额简栏 · v0.9.0',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1703,7 +1747,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.8.9',
+          subTag: 'Quota Mini · v0.9.0',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2587,7 +2631,7 @@ export function startLightweightIdentityWatcher({
             shell: false,
             windowsHide: true,
             stdio: 'ignore',
-            env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+            env: buildWorkerEnvWithPluginData(env, pluginDataDir),
           });
           addChild.on('error', () => {});
           addChild.unref?.();
@@ -2598,7 +2642,7 @@ export function startLightweightIdentityWatcher({
     try {
       const child = spawn(resolveSafeNodeExecutable({envOverride:env}), [syncDetachedPath, '--mode', 'identity-probe'], {
         shell:false, windowsHide:true, stdio:'ignore',
-        env:{...env,PLUGIN_DATA:pluginDataDir,AGY_FC_PLUGIN_DATA:pluginDataDir},
+        env: buildWorkerEnvWithPluginData(env, pluginDataDir),
       });
       child.once('exit', finish);
       child.once('error', () => finish(-1));
@@ -2865,7 +2909,7 @@ export function startNodeRefreshJobPoller({
         shell: false,
         windowsHide: true,
         stdio: 'ignore',
-        env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+        env: buildWorkerEnvWithPluginData(env, pluginDataDir),
       });
       activeChild = child;
       childTimeout = setTimeout(() => {
@@ -3086,7 +3130,7 @@ export async function startMonitorSidecar({
         shell: false,
         windowsHide: true,
         stdio: 'ignore',
-        env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+        env: buildWorkerEnvWithPluginData(env, pluginDataDir),
       });
       const done = () => {
         panePolicyPulseInFlight = false;

@@ -8,8 +8,14 @@ import path from "node:path";
 import {
   CLI_PROBE_LOCK_FILENAME,
   CLI_PROBE_TOKEN_ENV,
+  extractExplicitCliOrAcpRootFromPluginData,
+  hasAliveDesktopHubFileFastSync,
+  hasExplicitCliOrAcpEnvHints,
+  isRealDirNoSymlinkSync,
+  isRealSshConnectionValue,
   readAppStorageAccountInfoFastSync,
   resolveAntigravityAppStoragePathFast,
+  resolveCliAndAcpSurfaceDirsFast,
   type AppStorageAccountInfo,
   type AppStorageSurface,
   type IdeStateRowReader,
@@ -80,21 +86,7 @@ function resolveAntigravityRootDir(opts?: LsClientOptions): string {
 }
 
 export function resolveAntigravityCliRootDirs(opts?: LsClientOptions): string[] {
-  const platform = opts?.platform ?? process.platform;
-  const home = resolveLsHomeDir(opts);
-  const configuredBase = path.dirname(resolveAntigravityRootDir(opts));
-  const defaultBase = path.join(home, ".gemini");
-  const out: string[] = [];
-  for (const base of [configuredBase, defaultBase]) {
-    for (const surfaceDir of ["antigravity-cli", "antigravity-acp"] as const) {
-      const dir = path.join(base, surfaceDir);
-      const key = platform === "win32" ? dir.toLowerCase() : dir;
-      if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
-        out.push(dir);
-      }
-    }
-  }
-  return out;
+  return resolveCliAndAcpSurfaceDirsFast(opts);
 }
 
 function resolveDesktopHubRootDirs(opts?: LsClientOptions): string[] {
@@ -122,10 +114,13 @@ export function resolveLocalCliDaemonCandidatesSync(
   const platform = opts?.platform ?? process.platform;
   const cliFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
   for (const cliRoot of resolveAntigravityCliRootDirs(opts)) {
-    const fullPath = path.join(cliRoot, "daemon", "cli-server.json");
+    if (!isRealDirNoSymlinkSync(cliRoot)) continue;
+    const daemonDir = path.join(cliRoot, "daemon");
+    if (!isRealDirNoSymlinkSync(daemonDir)) continue;
+    const fullPath = path.join(daemonDir, "cli-server.json");
     try {
       const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-      if (!stat || !stat.isFile()) continue;
+      if (!stat || !stat.isFile() || stat.isSymbolicLink()) continue;
       if (
         platform !== "win32" &&
         process.getuid &&
@@ -151,27 +146,7 @@ export function hasLocalCliDaemonFileSync(opts?: LsClientOptions): boolean {
  * references a live process PID (used to preserve Desktop precedence & conflict detection).
  */
 export function hasAliveDesktopHubFileSync(opts?: LsClientOptions): boolean {
-  for (const root of resolveDesktopHubRootDirs(opts)) {
-    const daemonDir = path.join(root, "daemon");
-    try {
-      for (const file of fs.readdirSync(daemonDir, { withFileTypes: true })) {
-        if (!file.isFile() || !/^hub_\d+\.json$/i.test(file.name)) continue;
-        const fullPath = path.join(daemonDir, file.name);
-        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-        if (!stat || !stat.isFile()) continue;
-        if (process.getuid && stat.uid !== process.getuid()) continue;
-        const content = readBoundedUtf8FileSync(fullPath, 65536, defaultFastStateRetryDelays());
-        if (!content) continue;
-        const parsed = JSON.parse(content) as { pid?: unknown };
-        if (typeof parsed.pid === "number" && isPidAlive(parsed.pid)) {
-          return true;
-        }
-      }
-    } catch {
-      // Ignore missing or unreadable daemon directory
-    }
-  }
-  return false;
+  return hasAliveDesktopHubFileFastSync(opts);
 }
 
 function readSafeCliDaemonFileSync(
@@ -488,7 +463,7 @@ async function checkLsEndpointReachable(
 /** Only a remote host may substitute an authenticated LS identity for desktop storage. */
 export function isRemoteHost(opts?: LsClientOptions, platform = process.platform): boolean {
   const env = opts?.env ?? process.env;
-  if (env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim() || env.SSH_TTY?.trim() ||
+  if (isRealSshConnectionValue(env.SSH_CONNECTION) || env.SSH_CLIENT?.trim() || env.SSH_TTY?.trim() ||
       /^hub-/i.test(env.ANTIGRAVITY_LS_VERSION?.trim() ?? "")) return true;
   if (platform !== "linux" || env.DISPLAY?.trim() || env.WAYLAND_DISPLAY?.trim()) return false;
   if (env.ANTIGRAVITY_LS_ADDRESS?.trim()) return true;
@@ -1610,7 +1585,14 @@ export async function getUserStatusAndBlindIdentity(
   const storageInfo = readAppStorageAccountInfoSync(params?.lsOptions);
   const storageConfirmedFingerprint = storageInfo.localIdentityFingerprint;
   const activeSurface: AppStorageSurface =
-    conn.source === "cli_daemon" ? "cli" : (storageInfo.activeSurface ?? "desktop");
+    conn.source === "cli_daemon"
+      ? "cli"
+      : conn.source === "daemon_hub" && storageInfo.activeSurface === "cli"
+        ? (typeof storageInfo.ideMtimeMs === "number" &&
+          (storageInfo.mtimeMs === null || storageInfo.ideMtimeMs > storageInfo.mtimeMs)
+            ? "ide"
+            : "desktop")
+        : (storageInfo.activeSurface ?? "desktop");
 
   if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
     return {
@@ -1860,12 +1842,41 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
       ? params.conn
       : await discoverLocalLanguageServer(params?.lsOptions);
 
+  const platform = params?.lsOptions?.platform ?? process.platform;
+  const env = params?.lsOptions?.env ?? process.env;
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const rootsToInspect = [agyRoot];
-  if (resolvedConn?.source === "cli_daemon" || resolvedConn?.source === "env") {
+  const rootsToInspect: string[] = [];
+  const seenRootKeys = new Set<string>();
+  const addInspectRoot = (dir: string) => {
+    const resolved = path.resolve(dir);
+    const key = platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (!seenRootKeys.has(key)) {
+      seenRootKeys.add(key);
+      rootsToInspect.push(resolved);
+    }
+  };
+  addInspectRoot(agyRoot);
+
+  // Scope CLI/ACP conversation inspection strictly to `cli_daemon` or explicit CLI/ACP `env`
+  // surfaces when no Desktop hub is alive — prevents stale CLI/ACP `not_fully_idle` rows from
+  // poisoning Desktop/IDE `env` connections and blocking `updater.ts:safeToSwitch()`.
+  const includeCliRoots =
+    resolvedConn?.source === "cli_daemon" ||
+    (resolvedConn?.source === "env" &&
+      hasExplicitCliOrAcpEnvHints(env) &&
+      !hasAliveDesktopHubFileSync(params?.lsOptions));
+  if (includeCliRoots) {
     for (const cliRoot of resolveAntigravityCliRootDirs(params?.lsOptions)) {
-      if (!rootsToInspect.includes(cliRoot)) {
-        rootsToInspect.push(cliRoot);
+      addInspectRoot(cliRoot);
+    }
+    for (const candidate of [
+      env.AGY_FC_ORIGINAL_PLUGIN_DATA,
+      env.PLUGIN_DATA,
+      env.AGY_FC_PLUGIN_DATA,
+    ]) {
+      const sessionRoot = extractExplicitCliOrAcpRootFromPluginData(candidate);
+      if (sessionRoot && path.isAbsolute(sessionRoot) && isRealDirNoSymlinkSync(sessionRoot)) {
+        addInspectRoot(sessionRoot);
       }
     }
   }
