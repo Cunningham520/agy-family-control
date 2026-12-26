@@ -195,10 +195,23 @@ function tryDecodeModelString(bytes: Uint8Array | undefined): string | null {
   }
   try {
     const str = textDecoder.decode(bytes).trim();
-    if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{1,120}$/.test(str)) {
-      return str;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/ ()-]{1,120}$/.test(str)) {
+      return null;
     }
-    return null;
+    let parenDepth = 0;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      if (ch === 0x28) {
+        parenDepth++;
+      } else if (ch === 0x29) {
+        parenDepth--;
+        if (parenDepth < 0) return null;
+      }
+    }
+    if (parenDepth !== 0) {
+      return null;
+    }
+    return str;
   } catch {
     return null;
   }
@@ -396,6 +409,8 @@ export const KNOWN_AGY_MODEL_ENUMS: ReadonlyMap<number, string> = new Map([
   [1534, "Gemini 4 Neon"],
   [1535, "Gemini 4 Neon (XHigh)"],
   [1537, "Orchestrator (Neon)"],
+  [1556, "Gemini Helium (High)"],
+  [1557, "Gemini Helium (Medium)"],
   [1578, "Gemini 4 Hydrogen"],
   [1667, "Orchestrator (Carbon)"],
   [1668, "Orchestrator (Argon)"],
@@ -417,6 +432,7 @@ export interface DecodedDirectStepUsage {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly thinkingTokens: number;
+  readonly responseTokens: number;
 }
 
 function decodeProtoTimestampMs(bytes: Uint8Array | undefined): number | null {
@@ -448,9 +464,30 @@ export function decodeToolExecutionMs(blob: Uint8Array): number | null {
 }
 
 /**
- * Decodes direct numeric usage embedded in `steps (step_type = 15)` `metadata` blobs
- * (field 9 -> usage: tag 1 modelEnum, tag 2 input, tag 3 output, tag 5 cacheRead, tag 9/10 thinking;
- * timestamp from field 8 / 7 / 1). Used for DB-only sessions when `transcript*.jsonl` is absent.
+ * Decodes the finalized step completion timestamp (`steps.metadata` `tag 8` preferred, `tag 7` fallback)
+ * without falling back to `tag 1` (`created_at`), for half-open quota window boundary attribution.
+ */
+export function decodeStepCompletionTimestampMs(
+  blob: Uint8Array,
+): number | null {
+  if (!blob || blob.byteLength === 0) return null;
+  const topFields = scanProtoFields(blob, 256);
+  if (!topFields) return null;
+  const ts8 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 8 && f.wireType === 2)?.bytesValue,
+  );
+  if (ts8 !== null && Number.isSafeInteger(ts8) && ts8 > 0) return ts8;
+  const ts7 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 7 && f.wireType === 2)?.bytesValue,
+  );
+  if (ts7 !== null && Number.isSafeInteger(ts7) && ts7 > 0) return ts7;
+  return null;
+}
+
+/**
+ * Decodes direct numeric usage embedded in `steps (step_type = 15 | 23)` `metadata` blobs
+ * (field 9 -> `LLMUsage`: tag 1 modelEnum, tag 2 input, tag 3 output, tag 5 cacheRead,
+ * tag 9 thinking, tag 10 response; timestamp from field 8 / 7 / 1).
  */
 export function decodeStepDirectUsageMetadata(
   blob: Uint8Array,
@@ -469,6 +506,7 @@ export function decodeStepDirectUsageMetadata(
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let thinkingTokens = 0;
+  let responseTokens = 0;
 
   for (const uf of usageFields) {
     if (uf.tag === 1 && uf.varintValue !== undefined) {
@@ -479,11 +517,10 @@ export function decodeStepDirectUsageMetadata(
       outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
     } else if (uf.tag === 5 && uf.varintValue !== undefined) {
       cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
-    } else if ((uf.tag === 9 || uf.tag === 10) && uf.varintValue !== undefined) {
-      thinkingTokens = Math.max(
-        thinkingTokens,
-        toSafeNonNegativeInt(uf.varintValue) ?? 0,
-      );
+    } else if (uf.tag === 9 && uf.varintValue !== undefined) {
+      thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
+    } else if (uf.tag === 10 && uf.varintValue !== undefined) {
+      responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? responseTokens;
     }
   }
 
@@ -508,6 +545,7 @@ export function decodeStepDirectUsageMetadata(
     outputTokens,
     cacheReadTokens,
     thinkingTokens,
+    responseTokens,
   };
 }
 

@@ -3222,6 +3222,7 @@ export class FamilyControlRuntime {
                   privacyMode: config.privacyMode,
                   devicePseudonymKey: cryptoMat.devicePseudonymKey,
                   kE2ee: cryptoMat.kE2ee,
+                  windowResetByBucketId,
                 });
               } catch {
                 // Non-fatal background repricing

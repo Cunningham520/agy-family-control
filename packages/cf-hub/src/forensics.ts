@@ -856,7 +856,7 @@ async function inferPriorBucketLastSeenFromForensics(
            AND account_blind_id = ?
            AND kind = 'bucket.rollback'
            AND bucket_id = ?
-           AND detail_code = 'monotonic_floor_breach'
+           AND detail_code IN ('monotonic_floor_breach', 'provisional_bucket_reclassified')
            AND occurred_at_ms >= ?
            AND occurred_at_ms <= ?
          ORDER BY occurred_at_ms DESC

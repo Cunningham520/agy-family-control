@@ -836,7 +836,7 @@ describe("Quota accounting across refills, stale resets and calibration", () => 
       assert.ok(db().prepare("SELECT 1 FROM pool_coverage_watermarks WHERE bucket_id=?").get(week));
       // Seed legacy poisoned 5h cost + eraseDevice -> must subtract poisoned 5h cost and clear watermarks
       const poisonedReset = h.getNowMs() + 20 * 3600000;
-      db().prepare(`INSERT OR REPLACE INTO window_ledger_live VALUES (?, ?, ?, 5000000, 25000, 500000, ?, ?)`)
+      db().prepare(`INSERT OR REPLACE INTO window_ledger_live (account_blind_id, bucket_id, window_reset_at_ms, used_cost_micro_usd, used_estimated_ppm, official_rem_ppm, official_sampled_at_ms, updated_at_ms) VALUES (?, ?, ?, 5000000, 25000, 500000, ?, ?)`)
         .run(accounts[0], short, poisonedReset, h.getNowMs(), h.getNowMs());
       db().prepare(`INSERT INTO ingested_events VALUES ('11111111-1111-4111-8111-000000008610', ?, ?, ?, '2026-12-25', ?, 1000, 5000000, 'priced', ?, ?, ?)`)
         .run("f".repeat(64), accounts[0], short, poisonedReset, "f".repeat(64), h.getNowMs(), h.getNowMs());

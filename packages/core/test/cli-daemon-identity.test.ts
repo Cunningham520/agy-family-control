@@ -34,6 +34,8 @@ function createMockLsServer(state: {
   remainingFraction: number;
   healthzOnly?: boolean;
   getUserStatusCalls?: number;
+  onGetUserStatus?: () => void;
+  onRetrieveQuota?: () => void;
 }) {
   const server = http.createServer((req, res) => {
     if (req.url === "/healthz") {
@@ -54,6 +56,7 @@ function createMockLsServer(state: {
     }
     if (req.url?.includes("GetUserStatus")) {
       state.getUserStatusCalls = (state.getUserStatusCalls ?? 0) + 1;
+      state.onGetUserStatus?.();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -69,6 +72,7 @@ function createMockLsServer(state: {
       return;
     }
     if (req.url?.includes("RetrieveUserQuotaSummary")) {
+      state.onRetrieveQuota?.();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -270,7 +274,14 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
     });
     fs.writeFileSync(path.join(tmpDir, "config.json"), JSON.stringify(config), "utf8");
 
-    const cliState = {
+    const cliState: {
+      csrfToken: string;
+      email: string | null;
+      remainingFraction: number;
+      getUserStatusCalls: number;
+      onGetUserStatus?: () => void;
+      onRetrieveQuota?: () => void;
+    } = {
       csrfToken: "cli-rt-csrf",
       email: familyEmail as string | null,
       remainingFraction: 0.88,
@@ -398,15 +409,24 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
       assert.ok(cliState.getUserStatusCalls <= 6);
       assert.ok(await rt.getFamilyRoster());
 
-      // 2) Cross-process .sync-pulse.lock contention coalesces into 0 duplicate HTTP pulses when peer just succeeded (<2s)
+      // 2) Cross-process .sync-pulse.lock contention coalesces into 0 duplicate HTTP pulses when peer just succeeded (<2s).
+      // Synchronize lock release deterministically after the post-quota TOCTOU GetUserStatus RPC (immediately
+      // preceding withSerializedSyncPulse) so slow CI runners (e.g. macos-latest) never race past the lock.
       const syncLockPath = path.join(tmpDir, ".sync-pulse.lock");
       fs.writeFileSync(
         syncLockPath,
         JSON.stringify({ pid: process.pid, acquiredAtMs: Date.now(), token: "peer-proc" }),
         "utf8",
       );
-      const coalescedRefresh = rt.refreshNow();
-      setTimeout(() => {
+      let sawQuotaRpc = false;
+      let postQuotaStatusCalls = 0;
+      let releasedLock = false;
+      let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+      const releasePeerLock = () => {
+        if (releasedLock) return;
+        releasedLock = true;
+        cliState.onRetrieveQuota = undefined;
+        cliState.onGetUserStatus = undefined;
         fs.writeFileSync(
           path.join(tmpDir, "attest-nonce.json"),
           JSON.stringify({
@@ -423,8 +443,27 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
         } catch {
           // Ignore
         }
-      }, 60);
-      const rCoalesced = await coalescedRefresh;
+      };
+      const fallbackReleaseTimer = setTimeout(releasePeerLock, 2_000);
+      cliState.onRetrieveQuota = () => {
+        sawQuotaRpc = true;
+      };
+      cliState.onGetUserStatus = () => {
+        if (sawQuotaRpc) {
+          postQuotaStatusCalls += 1;
+          if (postQuotaStatusCalls >= 2 && !releaseTimer) {
+            releaseTimer = setTimeout(releasePeerLock, 120);
+          }
+        }
+      };
+      let rCoalesced: Awaited<ReturnType<typeof rt.refreshNow>>;
+      try {
+        rCoalesced = await rt.refreshNow();
+      } finally {
+        clearTimeout(fallbackReleaseTimer);
+        if (releaseTimer) clearTimeout(releaseTimer);
+        releasePeerLock();
+      }
       assert.equal(
         hubPulses.length,
         1,

@@ -8,7 +8,7 @@ import {
   utf8Bytes,
 } from "./types.ts";
 
-export const HUB_VERSION = "0.8.8";
+export const HUB_VERSION = "0.8.9";
 
 export const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

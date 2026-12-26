@@ -205,7 +205,7 @@ test("v0.7.0 (b): dist/hooks/hook-runner.mjs has ZERO node:sqlite, ZERO node:net
       `hook-runner.mjs MUST ONLY import node:* built-ins, found '${spec}'`,
     );
   }
-  assert.equal(HOOK_CLIENT_VERSION, "0.8.8");
+  assert.equal(HOOK_CLIENT_VERSION, "0.8.9");
 });
 
 test("v0.7.0 (a): ZERO hook output ever emits non-empty systemMessage.metadata across SessionStart & PreInvocation", async (t) => {
@@ -621,7 +621,7 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
     onSpawnDetached: () => {},
   });
   const hb1 = JSON.parse(fs.readFileSync(hbPath, "utf8")) as { hookSeq: number; version: string };
-  assert.equal(hb1.version, "0.8.8");
+  assert.equal(hb1.version, "0.8.9");
   assert.equal(hb1.hookSeq, 1);
 
   // Rapid non-blocking PreToolUse calls within 5s are throttled (hookSeq stays 1, always emits decision:"allow")

@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.9] - 2026-12-26
+
+### Fixed & Hardened (`CHECKPOINT` Compaction Billing, 5h Completion Boundary & Helium Catalog, No-Op Pricing Sync Guard, Multi-Device Ceiling Refill & Node DO Actor Gate — Issue #8, PR #9)
+- **JSONL `/compact` (`CHECKPOINT`) Billing, Protobuf `tag 9`/`tag 10` Fix & Anti-Spoofing Model Resolution (`Q47`, [#8](https://github.com/Cunningham520/agy-family-control/issues/8), [#9](https://github.com/Cunningham520/agy-family-control/pull/9), thanks `@youngestdriver`)**:
+  - Enabled finalized `CHECKPOINT` compaction billing in `packages/core/src/transcript-scanner.ts` using a disjoint `${stepIdx}#cp${cpRev}` slot & eventId namespace (preventing `v0.8.8 -> v0.8.9` `fullRescanned` rev-0 collisions), pre/post `checkpointEpoch` barriers, `isCompaction` tracking, and `local_hourly_rollups.compaction_tokens`.
+  - Fixed `decodeStepDirectUsageMetadata` (`protobuf-lite.ts`) to separate `tag 9` (`thinkingTokens`) from `tag 10` (`responseTokens`), standardized exact `isThinkingAlreadyInOutput` math across `gen_metadata` and `direct` paths, preferred `step_type = 23` `tag 9` direct usage with `consumedGenIndices` isolation, and gated legacy `compactionTokensTotal` accumulation under `!(isBilledStatus && (direct || gen))` to eliminate double-counting (`sqlite-calibrator.ts`).
+  - Hardened 3-tier model resolution (`extractModelSelectionFromUserInput`) against prompt-text model spoofing: prefers `.db` `tierBModel` and structured `row.model`/`row.system_note`, restricts prose extraction to strictly anchored top-level `<USER_SETTINGS_CHANGE>` or whole-message standalone `Model Selection changed to <model>` validated against known catalog models, and blocks untrusted price downgrades.
+- **5h Boundary Completion Timestamps, Helium / Image-Model Catalog & Hardened Provisional Reclassification (`Q48`, [#8](https://github.com/Cunningham520/agy-family-control/issues/8), [#9](https://github.com/Cunningham520/agy-family-control/pull/9))**:
+  - Decoded step completion timestamps (`steps.metadata` `tag 8 ?? tag 7`) via `decodeStepCompletionTimestampMs`, deriving `occurredMinuteMs`, `hourKeyMs`, and `windowResetAtMs` consistently from `billingInstantMs` across JSONL and `.db` scans (preserving `createdAtMs` for streaming amendments and `oldDig.occurredMinuteMs` on same-window upgrades) and scoping Hub `lateMinutesByBucket` sample retractions to each sample's `window_reset_at_ms`.
+  - Added `gemini-helium` (`$1.50/$7.50/$0.075`), protobuf enums `1556`/`1557` (`Gemini Helium (High/Medium)`), balanced-paren `tryDecodeModelString`, `ORCHESTRATOR_CODENAME_RE` `helium` support, and `gemini` bucket classification for `helium`/`imagen`/`nano-banana`/`image-generator` (keeping `unknown` on `3p`) across both `pricing-catalog.ts` and `pricing-sync.ts`.
+  - Updated `repriceProvisionalRecords` (`transcript-scanner.ts` / `runtime.ts`) to migrate `local_hourly_rollups`, `outbound_events_queue.bucket_id`, and target-bucket `windowResetAtMs` (`Math.max(occurredMinuteMs, createdAtMs ?? 0)`) when provisional records reclassify across buckets (e.g., `3p -> gemini`), paired with Hub `provisional_bucket_reclassified` handling in `family-hub-do.ts` hardened with strict target-window bounds so past/future window laundering still fires `monotonic_floor_breach`.
+- **No-Op `models.dev` ETag Sync Guard, Multi-Device Safe Small Ceiling Refill & Opt-In `preserveSamples` Reset (`Q49`, [#8](https://github.com/Cunningham520/agy-family-control/issues/8), [#9](https://github.com/Cunningham520/agy-family-control/pull/9))**:
+  - Added row-diff detection in `syncPricingCatalogWithD1` (`pricing-sync.ts`) so daily `models.dev` ETag changes with zero effective catalog diffs (`notModified: changedToUpsert.length === 0`) no longer bump `families.price_catalog_version` or wipe `calibration_samples_buffer`.
+  - Extended `Q43` same-reset refill detection (`family-hub-do.ts`) to recognize small sustained ceiling refills (`>= +2%` returning to `>= 995_000 ppm` from `> 850_000 ppm`) with multi-device safety guards (`official_device_id` / `pre_device_id` + 5-minute cross-device hold against stale waking peers).
+  - Added opt-in `preserveSamples?: boolean` on `POST /api/v1/dashboard/pool-calibration` `op: "reset"` (`index.ts`, `types.ts`, `family-hub-do.ts`) to clear `manual_override` and immediately re-evaluate valid buffered samples (preserving `last_verified_through_at_ms` and returning exact filtered `sampleCount`) while keeping default `false` hard-reset semantics intact.
+- **Self-Hosted Node 22 DO Actor Serialization Gate & Deterministic Cross-Process Coalesce Test (`U31`, [#9](https://github.com/Cunningham520/agy-family-control/pull/9))**:
+  - Added per-DO FIFO async `runExclusive` serialization in `packages/server-node/src/do-sqlite.mjs` matching Cloudflare Durable Object actor semantics (self-cleaning `waitUntils` Set drained outside the gate so external I/O never stalls sync pulses, plus `force = true` `SIGTERM` shutdown flush barrier).
+  - Eliminated the `macos-latest` CI timing flake in `packages/core/test/cli-daemon-identity.test.ts` by synchronizing `.sync-pulse.lock` release deterministically after the post-quota `GetUserStatus` RPC.
+
+### Compatibility
+- Zero new main/D1 database migrations (reuses `v0.8.8` migration `0009_forensics_watermark_dedup.sql`; DO ledger tables auto-add `window_reset_at_ms`, `pre_device_id`, and `official_device_id` non-destructively on first wake); 100% wire-compatible with `v0.8.2`–`v0.8.8` clients and self-hosted Hubs.
+
+---
+
 ## [0.8.8] - 2026-12-26
 
 ### Fixed & Hardened (Headless CLI Identity & Multi-ACP Concurrency, Nonce Convergence & Alert Separation, Rewind/`/compact` Step Accounting & Forensics Dedup — PR #6, PR #7, Issue #5)

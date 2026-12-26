@@ -25,7 +25,8 @@ class NodeDurableObjectEntry {
     this.sqlite = sqlite;
     this.scheduledAlarmMs = null;
     this.sockets = new Map();
-    this.waitUntils = [];
+    this.waitUntils = new Set();
+    this._gate = Promise.resolve();
 
     // Persistent KV table for `ctx.storage.get/put/delete`
     this.sqlite.exec(`
@@ -134,8 +135,12 @@ class NodeDurableObjectEntry {
       id: this.id,
       storage,
       waitUntil: (promise) => {
-        const tracked = Promise.resolve(promise).catch(() => {});
-        this.waitUntils.push(tracked);
+        const tracked = Promise.resolve(promise)
+          .catch(() => {})
+          .finally(() => {
+            this.waitUntils.delete(tracked);
+          });
+        this.waitUntils.add(tracked);
       },
       setWebSocketAutoResponse: () => {},
       acceptWebSocket: (ws, tags = []) => {
@@ -160,9 +165,18 @@ class NodeDurableObjectEntry {
     this.instance = new FamilyHubDOClass(state, env);
   }
 
+  runExclusive(fn) {
+    const next = this._gate.then(fn, fn);
+    this._gate = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async drainWaitUntils() {
-    while (this.waitUntils.length > 0) {
-      const batch = this.waitUntils.splice(0);
+    while (this.waitUntils.size > 0) {
+      const batch = Array.from(this.waitUntils);
       await Promise.allSettled(batch);
     }
   }
@@ -171,21 +185,32 @@ class NodeDurableObjectEntry {
     if (!force && (this.scheduledAlarmMs === null || this.scheduledAlarmMs > nowMs)) {
       return false;
     }
-    if (this.runningAlarm) return false;
-    this.runningAlarm = true;
-    this.scheduledAlarmMs = null;
-    try {
-      await this.instance.alarm();
+    if (!force && this.runningAlarm) return false;
+    const ran = await this.runExclusive(async () => {
+      if (!force && (this.scheduledAlarmMs === null || this.scheduledAlarmMs > nowMs)) {
+        return false;
+      }
+      if (this.runningAlarm) return false;
+      this.runningAlarm = true;
+      this.scheduledAlarmMs = null;
+      try {
+        await this.instance.alarm();
+        if (this.scheduledAlarmMs === null) this.sqlite.exec("DELETE FROM _agy_do_kv WHERE k='alarm:due'");
+        return true;
+      } catch (error) {
+        this.scheduledAlarmMs = Math.min(this.scheduledAlarmMs ?? Infinity, nowMs + 30_000);
+        this.sqlite.prepare("INSERT OR REPLACE INTO _agy_do_kv(k,v) VALUES('alarm:due',?)").run(String(this.scheduledAlarmMs));
+        throw error;
+      } finally {
+        this.runningAlarm = false;
+      }
+    });
+    // Mirror Cloudflare DO actor semantics: `waitUntil` background tasks (e.g. webhooks)
+    // extend completion lifetime WITHOUT holding the exclusive actor input gate.
+    if (ran) {
       await this.drainWaitUntils();
-      if (this.scheduledAlarmMs === null) this.sqlite.exec("DELETE FROM _agy_do_kv WHERE k='alarm:due'");
-      return true;
-    } catch (error) {
-      this.scheduledAlarmMs = Math.min(this.scheduledAlarmMs ?? Infinity, nowMs + 30_000);
-      this.sqlite.prepare("INSERT OR REPLACE INTO _agy_do_kv(k,v) VALUES('alarm:due',?)").run(String(this.scheduledAlarmMs));
-      throw error;
-    } finally {
-      this.runningAlarm = false;
     }
+    return ran;
   }
 
   close() {
@@ -276,7 +301,7 @@ export async function createNodeFamilyHubNamespace({
         fetch: async (input, init) => {
           const req =
             input instanceof Request ? input : new Request(String(input), init);
-          return await entry.instance.fetch(req);
+          return await entry.runExclusive(() => entry.instance.fetch(req));
         },
       };
     },

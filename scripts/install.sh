@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.8).
+# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.9).
 #
 # Supports:
 #   - Local repository install:
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSION_LABEL="0.8.8"
+VERSION_LABEL="0.8.9"
 REPO="Cunningham520/agy-family-control"
 RELEASE_VERSION="latest"
 FROM_RELEASE=0
@@ -48,7 +48,7 @@ DATA_DIR="${DEFAULT_DATA_DIR}"
 
 usage() {
   cat <<'EOF'
-agy-family-control macOS / Linux Installer & Uninstaller (v0.8.8)
+agy-family-control macOS / Linux Installer & Uninstaller (v0.8.9)
 
 Usage:
   ./scripts/install.sh [options]

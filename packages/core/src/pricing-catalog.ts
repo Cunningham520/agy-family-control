@@ -78,6 +78,18 @@ export const PRICING_MODEL_ALIASES: Readonly<Record<string, string>> = Object.fr
   "orchestrator-carbon": "gemini-4-carbon",
   "orchestrator-argon": "gemini-4-argon",
   "orchestrator-hydrogen": "gemini-4-hydrogen",
+  "orchestrator-helium": "gemini-helium",
+  "gemini-neon": "gemini-4-neon",
+  "gemini-carbon": "gemini-4-carbon",
+  "gemini-argon": "gemini-4-argon",
+  "gemini-hydrogen": "gemini-4-hydrogen",
+  "gemini-4-helium": "gemini-helium",
+  "gemini-pro-orchestrator": "orchestrator",
+  "gemini-pro-orchestrator-neon": "gemini-4-neon",
+  "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
+  "gemini-pro-orchestrator-argon": "gemini-4-argon",
+  "gemini-pro-orchestrator-hydrogen": "gemini-4-hydrogen",
+  "gemini-pro-orchestrator-helium": "gemini-helium",
   m537: "gemini-4-neon",
   m667: "gemini-4-carbon",
   m668: "gemini-4-argon",
@@ -283,6 +295,16 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
   },
   {
     modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "gemini-helium",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
@@ -696,7 +718,7 @@ const TIER_SUFFIX_RE =
   /(?:-(?:high|medium|low|xhigh|max|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
 const PAREN_TIER_SUFFIX_RE = /(?:\s*\([^)]*\))+\s*$/;
 const ORCHESTRATOR_CODENAME_RE =
-  /^orchestrator\s*\(\s*(neon|carbon|argon|hydrogen)\s*\)(?:\s*\([^)]*\))*(?:-(?:high|medium|low|xhigh|max|thinking|tiered|preview|experimental|latest|exp|\d{8}))*$/i;
+  /^orchestrator\s*\(\s*(neon|carbon|argon|hydrogen|helium)\s*\)(?:\s*\([^)]*\))*(?:-(?:high|medium|low|xhigh|max|thinking|tiered|preview|experimental|latest|exp|\d{8}))*$/i;
 const PROVIDER_PREFIX_RE = /^(?:google|anthropic|openai|vertex_ai|models)\//i;
 
 /**
@@ -759,9 +781,13 @@ export function classifyModelBucketGroup(
     norm.includes("/gemini") ||
     norm.includes("orchestrator") ||
     norm.includes("hydrogen") ||
+    norm.includes("helium") ||
     norm.includes("carbon") ||
     norm.includes("neon") ||
     norm.includes("flash") ||
+    norm.includes("imagen") ||
+    norm.includes("nano-banana") ||
+    norm.includes("image-generator") ||
     /(?:^|[^a-z0-9])m(?:537|667|669)(?:$|[^a-z0-9])/.test(norm)
   ) {
     return "gemini";

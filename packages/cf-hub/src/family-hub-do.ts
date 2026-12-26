@@ -368,6 +368,7 @@ export interface InternalCalibratePoolRequest {
   op: "set" | "reset";
   bucketId: string;
   fullPoolMicroUsd?: number;
+  preserveSamples?: boolean;
   actorBlindId?: string | null;
 }
 
@@ -478,6 +479,9 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       `ALTER TABLE window_ledger_live ADD COLUMN official_sampled_at_ms INTEGER NOT NULL DEFAULT 0`,
     );
+    this.execAlterSafe(
+      `ALTER TABLE window_ledger_live ADD COLUMN official_device_id TEXT NOT NULL DEFAULT ''`,
+    );
 
     // One row per member and model, shared by every device in this family.
     sql.exec(`CREATE TABLE IF NOT EXISTS member_self_boost (
@@ -511,13 +515,17 @@ export class FamilyHubDO implements DurableObject {
       bucket_id TEXT PRIMARY KEY, reset_ms INTEGER NOT NULL,
       cutoff_ms INTEGER NOT NULL DEFAULT 0, candidate_ms INTEGER NOT NULL DEFAULT 0,
       pre_rem_ppm INTEGER NOT NULL DEFAULT -1,
-      first_high_ms INTEGER NOT NULL DEFAULT 0
+      first_high_ms INTEGER NOT NULL DEFAULT 0,
+      pre_device_id TEXT NOT NULL DEFAULT ''
     )`);
     this.execAlterSafe(
       "ALTER TABLE pool_refills ADD COLUMN pre_rem_ppm INTEGER NOT NULL DEFAULT -1",
     );
     this.execAlterSafe(
       "ALTER TABLE pool_refills ADD COLUMN first_high_ms INTEGER NOT NULL DEFAULT 0",
+    );
+    this.execAlterSafe(
+      "ALTER TABLE pool_refills ADD COLUMN pre_device_id TEXT NOT NULL DEFAULT ''",
     );
     sql.exec(`CREATE TABLE IF NOT EXISTS calibration_holds (
       pool_group TEXT PRIMARY KEY, until_ms INTEGER NOT NULL,
@@ -702,6 +710,9 @@ export class FamilyHubDO implements DurableObject {
     );
     this.execAlterSafe(
       `ALTER TABLE calibration_samples_buffer ADD COLUMN interval_end_ms INTEGER NOT NULL DEFAULT 0`,
+    );
+    this.execAlterSafe(
+      `ALTER TABLE calibration_samples_buffer ADD COLUMN window_reset_at_ms INTEGER NOT NULL DEFAULT 0`,
     );
 
     // 10b. Full-family verified coverage watermarks for multi-device Q37 calibration learning
@@ -3233,8 +3244,8 @@ export class FamilyHubDO implements DurableObject {
               `INSERT OR REPLACE INTO calibration_samples_buffer (
                  sample_id, bucket_id, device_id, implied_full_micro_usd,
                  sampled_at_ms, sample_source, price_catalog_version,
-                 interval_start_ms, interval_end_ms
-               ) VALUES (?, ?, 'full_family', ?, ?, 'full_coverage_verified', ?, ?, ?)`,
+                 interval_start_ms, interval_end_ms, window_reset_at_ms
+               ) VALUES (?, ?, 'full_family', ?, ?, 'full_coverage_verified', ?, ?, ?, ?)`,
               sampleId,
               bucketId,
               impliedFull,
@@ -3242,6 +3253,7 @@ export class FamilyHubDO implements DurableObject {
               catalogVer,
               prevWm.verified_through_at_ms,
               verif.verifiedThroughAtMs,
+              meter.reset,
             );
             // Retain newest 30 full_coverage_verified samples per bucket independently of solo_verified
             sql.exec(
@@ -3292,7 +3304,8 @@ export class FamilyHubDO implements DurableObject {
     sourceMode: "solo_verified" | "full_coverage_verified",
     nowMs: number,
     verifiedThroughAtMs = 0,
-  ): Promise<void> {
+    allowImmediateDownward = false,
+  ): Promise<{ promoted: boolean; sampleCount: number }> {
     const sql = this.ctx.storage.sql;
     const catalogVer = policySnap.priceCatalogVersion ?? 1;
     const minSampledAtMs = nowMs - CALIBRATION_SAMPLE_MAX_AGE_MS;
@@ -3323,9 +3336,12 @@ export class FamilyHubDO implements DurableObject {
         device_id: string;
         implied_full_micro_usd: number;
         sample_source: string;
+        sampled_at_ms: number;
+        interval_end_ms: number;
       }>(
         sourceMode === "full_coverage_verified"
-          ? `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
+          ? `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source,
+                    sampled_at_ms, COALESCE(interval_end_ms, 0) AS interval_end_ms
              FROM calibration_samples_buffer
              WHERE bucket_id = ?
                AND COALESCE(sample_source, 'legacy') = 'full_coverage_verified'
@@ -3333,7 +3349,8 @@ export class FamilyHubDO implements DurableObject {
                AND sampled_at_ms >= ?
              ORDER BY sampled_at_ms DESC
              LIMIT 30`
-          : `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
+          : `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source,
+                    sampled_at_ms, COALESCE(interval_end_ms, 0) AS interval_end_ms
              FROM calibration_samples_buffer
              WHERE bucket_id = ?
                AND sample_source = 'solo_verified'
@@ -3349,7 +3366,7 @@ export class FamilyHubDO implements DurableObject {
 
     // Full scan coverage cannot establish that in-flight requests have landed.
     const minSamples = 4;
-    if (rows.length < minSamples) return;
+    if (rows.length < minSamples) return { promoted: false, sampleCount: 0 };
 
     if (sourceMode === "solo_verified") {
       const byDevice = new Map<string, number[]>();
@@ -3368,26 +3385,31 @@ export class FamilyHubDO implements DurableObject {
         const minM = Math.min(...devMedians);
         const maxM = Math.max(...devMedians);
         if (minM > 0 && (maxM - minM) / minM > 0.55) {
-          return;
+          return { promoted: false, sampleCount: 0 };
         }
       }
     }
 
     const allValues = rows.map((r) => r.implied_full_micro_usd);
     const rawMedian = computeNumericMedian(allValues);
-    if (rawMedian <= 0) return;
+    if (rawMedian <= 0) return { promoted: false, sampleCount: 0 };
 
     // Allow up to 55% dispersion around the median to accommodate real cache-hit variance
     // across sessions (e.g. 90% cache-read vs 30% fresh input on Gemini/Claude).
-    const cleanValues = allValues.filter(
-      (v) => Math.abs(v - rawMedian) / rawMedian <= 0.55,
+    const cleanRows = rows.filter(
+      (r) => Math.abs(r.implied_full_micro_usd - rawMedian) / rawMedian <= 0.55,
     );
-    if (cleanValues.length < minSamples) return;
+    const cleanValues = cleanRows.map((r) => r.implied_full_micro_usd);
+    if (cleanValues.length < minSamples) {
+      return { promoted: false, sampleCount: 0 };
+    }
 
     const finalMedian = computeNumericMedian(cleanValues);
-    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return;
+    if (this.isManuallyOverriddenNow(bucketId, policySnap)) {
+      return { promoted: false, sampleCount: 0 };
+    }
     const current = policySnap.poolFullMicroUsd.get(bucketId) ?? defaultFullPoolMicroUsd(bucketId);
-    if (finalMedian < current) {
+    if (!allowImmediateDownward && finalMedian < current) {
       const reset = sql.exec<{ r: number }>(
         "SELECT MAX(window_reset_at_ms) r FROM window_ledger_live WHERE bucket_id=? AND used_cost_micro_usd>0",
         bucketId,
@@ -3412,13 +3434,19 @@ export class FamilyHubDO implements DurableObject {
           cleanValues.length,
           catalogVer,
         );
-        return;
+        return { promoted: false, sampleCount: 0 };
       }
     }
     const prevMeta = policySnap.poolCalibrationMeta.get(bucketId);
+    const maxCleanVerifiedMs = cleanRows.reduce(
+      (maxTs, r) =>
+        Math.max(maxTs, r.interval_end_ms > 0 ? r.interval_end_ms : r.sampled_at_ms),
+      0,
+    );
     const nextVerifiedThrough = Math.max(
       prevMeta?.lastVerifiedThroughAtMs ?? 0,
       verifiedThroughAtMs,
+      maxCleanVerifiedMs,
     );
 
     await upsertPoolCalibration(this.env.DB, {
@@ -3434,7 +3462,9 @@ export class FamilyHubDO implements DurableObject {
     });
 
     // Re-check manual override after async D1 write so a concurrent admin override is never clobbered!
-    if (this.isManuallyOverriddenNow(bucketId, policySnap)) return;
+    if (this.isManuallyOverriddenNow(bucketId, policySnap)) {
+      return { promoted: false, sampleCount: 0 };
+    }
 
     sql.exec("DELETE FROM deferred_calibrations WHERE bucket_id=?", bucketId);
     policySnap.poolFullMicroUsd.set(bucketId, finalMedian);
@@ -3459,6 +3489,7 @@ export class FamilyHubDO implements DurableObject {
 
     // Immediately heal raw `window_ledger_live.used_estimated_ppm` (#10 Anomaly #5a)
     this.healLiveWindowEstimatedPpmForBucketSync(bucketId, finalMedian);
+    return { promoted: true, sampleCount: cleanValues.length };
   }
 
   // ============================================================================
@@ -4053,6 +4084,7 @@ export class FamilyHubDO implements DurableObject {
         deltaTokens: number;
         liveDeltaCost: number;
         liveDeltaTokens: number;
+        provisionalMigrationTokens: number;
       }
     >();
     const prevSampledAtRows = sql
@@ -4069,7 +4101,10 @@ export class FamilyHubDO implements DurableObject {
     const backfillCostByBucket = new Map<string, number>();
     const confirmedRefillBuckets = new Set<string>();
     const revisedIntervals = new Set<string>();
-    const lateMinutesByBucket = new Map<string, Set<number>>();
+    const lateMinutesByBucket = new Map<
+      string,
+      Map<string, { minute: number; resetMs: number }>
+    >();
     const peerEventOverlapByBucket = new Map<string, Set<number>>();
 
     // Snapshot previous active lock timestamps BEFORE updating live ledger so lock.bypassed checks prior locks
@@ -4197,6 +4232,7 @@ export class FamilyHubDO implements DurableObject {
               sampledAtMs,
               nowMs,
               policySnap,
+              envelope.deviceId,
             )
           ) {
             confirmedRefillBuckets.add(b.bucketId);
@@ -4252,9 +4288,10 @@ export class FamilyHubDO implements DurableObject {
             ) {
               sql.exec(
                 `UPDATE window_ledger_live SET used_cost_micro_usd=0, used_estimated_ppm=0,
-                 official_rem_ppm=1000000, official_sampled_at_ms=?, window_reset_at_ms=0, updated_at_ms=?
+                 official_rem_ppm=1000000, official_sampled_at_ms=?, official_device_id=?, window_reset_at_ms=0, updated_at_ms=?
                  WHERE bucket_id=? AND official_sampled_at_ms <= ?`,
                 sampledAtMs,
+                envelope.deviceId,
                 nowMs,
                 b.bucketId,
                 sampledAtMs,
@@ -4263,9 +4300,10 @@ export class FamilyHubDO implements DurableObject {
             } else {
               sql.exec(
                 `UPDATE window_ledger_live SET used_cost_micro_usd=0, used_estimated_ppm=0,
-                 official_rem_ppm=1000000, official_sampled_at_ms=?, window_reset_at_ms=0, updated_at_ms=?
+                 official_rem_ppm=1000000, official_sampled_at_ms=?, official_device_id=?, window_reset_at_ms=0, updated_at_ms=?
                  WHERE bucket_id=? AND window_reset_at_ms <= ? AND official_sampled_at_ms <= ?`,
                 sampledAtMs,
+                envelope.deviceId,
                 nowMs,
                 b.bucketId,
                 Math.min(nowMs, sampledAtMs),
@@ -4288,8 +4326,8 @@ export class FamilyHubDO implements DurableObject {
               `INSERT INTO window_ledger_live (
                  account_blind_id, bucket_id, window_reset_at_ms,
                  used_cost_micro_usd, used_estimated_ppm, official_rem_ppm,
-                 official_sampled_at_ms, updated_at_ms
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                 official_sampled_at_ms, official_device_id, updated_at_ms
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               pulse.activeAccountBlindId,
               b.bucketId,
               normResetMs,
@@ -4297,6 +4335,7 @@ export class FamilyHubDO implements DurableObject {
               this.estimatePpm(initCost, b.bucketId, policySnap),
               b.remainingPpm,
               sampledAtMs,
+              envelope.deviceId,
               nowMs,
             );
           } else if (
@@ -4317,6 +4356,7 @@ export class FamilyHubDO implements DurableObject {
                    used_estimated_ppm = ?,
                    official_rem_ppm = ?,
                    official_sampled_at_ms = ?,
+                   official_device_id = ?,
                    updated_at_ms = ?
                WHERE account_blind_id = ? AND bucket_id = ?`,
               normResetMs,
@@ -4324,6 +4364,7 @@ export class FamilyHubDO implements DurableObject {
               this.estimatePpm(initCost, b.bucketId, policySnap),
               b.remainingPpm,
               sampledAtMs,
+              envelope.deviceId,
               nowMs,
               pulse.activeAccountBlindId,
               b.bucketId,
@@ -4335,10 +4376,12 @@ export class FamilyHubDO implements DurableObject {
               `UPDATE window_ledger_live
                SET official_rem_ppm = ?,
                    official_sampled_at_ms = ?,
+                   official_device_id = ?,
                    updated_at_ms = ?
                WHERE account_blind_id = ? AND bucket_id = ?`,
               b.remainingPpm,
               sampledAtMs,
+              envelope.deviceId,
               nowMs,
               pulse.activeAccountBlindId,
               b.bucketId,
@@ -4459,8 +4502,10 @@ export class FamilyHubDO implements DurableObject {
         ) {
           revisedIntervals.add(bucket);
         }
-        const mins = lateMinutesByBucket.get(bucket) ?? new Set<number>();
-        mins.add(minute);
+        const mins =
+          lateMinutesByBucket.get(bucket) ??
+          new Map<string, { minute: number; resetMs: number }>();
+        mins.set(`${minute}|${reset}`, { minute, resetMs: reset });
         lateMinutesByBucket.set(bucket, mins);
       };
       const recordPeerOverlap = (bucket: string, minute: number) => {
@@ -4618,6 +4663,7 @@ export class FamilyHubDO implements DurableObject {
             deltaTokens: 0,
             liveDeltaCost: 0,
             liveDeltaTokens: 0,
+            provisionalMigrationTokens: 0,
           };
           prevTb.deltaCost += ev.costMicroUsd;
           prevTb.deltaTokens += ev.totalTokens;
@@ -4842,6 +4888,7 @@ export class FamilyHubDO implements DurableObject {
             deltaTokens: 0,
             liveDeltaCost: 0,
             liveDeltaTokens: 0,
+            provisionalMigrationTokens: 0,
           };
           if (!sameWindowBucketAccount) {
             prevTbNew.deltaCost += ev.costMicroUsd;
@@ -4850,9 +4897,32 @@ export class FamilyHubDO implements DurableObject {
               prevTbNew.liveDeltaCost += ev.costMicroUsd;
               prevTbNew.liveDeltaTokens += ev.totalTokens;
             }
+            const oldIsWeekly = isWeeklyOr7dBucket(existingIngested.bucket_id);
+            const newIsWeekly = isWeeklyOr7dBucket(ev.bucketId);
+            const oldIs5h = existingIngested.bucket_id.endsWith("-5h");
+            const newIs5h = ev.bucketId.endsWith("-5h");
+            const sameBucketHorizon =
+              (oldIsWeekly && newIsWeekly) || (oldIs5h && newIs5h);
+            const newHorizonMs = newIsWeekly
+              ? 7 * 86_400_000
+              : 5 * 3_600_000;
+            const newResetTolMs = quotaWindowHysteresisMs(ev.bucketId);
+            const validTargetWindow =
+              normEventResetMs > ev.occurredMinuteMs &&
+              normEventResetMs <=
+                ev.occurredMinuteMs + newHorizonMs + newResetTolMs;
+            const isProvisionalBucketReclass =
+              existingIngested.pricing_status === "provisional_priced" &&
+              ev.pricingStatus === "priced" &&
+              existingIngested.account_blind_id === ev.accountBlindId &&
+              ev.totalTokens >= existingIngested.total_tokens &&
+              existingIngested.bucket_id !== ev.bucketId &&
+              sameBucketHorizon &&
+              validTargetWindow &&
+              existingIngested.occurred_minute_ms === ev.occurredMinuteMs;
             const tbKeyOld = `${existingIngested.account_blind_id}|${existingIngested.bucket_id}|${existingIngested.window_reset_at_ms}`;
-            if (tbKeyOld !== tbKeyNew && !touchedWindowBuckets.has(tbKeyOld)) {
-              touchedWindowBuckets.set(tbKeyOld, {
+            if (tbKeyOld !== tbKeyNew) {
+              const prevTbOld = touchedWindowBuckets.get(tbKeyOld) ?? {
                 accountBlindId: existingIngested.account_blind_id,
                 bucketId: existingIngested.bucket_id,
                 windowResetAtMs: existingIngested.window_reset_at_ms,
@@ -4860,7 +4930,13 @@ export class FamilyHubDO implements DurableObject {
                 deltaTokens: 0,
                 liveDeltaCost: 0,
                 liveDeltaTokens: 0,
-              });
+                provisionalMigrationTokens: 0,
+              };
+              if (isProvisionalBucketReclass) {
+                prevTbOld.provisionalMigrationTokens +=
+                  existingIngested.total_tokens;
+              }
+              touchedWindowBuckets.set(tbKeyOld, prevTbOld);
             }
           } else {
             const amendDCost = ev.costMicroUsd - existingIngested.cost_micro_usd;
@@ -4880,23 +4956,29 @@ export class FamilyHubDO implements DurableObject {
         }
       }
       // A late cost belongs to an already closed interval. Keep the event,
-      // retract any closed full_coverage_verified sample whose interval spanned it,
-      // and restart the watermark rather than adding it to the next official drop.
+      // retract any closed full_coverage_verified sample whose interval spanned it
+      // in the SAME quota window, and restart the watermark rather than adding it
+      // to the next official drop.
       for (const bucket of revisedIntervals) {
         sql.exec("DELETE FROM pool_coverage_watermarks WHERE bucket_id=?", bucket);
       }
-      for (const [bucket, minutes] of lateMinutesByBucket.entries()) {
-        for (const minute of minutes) {
+      for (const [bucket, entries] of lateMinutesByBucket.entries()) {
+        const tol = quotaWindowHysteresisMs(bucket);
+        for (const { minute, resetMs } of entries.values()) {
           sql.exec(
             `DELETE FROM calibration_samples_buffer
              WHERE bucket_id = ?
                AND sample_source = 'full_coverage_verified'
                AND interval_end_ms > 0
                AND (interval_start_ms / 60000) * 60000 <= ?
-               AND ? <= (interval_end_ms / 60000) * 60000`,
+               AND ? <= (interval_end_ms / 60000) * 60000
+               AND (window_reset_at_ms = 0 OR ? <= 0 OR ABS(window_reset_at_ms - ?) <= ?)`,
             bucket,
             minute,
             minute,
+            resetMs,
+            resetMs,
+            tol,
           );
         }
       }
@@ -5943,15 +6025,21 @@ export class FamilyHubDO implements DurableObject {
         nowMs,
       });
       if (hw.tokenRolledBack && hw.priorTokens > sumTokens) {
+        const tokenDrop = hw.priorTokens - sumTokens;
+        const isExplainedProvisionalReclass =
+          tb.provisionalMigrationTokens > 0 &&
+          tokenDrop <= tb.provisionalMigrationTokens;
         await recordForensicsEvent(this.env.DB, {
           familyId: envelope.familyId,
           accountBlindId: tb.accountBlindId,
           deviceId: envelope.deviceId,
           kind: "bucket.rollback",
-          severity: "high",
+          severity: isExplainedProvisionalReclass ? "info" : "high",
           bucketId: tb.bucketId,
-          detailCode: "monotonic_floor_breach",
-          metricNum: hw.priorTokens - sumTokens,
+          detailCode: isExplainedProvisionalReclass
+            ? "provisional_bucket_reclassified"
+            : "monotonic_floor_breach",
+          metricNum: tokenDrop,
           occurredAtMs: nowMs,
         });
       } else if (hw.costRolledBack && hw.priorCost > sumCost) {
@@ -6349,7 +6437,7 @@ export class FamilyHubDO implements DurableObject {
   /** Run before the normal per-member sample upsert, inside the pulse transaction. Returns true when a same-reset refill is confirmed. */
   private observePoolSample(
     bucket: string, reset: number, rem: number, sampled: number, now: number,
-    policy: CachedFamilyPolicySnapshot,
+    policy: CachedFamilyPolicySnapshot, deviceId = "",
   ): boolean {
     if (reset <= now || sampled > now + 60_000 || now - sampled > SELF_BOOST_MAX_SAMPLE_AGE_MS) return false;
     const sql = this.ctx.storage.sql;
@@ -6359,6 +6447,18 @@ export class FamilyHubDO implements DurableObject {
     if (!rows.length) return false;
     const previous = reconcileWindowUsage(rows, 0, bucket);
     if (previous.sampledAt >= sampled) return false;
+    const latestSampleRow = rows
+      .filter(
+        (r) =>
+          isSameQuotaWindow(r.window_reset_at_ms, previous.reset, bucket) &&
+          r.official_rem_ppm !== null,
+      )
+      .sort(
+        (a, b) =>
+          b.official_sampled_at_ms - a.official_sampled_at_ms ||
+          b.official_rem_ppm! - a.official_rem_ppm!,
+      )[0];
+    const previousDeviceId = String(latestSampleRow?.official_device_id ?? "");
 
     // Q44: only correct an earlier reset when the displaced 5h row was already
     // impossible at its original sample. Never roll back a plausible newer window.
@@ -6380,7 +6480,7 @@ export class FamilyHubDO implements DurableObject {
       for (const r of displaced) {
         const cost = this.sumWindowCost(bucket, reset, r.account_blind_id, cutoff);
         sql.exec(`UPDATE window_ledger_live SET window_reset_at_ms=?, used_cost_micro_usd=?,
-          used_estimated_ppm=?, official_rem_ppm=NULL, official_sampled_at_ms=0, updated_at_ms=?
+          used_estimated_ppm=?, official_rem_ppm=NULL, official_sampled_at_ms=0, official_device_id='', updated_at_ms=?
           WHERE bucket_id=? AND account_blind_id=?`,
           reset, cost, this.estimatePpm(cost, bucket, policy), now, bucket, r.account_blind_id);
       }
@@ -6398,21 +6498,39 @@ export class FamilyHubDO implements DurableObject {
       cutoff_ms: number;
       pre_rem_ppm: number;
       first_high_ms: number;
+      pre_device_id: string;
     }>(
       `SELECT candidate_ms, cutoff_ms, COALESCE(pre_rem_ppm, -1) AS pre_rem_ppm,
-              COALESCE(first_high_ms, 0) AS first_high_ms
+              COALESCE(first_high_ms, 0) AS first_high_ms,
+              COALESCE(pre_device_id, '') AS pre_device_id
        FROM pool_refills WHERE bucket_id=? AND ABS(reset_ms-?)<=?`,
       bucket, reset, tol,
     ).toArray()[0];
     const candidate = state?.candidate_ms ?? 0;
     const preRem = state?.pre_rem_ppm ?? -1;
     const firstHigh = state?.first_high_ms ?? 0;
+    const preDeviceId = state?.pre_device_id ?? "";
     if (candidate) {
       if (Math.floor(sampled / 60_000) <= Math.floor(candidate / 60_000)) return false;
-      const sustainedHigh =
-        rem >= 980_000 ||
-        (rem >= 900_000 && preRem >= 0 && rem - preRem >= 100_000);
+      // For small (<15%) ceiling refills back to 100%, require strict sustained ceiling
+      // (`rem >= 995_000`) AND same-device confirmation or >= REFILL_PEER_SKEW_MS (5m)
+      // sustained duration so a waking/idle peer's stale LS cache never wipes active spend.
+      const isSmallTopUpCandidate =
+        preRem >= 0 && 1_000_000 - preRem < 150_000;
+      const sustainedHigh = isSmallTopUpCandidate
+        ? rem >= 995_000 && rem > preRem
+        : rem >= 980_000 ||
+          (rem >= 900_000 && preRem >= 0 && rem - preRem >= 100_000);
       if (sustainedHigh) {
+        if (
+          isSmallTopUpCandidate &&
+          preDeviceId &&
+          deviceId &&
+          deviceId !== preDeviceId &&
+          sampled - candidate < REFILL_PEER_SKEW_MS
+        ) {
+          return false;
+        }
         // Retain events from the first full minute (preserving across brief peer cache skew).
         const anchor =
           firstHigh > 0 && candidate - firstHigh <= REFILL_PEER_SKEW_MS
@@ -6420,7 +6538,7 @@ export class FamilyHubDO implements DurableObject {
             : candidate;
         const cutoff = Math.floor(anchor / 60_000) * 60_000;
         sql.exec(
-          "UPDATE pool_refills SET cutoff_ms=?, candidate_ms=0, pre_rem_ppm=-1, first_high_ms=0 WHERE bucket_id=?",
+          "UPDATE pool_refills SET cutoff_ms=?, candidate_ms=0, pre_rem_ppm=-1, first_high_ms=0, pre_device_id='' WHERE bucket_id=?",
           cutoff, bucket,
         );
         for (const r of rows) {
@@ -6438,18 +6556,23 @@ export class FamilyHubDO implements DurableObject {
       const keepFirstHigh =
         firstHigh > 0 && sampled - firstHigh <= REFILL_PEER_SKEW_MS ? firstHigh : 0;
       sql.exec(
-        "INSERT OR REPLACE INTO pool_refills(bucket_id,reset_ms,cutoff_ms,candidate_ms,pre_rem_ppm,first_high_ms) VALUES(?,?,?,0,-1,?)",
+        "INSERT OR REPLACE INTO pool_refills(bucket_id,reset_ms,cutoff_ms,candidate_ms,pre_rem_ppm,first_high_ms,pre_device_id) VALUES(?,?,?,0,-1,?,'')",
         bucket, reset, state?.cutoff_ms ?? 0, keepFirstHigh,
       );
       sql.exec("DELETE FROM pool_coverage_watermarks WHERE bucket_id=?", bucket);
       return false;
     }
-    if (rem >= 980_000 && rem - previous.remaining >= 150_000) {
+    const isLargeRefill = rem >= 980_000 && rem - previous.remaining >= 150_000;
+    const isSmallCeilingRefill =
+      rem >= 999_000 &&
+      previous.remaining > 850_000 &&
+      rem - previous.remaining >= 20_000;
+    if (isLargeRefill || isSmallCeilingRefill) {
       const nextFirstHigh =
         firstHigh > 0 && sampled - firstHigh <= REFILL_PEER_SKEW_MS ? firstHigh : sampled;
       sql.exec(
-        "INSERT OR REPLACE INTO pool_refills(bucket_id,reset_ms,cutoff_ms,candidate_ms,pre_rem_ppm,first_high_ms) VALUES(?,?,?,?,?,?)",
-        bucket, reset, state?.cutoff_ms ?? 0, sampled, previous.remaining, nextFirstHigh,
+        "INSERT OR REPLACE INTO pool_refills(bucket_id,reset_ms,cutoff_ms,candidate_ms,pre_rem_ppm,first_high_ms,pre_device_id) VALUES(?,?,?,?,?,?,?)",
+        bucket, reset, state?.cutoff_ms ?? 0, sampled, previous.remaining, nextFirstHigh, previousDeviceId,
       );
     }
     return false;
@@ -6537,6 +6660,7 @@ export class FamilyHubDO implements DurableObject {
              used_estimated_ppm = ?,
              official_rem_ppm = NULL,
              official_sampled_at_ms = 0,
+             official_device_id = '',
              updated_at_ms = ?
          WHERE account_blind_id = ? AND bucket_id = ?`,
         normResetMs,
@@ -8055,6 +8179,7 @@ export class FamilyHubDO implements DurableObject {
       const defMicroUsd = defaultFullPoolMicroUsd(bucketId);
       let effectiveMicroUsd = defMicroUsd;
       let sampleCount = 0;
+      let calibratedAfterOp = body.op === "set";
 
       if (body.op === "set") {
         if (
@@ -8086,6 +8211,58 @@ export class FamilyHubDO implements DurableObject {
           calibrationMode: "manual_override",
           nowMs,
         });
+        this.healLiveWindowEstimatedPpmForBucketSync(bucketId, effectiveMicroUsd);
+      } else if (body.preserveSamples === true) {
+        this.ctx.storage.sql.exec("DELETE FROM deferred_calibrations WHERE bucket_id=?", bucketId);
+        await clearPoolCalibrationOverride(this.env.DB, {
+          familyId: body.familyId,
+          bucketId,
+          nowMs,
+        });
+        const snapAfterClear = await this.loadPolicySnapshot(body.familyId, true);
+        let promoteRes = await this.recomputePoolCalibrationFromBuffer(
+          body.familyId,
+          bucketId,
+          snapAfterClear,
+          "full_coverage_verified",
+          nowMs,
+          0,
+          true,
+        );
+        if (!promoteRes.promoted) {
+          promoteRes = await this.recomputePoolCalibrationFromBuffer(
+            body.familyId,
+            bucketId,
+            snapAfterClear,
+            "solo_verified",
+            nowMs,
+            0,
+            true,
+          );
+        }
+        calibratedAfterOp = promoteRes.promoted;
+        effectiveMicroUsd =
+          snapAfterClear.poolFullMicroUsd.get(bucketId) ?? defMicroUsd;
+        if (promoteRes.promoted) {
+          sampleCount = promoteRes.sampleCount;
+        } else {
+          const catalogVer = snapAfterClear.priceCatalogVersion ?? 1;
+          const minSampledAtMs = nowMs - CALIBRATION_SAMPLE_MAX_AGE_MS;
+          sampleCount =
+            this.ctx.storage.sql
+              .exec<{ cnt: number }>(
+                `SELECT COUNT(*) AS cnt
+                 FROM calibration_samples_buffer
+                 WHERE bucket_id = ?
+                   AND sample_source IN ('full_coverage_verified', 'solo_verified')
+                   AND (price_catalog_version = 0 OR price_catalog_version = ?)
+                   AND sampled_at_ms >= ?`,
+                bucketId,
+                catalogVer,
+                minSampledAtMs,
+              )
+              .toArray()[0]?.cnt ?? 0;
+        }
         this.healLiveWindowEstimatedPpmForBucketSync(bucketId, effectiveMicroUsd);
       } else {
         this.ctx.storage.sql.exec(
@@ -8140,7 +8317,7 @@ export class FamilyHubDO implements DurableObject {
             refreshedSnap.poolFullMicroUsd.get(bucketId) ?? defMicroUsd,
           defaultFullPoolMicroUsd: defMicroUsd,
           manualOverride: body.op === "set",
-          calibrated: body.op === "set",
+          calibrated: calibratedAfterOp,
           sampleCount,
           policyRevision: refreshedSnap.policyRevision,
           serverTimeMs: nowMs,
