@@ -665,12 +665,94 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
   const cliDir = resolveHookPluginDataDir({
     LOCALAPPDATA: fakeLocalAppData,
     USERPROFILE: fakeHome,
+    HOME: fakeHome,
     PLUGIN_DATA: path.join(fakeHome, ".gemini", "antigravity-cli", "plugin_data", "agy-family-control"),
   });
+  const t3Slot = "0123456789abcdef".repeat(4);
+  const t3AcpDir = resolveHookPluginDataDir({
+    LOCALAPPDATA: fakeLocalAppData,
+    USERPROFILE: fakeHome,
+    HOME: fakeHome,
+    PLUGIN_DATA: path.join(
+      fakeHome,
+      ".t3",
+      "userdata",
+      "providers",
+      "antigravity",
+      t3Slot,
+      "antigravity-acp",
+      "plugin_data",
+      "agy-family-control",
+    ),
+  });
+  const orcaSessionDir = resolveHookPluginDataDir({
+    LOCALAPPDATA: fakeLocalAppData,
+    USERPROFILE: fakeHome,
+    HOME: fakeHome,
+    PLUGIN_DATA: path.join(
+      fakeHome,
+      ".config",
+      "orca",
+      "agy-sessions",
+      "abcdef0123456789".repeat(2),
+      "plugin_data",
+      "agy-family-control",
+    ),
+  });
+  const remoteDir = resolveHookPluginDataDir({
+    LOCALAPPDATA: fakeLocalAppData,
+    USERPROFILE: fakeHome,
+    HOME: fakeHome,
+    AGY_FC_PLUGIN_DATA: path.join(
+      fakeHome,
+      ".gemini",
+      "antigravity-remote",
+      "plugin_data",
+      "agy-family-control",
+    ),
+  });
+  const customGeminiAcpDir = resolveHookPluginDataDir({
+    LOCALAPPDATA: fakeLocalAppData,
+    USERPROFILE: fakeHome,
+    HOME: fakeHome,
+    PLUGIN_DATA: path.join(
+      dataDir,
+      "custom-gemini-home",
+      "antigravity-acp",
+      "plugin_data",
+      "agy-family-control",
+    ),
+  });
   assert.equal(desktopDir, cliDir, "Desktop and CLI PLUGIN_DATA must unify to the same canonical directory");
+  assert.equal(desktopDir, t3AcpDir, "T3 Code antigravity-acp PLUGIN_DATA must redirect to canonical directory");
+  assert.equal(desktopDir, orcaSessionDir, "Orca agy-sessions PLUGIN_DATA must redirect to canonical directory");
+  assert.equal(desktopDir, remoteDir, "Remote-SSH antigravity-remote PLUGIN_DATA must redirect to canonical directory");
+  assert.equal(desktopDir, customGeminiAcpDir, "Custom GEMINI_HOME antigravity-acp PLUGIN_DATA must redirect to canonical directory");
   assert.equal(
     desktopDir,
-    resolveCanonicalHookDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome }),
+    resolveCanonicalHookDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome }),
+  );
+  // Custom test sandboxes and explicit overrides MUST remain untouched
+  const customSandbox = path.join(dataDir, "custom-sandbox");
+  const tmpPluginData = path.join(dataDir, "tmp", "plugin_data");
+  const explicitOverride = path.join(dataDir, "explicit-state-override");
+  assert.equal(
+    resolveHookPluginDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome, PLUGIN_DATA: customSandbox }),
+    customSandbox,
+  );
+  assert.equal(
+    resolveHookPluginDataDir({ LOCALAPPDATA: fakeLocalAppData, USERPROFILE: fakeHome, HOME: fakeHome, PLUGIN_DATA: tmpPluginData }),
+    tmpPluginData,
+  );
+  assert.equal(
+    resolveHookPluginDataDir({
+      LOCALAPPDATA: fakeLocalAppData,
+      USERPROFILE: fakeHome,
+      HOME: fakeHome,
+      AGY_FC_STATE_DIR: explicitOverride,
+      PLUGIN_DATA: path.join(fakeHome, ".t3", "userdata", "providers", "antigravity", t3Slot, "antigravity-acp", "plugin_data", "agy-family-control"),
+    }),
+    path.resolve(explicitOverride),
   );
   assert.equal(
     resolveCanonicalHookDataDir({ HOME: fakeHome }, "darwin"),

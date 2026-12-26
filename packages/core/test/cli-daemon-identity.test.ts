@@ -4,23 +4,28 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
 import {
   CLI_PROBE_LOCK_FILENAME,
   CLI_PROBE_TOKEN_ENV,
   detectActiveSurfaceFastSync,
+  hasCliOauthTokenMarkerSync,
   readAppStorageAccountInfoFastSync,
+  readCliDaemonMtimeFastSync,
 } from "../src/app-storage-fast.ts";
 import {
   computeAccountBlindId,
   deriveFamilyKeys,
   generateDeviceEd25519KeyPair,
 } from "../src/crypto-e2ee.ts";
+import { collectLocalSessionTelemetry } from "../src/local-session-telemetry.ts";
 import {
   discoverLocalLanguageServer,
   inspectActiveConversationsAndSwarmTree,
   probeQuotaViaAgyCli,
+  resolveAntigravityCliRootDirs,
 } from "../src/ls-client.ts";
 import { FamilyControlRuntime } from "../src/runtime.ts";
 import { LocalConfigSchema, OutboundUsageEventSchema } from "../src/schemas.ts";
@@ -790,6 +795,247 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
       }
     } finally {
       stateDb.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports hosted antigravity-acp oauth markers, daemon mtime/discovery, T3 Code/Orca telemetry roots, and env_headless auth without weakening alive Desktop conflict checks", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-acp-parity-"));
+    const familyId = randomUUID();
+    const keys = await deriveFamilyKeys("synthetic-acp-passkey", familyId);
+    const vault = new InMemoryVaultProvider();
+    const kp = await generateDeviceEd25519KeyPair();
+    vault.saveFamilyVault(familyId, {
+      kMasterRaw: keys.kMasterRaw,
+      ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
+      createdAtMs: Date.now(),
+    });
+
+    const familyEmail = "family.acp@example.test";
+    const personalEmail = "personal.acp@example.test";
+    const staleDesktopEmail = "stale.closed.desktop@example.test";
+    const familyBlindId = await computeAccountBlindId(keys.kBlind, familyEmail);
+
+    const t3Slot = "0123456789abcdef".repeat(4);
+    const t3GeminiHome = path.join(tmpDir, ".t3", "userdata", "providers", "antigravity", t3Slot);
+    const t3AcpDir = path.join(t3GeminiHome, "antigravity-acp");
+    const t3PluginData = path.join(t3AcpDir, "plugin_data", "agy-family-control");
+    fs.mkdirSync(path.join(t3AcpDir, "conversations"), { recursive: true });
+
+    // 1) hasCliOauthTokenMarkerSync detects antigravity-acp token under T3 Code root (with and without GEMINI_HOME)
+    assert.equal(
+      hasCliOauthTokenMarkerSync({ userHomeDir: tmpDir, appDataDir: tmpDir, env: {} }),
+      false,
+    );
+    const t3TokenPath = path.join(t3AcpDir, "antigravity-oauth-token-unified");
+    fs.writeFileSync(t3TokenPath, Buffer.from([0x01, 0x02]));
+    assert.equal(
+      hasCliOauthTokenMarkerSync({ userHomeDir: tmpDir, appDataDir: tmpDir, env: {} }),
+      true,
+    );
+    assert.equal(
+      hasCliOauthTokenMarkerSync({
+        userHomeDir: tmpDir,
+        appDataDir: tmpDir,
+        env: { GEMINI_HOME: t3GeminiHome },
+      }),
+      true,
+    );
+    assert.equal(
+      detectActiveSurfaceFastSync({ userHomeDir: tmpDir, appDataDir: tmpDir, env: {} }),
+      "cli",
+    );
+    assert.equal(
+      detectActiveSurfaceFastSync({
+        userHomeDir: tmpDir,
+        appDataDir: tmpDir,
+        env: { ANTIGRAVITY_SURFACE: "acp" },
+      }),
+      "cli",
+    );
+
+    // 2) resolveAntigravityCliRootDirs & readCliDaemonMtimeFastSync include antigravity-acp under GEMINI_HOME and ~/.gemini
+    const cliRoots = resolveAntigravityCliRootDirs({
+      userHomeDir: tmpDir,
+      env: { GEMINI_HOME: t3GeminiHome },
+    });
+    assert.ok(cliRoots.includes(path.join(t3GeminiHome, "antigravity-cli")));
+    assert.ok(cliRoots.includes(t3AcpDir));
+    assert.ok(cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-cli")));
+    assert.ok(cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-acp")));
+
+    const acpDaemonDir = path.join(t3AcpDir, "daemon");
+    fs.mkdirSync(acpDaemonDir, { recursive: true });
+    const acpDaemonFile = path.join(acpDaemonDir, "cli-server.json");
+    const acpState = {
+      csrfToken: "acp-rt-csrf",
+      email: familyEmail as string | null,
+      remainingFraction: 0.82,
+    };
+    const deskState = {
+      csrfToken: "desk-acp-csrf",
+      email: familyEmail as string | null,
+      remainingFraction: 0.74,
+    };
+    const acpSrv = createMockLsServer(acpState);
+    const deskSrv = createMockLsServer(deskState);
+    const acpPort = await acpSrv.listen();
+    const deskPort = await deskSrv.listen();
+
+    try {
+      fs.writeFileSync(
+        acpDaemonFile,
+        JSON.stringify({ pid: process.pid, port: acpPort, csrfToken: acpState.csrfToken, version: "1.6.9" }),
+        { encoding: "utf8", mode: 0o600 },
+      );
+      assert.ok(
+        readCliDaemonMtimeFastSync({
+          userHomeDir: tmpDir,
+          env: { GEMINI_HOME: t3GeminiHome },
+        }) !== null,
+      );
+      const discoveredAcp = await discoverLocalLanguageServer({
+        userHomeDir: tmpDir,
+        env: { GEMINI_HOME: t3GeminiHome },
+        healthTimeoutMs: 1000,
+      });
+      assert.ok(discoveredAcp);
+      assert.equal(discoveredAcp.source, "cli_daemon");
+      assert.equal(discoveredAcp.baseUrl, `http://127.0.0.1:${acpPort}`);
+      fs.unlinkSync(acpDaemonFile);
+
+      // 3) collectLocalSessionTelemetry covers T3 Code antigravity-acp & Orca agy-sessions DBs
+      const t3ConvDbPath = path.join(t3AcpDir, "conversations", "t3-acp-session-1.db");
+      const t3Db = new DatabaseSync(t3ConvDbPath);
+      t3Db.exec("CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1),(2),(3)");
+      t3Db.close();
+      const orcaDir = path.join(tmpDir, "orca-data");
+      const orcaConvDir = path.join(orcaDir, "agy-sessions", "abcdef0123456789".repeat(2), "conversations");
+      fs.mkdirSync(orcaConvDir, { recursive: true });
+      const orcaConvDbPath = path.join(orcaConvDir, "orca-acp-session-1.db");
+      const orcaDb = new DatabaseSync(orcaConvDbPath);
+      orcaDb.exec("CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1),(2)");
+      orcaDb.close();
+
+      const telemetry = collectLocalSessionTelemetry({
+        userHomeDir: tmpDir,
+        env: { ORCA_USER_DATA_PATH: orcaDir },
+      });
+      assert.ok(telemetry?.byConversation?.["t3-acp-session-1"]);
+      assert.equal(telemetry.byConversation["t3-acp-session-1"]?.stepsCount, 3);
+      assert.ok(telemetry?.byConversation?.["orca-acp-session-1"]);
+      assert.equal(telemetry.byConversation["orca-acp-session-1"]?.stepsCount, 2);
+
+      // 4) FamilyControlRuntime env_headless under T3 Code GEMINI_HOME + stale closed Desktop app_storage.json
+      const pluginDataDir = path.join(tmpDir, "canonical-state");
+      fs.mkdirSync(pluginDataDir, { recursive: true });
+      const config = LocalConfigSchema.parse({
+        schemaVersion: 2,
+        familyId,
+        deviceId: randomUUID(),
+        hubApiBaseUrl: "https://hub.example.test",
+        knownFamilyAccountBlindIds: [familyBlindId],
+        personalAccountBlindIds: [],
+      });
+      fs.writeFileSync(path.join(pluginDataDir, "config.json"), JSON.stringify(config), "utf8");
+
+      const agyAppDir = path.join(tmpDir, "Antigravity");
+      fs.mkdirSync(agyAppDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(agyAppDir, "app_storage.json"),
+        JSON.stringify({ "agy.onboarding.lastLoginUsername": staleDesktopEmail }),
+        "utf8",
+      );
+
+      let pulseCount = 0;
+      const makeRuntime = (env: NodeJS.ProcessEnv) =>
+        new FamilyControlRuntime({
+          pluginDataDir,
+          userHomeDir: tmpDir,
+          appDataDir: tmpDir,
+          localAppDataDir: tmpDir,
+          vaultProvider: vault,
+          env,
+          fetchImpl: async (input, init) => {
+            const url = new URL(String(input));
+            if (url.hostname === "127.0.0.1") {
+              return fetch(url, init);
+            }
+            if (url.pathname.endsWith("/identity-probe")) {
+              const body = JSON.parse(String(init?.body ?? "{}")) as { accountBlindId?: string };
+              const matched = body.accountBlindId === familyBlindId;
+              return Response.json({
+                ok: true,
+                accountMatched: matched,
+                ...(matched ? { accessPolicy: "authorized" } : {}),
+                serverTimeMs: Date.now(),
+              });
+            }
+            if (url.pathname.endsWith("/pulse")) {
+              pulseCount += 1;
+              return Response.json({
+                serverTimeMs: Date.now(),
+                accountMatched: true,
+                accessPolicy: "authorized",
+                policyRevision: 1,
+                ack: { inserted: 0, updated: 0, unchanged: 0 },
+                myBucketBudgets: [],
+                peerActiveLeases: [],
+                nextAttestNonce: `nonce-acp-${pulseCount}`,
+              });
+            }
+            return Response.json({ error: "not_found" }, { status: 404 });
+          },
+        });
+
+      // 4a) T3 Code GEMINI_HOME (even without ANTIGRAVITY_SURFACE=cli) resolves env_headless when Desktop is closed
+      const rtT3 = makeRuntime({
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${acpPort}`,
+        ANTIGRAVITY_CSRF_TOKEN: acpState.csrfToken,
+        GEMINI_HOME: t3GeminiHome,
+        PLUGIN_DATA: t3PluginData,
+      });
+      try {
+        const snapT3 = await rtT3.refreshNow();
+        assert.equal(snapT3.mode, "authorized_family");
+        assert.equal(snapT3.quotaSource, "cli");
+        assert.equal(snapT3.activeSurface, "cli");
+        assert.equal(snapT3.identityError, undefined);
+        assert.equal(snapT3.activeAccountBlindId, familyBlindId);
+        assert.equal(pulseCount, 1);
+
+        // 4b) Personal ACP login enters personal_bypass with 0 hub pulses
+        acpState.email = personalEmail;
+        const snapPersonal = await rtT3.refreshNow();
+        assert.equal(snapPersonal.mode, "personal_bypass");
+        assert.equal(snapPersonal.activeAccountBlindId, null);
+        assert.equal(pulseCount, 1);
+
+        // 4c) Alive Desktop hub_*.json MUST still take precedence and trigger identity_mismatch conflict check!
+        acpState.email = familyEmail;
+        const deskDaemonDir = path.join(tmpDir, ".gemini", "antigravity", "daemon");
+        fs.mkdirSync(deskDaemonDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(deskDaemonDir, `hub_${process.pid}.json`),
+          JSON.stringify({
+            pid: process.pid,
+            httpPort: deskPort,
+            csrfToken: deskState.csrfToken,
+            lsVersion: "desktop-2.43.1",
+          }),
+          "utf8",
+        );
+        const snapDesktopConflict = await rtT3.refreshNow();
+        assert.equal(snapDesktopConflict.identityError, "identity_mismatch");
+        assert.equal(snapDesktopConflict.pendingSwitch, true);
+        assert.equal(snapDesktopConflict.activeAccountBlindId, null);
+        assert.equal(pulseCount, 1);
+      } finally {
+        rtT3.close();
+      }
+    } finally {
+      await acpSrv.close();
+      await deskSrv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

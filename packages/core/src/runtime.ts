@@ -1000,7 +1000,37 @@ export class FamilyControlRuntime {
   private isExplicitCliEnv(lsOptions: LsClientOptions): boolean {
     const env = lsOptions.env ?? process.env;
     const explicit = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
-    return explicit === "cli" || env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1";
+    if (
+      explicit === "cli" ||
+      explicit === "acp" ||
+      env.ANTIGRAVITY_CLI === "1" ||
+      env.AGY_CLI === "1" ||
+      env.ANTIGRAVITY_ACP === "1" ||
+      env.AGY_ACP === "1"
+    ) {
+      return true;
+    }
+    const pluginDataCandidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
+    for (const candidate of pluginDataCandidates) {
+      if (
+        typeof candidate === "string" &&
+        /(?:^|[\\/])(?:antigravity-(?:cli|acp)|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data(?:[\\/]|$)/i.test(
+          candidate.trim(),
+        )
+      ) {
+        return true;
+      }
+    }
+    const geminiHome = env.GEMINI_HOME?.trim() ?? "";
+    if (
+      geminiHome &&
+      /(?:^|[\\/])(?:antigravity-acp|providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i.test(
+        geminiHome,
+      )
+    ) {
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2340,9 +2370,11 @@ export class FamilyControlRuntime {
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
     const activeSurface: ScannedSurface =
-      userStatus?.activeSurface ??
-      appStorageInfo.activeSurface ??
-      (quotaSource === "cli" ? "cli" : "desktop");
+      standaloneKind === "cli_daemon" || standaloneKind === "env_headless"
+        ? "cli"
+        : (userStatus?.activeSurface ??
+          appStorageInfo.activeSurface ??
+          (quotaSource === "cli" ? "cli" : "desktop"));
     let scanCompleted = false;
     let scanUsageThroughAtMs = nowMs;
     let scannedSurfaces: ScannedSurface[] = [activeSurface];
@@ -2770,6 +2802,7 @@ export class FamilyControlRuntime {
       const localTel = config.composerLocalStatsEnabled !== false && collectLocalSessionTelemetry({
         conversationId: opts?.conversationId ?? null,
         userHomeDir: this.opts.userHomeDir,
+        env: this.opts.env,
         nowMs,
       });
       if (localTel) {
@@ -4408,6 +4441,7 @@ export class FamilyControlRuntime {
     const fresh = collectLocalSessionTelemetry({
       conversationId: conversationId ?? null,
       userHomeDir: this.opts.userHomeDir,
+      env: this.opts.env,
     });
     if (fresh) {
       saveLocalSessionTelemetry(this.pluginDataDir, fresh);

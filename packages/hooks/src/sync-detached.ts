@@ -762,6 +762,7 @@ async function runFallbackLocalQuotaRefresh(
     const telemetry = nextSnapshot.composerLocalStatsEnabled !== false && collectLocalSessionTelemetry({
       conversationId: conversationId ?? null,
       userHomeDir: resolveWorkerUserHomeDir(env),
+      env,
       nowMs,
     });
     if (telemetry) {
@@ -1027,6 +1028,7 @@ export async function executeDetachedAction(
       visibleConversationIds,
       visibleOnly: live,
       userHomeDir,
+      env,
       nowMs,
     });
     if (live) {

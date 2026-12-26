@@ -22,6 +22,7 @@ import {
   readConversationSummariesIndex,
   type SqliteScanBatchBudget,
 } from "./sqlite-calibrator.ts";
+import { discoverAntigravityUsageRoots } from "./transcript-scanner.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export interface LocalContextCategoryDisplay {
@@ -465,6 +466,7 @@ function collectSingleConversationTelemetry(
 export function collectLocalSessionTelemetry(opts?: {
   conversationId?: string | null;
   userHomeDir?: string;
+  env?: NodeJS.ProcessEnv;
   nowMs?: number;
   maxConversations?: number;
   visibleConversationIds?: readonly string[];
@@ -481,9 +483,12 @@ export function collectLocalSessionTelemetry(opts?: {
   );
   const preferred = new Set([opts?.conversationId, ...(opts?.visibleConversationIds ?? [])]
     .filter(Boolean).map(id => id!.toLowerCase()));
-  const candidates = ["antigravity", "antigravity-ide", "antigravity-cli"]
-    .flatMap(dir => {
-      const folder = path.join(home, ".gemini", dir, "conversations");
+  const candidates = discoverAntigravityUsageRoots({
+    userHomeDir: home,
+    env: opts?.env,
+  })
+    .flatMap(root => {
+      const folder = root.conversationsDir;
       if (!opts?.visibleOnly) return listRecentConversationDbs(folder);
       return [...preferred].slice(0, MAX_TELEMETRY_CONVERSATIONS).flatMap(conversationId => {
         if (!/^[a-z0-9_-]{8,128}$/i.test(conversationId)) return [];

@@ -225,30 +225,52 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   const fakeCliSurface = join(fakeHome, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control');
   const fakeIdeSurface = join(fakeHome, '.gemini', 'antigravity-ide', 'plugin_data', 'agy-family-control');
   const fakeAcpSurface = join(fakeHome, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeRemoteSurface = join(fakeHome, '.gemini', 'antigravity-remote', 'plugin_data', 'agy-family-control');
+  const fakeT3CodeSlot = '0123456789abcdef'.repeat(4);
+  const fakeT3CodeSurface = join(fakeHome, '.t3', 'userdata', 'providers', 'antigravity', fakeT3CodeSlot, 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeT3CodeDevSurface = join(fakeHome, '.t3', 'dev', 'providers', 'antigravity', fakeT3CodeSlot, 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeCustomGeminiAcp = join(dir, 'custom-gemini-home', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeOrcaSessionId = 'abcdef0123456789'.repeat(2);
+  const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', fakeOrcaSessionId, 'plugin_data', 'agy-family-control');
+  const fakeOrcaChatAcpSurface = join(fakeHome, '.config', 'orca', 'antigravity-chat', 'antigravity-acp', 'plugin_data', 'agy-family-control');
   const customSandbox = join(dir, 'custom-sandbox');
+  const tmpPluginDataSandbox = join(dir, 'tmp', 'plugin_data');
+  const customNamedPluginData = join(dir, 'my-sandbox', 'plugin_data', 'agy-family-control');
+  const badOrcaSessionSandbox = join(fakeHome, '.config', 'orca', 'agy-sessions', 'not-a-32-hex-id', 'plugin_data', 'agy-family-control');
   const overrideDir = join(dir, 'override-dir');
   const baseEnv = { USERPROFILE: fakeHome, HOME: fakeHome, LOCALAPPDATA: fakeLocalAppData };
 
-  // Surface-scoped Desktop/CLI/IDE/ACP plugin_data env vars redirect to canonical dir
+  // Surface-scoped Desktop/CLI/IDE/ACP/Remote/T3 Code/Orca plugin_data env vars redirect to canonical dir
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeIdeSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeAcpSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeT3CodeDevSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomGeminiAcp }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaChatAcpSurface }, platform: 'win32' }), fakeCanonical);
 
   // Empty canonical dir must not mask populated legacy dir
   mkdirSync(fakeCanonical, { recursive: true });
   mkdirSync(fakeLegacy, { recursive: true });
   writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeLegacy);
 
   // Once canonical has config.json or quota-state.json, canonical wins
   writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeCanonical);
 
-  // Explicit overrides and custom non-surface PLUGIN_DATA are preserved
+  // Explicit overrides and custom non-surface PLUGIN_DATA sandboxes are preserved
   assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_DATA_DIR_OVERRIDE: overrideDir, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(overrideDir));
-  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: overrideDir, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(overrideDir));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: overrideDir, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), resolve(overrideDir));
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(customSandbox));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: tmpPluginDataSandbox }, platform: 'win32' }), resolve(tmpPluginDataSandbox));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: customNamedPluginData }, platform: 'win32' }), resolve(customNamedPluginData));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: badOrcaSessionSandbox }, platform: 'win32' }), resolve(badOrcaSessionSandbox));
 });
 
 test('overview isolates authorizations, denied hosts and offline hosts, without leaking credentials', async()=>{

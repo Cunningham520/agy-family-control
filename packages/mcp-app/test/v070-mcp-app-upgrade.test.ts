@@ -520,7 +520,74 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
         ),
       },
     );
+    const t3Slot = "0123456789abcdef".repeat(4);
+    const t3AcpDirs = resolveRuntimeDirectories(
+      { localAppDataDir },
+      {
+        LOCALAPPDATA: localAppDataDir,
+        PLUGIN_DATA: path.join(
+          fakeHome,
+          ".t3",
+          "userdata",
+          "providers",
+          "antigravity",
+          t3Slot,
+          "antigravity-acp",
+          "plugin_data",
+          "agy-family-control",
+        ),
+      },
+    );
+    const orcaSessionDirs = resolveRuntimeDirectories(
+      { localAppDataDir },
+      {
+        LOCALAPPDATA: localAppDataDir,
+        PLUGIN_DATA: path.join(
+          fakeHome,
+          ".config",
+          "orca",
+          "agy-sessions",
+          "abcdef0123456789".repeat(2),
+          "plugin_data",
+          "agy-family-control",
+        ),
+      },
+    );
+    const remoteDirs = resolveRuntimeDirectories(
+      { localAppDataDir },
+      {
+        LOCALAPPDATA: localAppDataDir,
+        AGY_FC_PLUGIN_DATA: path.join(
+          fakeHome,
+          ".gemini",
+          "antigravity-remote",
+          "plugin_data",
+          "agy-family-control",
+        ),
+      },
+    );
     assert.equal(desktopDirs.pluginDataDir, cliDirs.pluginDataDir);
+    assert.equal(desktopDirs.pluginDataDir, t3AcpDirs.pluginDataDir);
+    assert.equal(desktopDirs.pluginDataDir, orcaSessionDirs.pluginDataDir);
+    assert.equal(desktopDirs.pluginDataDir, remoteDirs.pluginDataDir);
+
+    // Custom non-surface test sandboxes must NOT be redirected
+    const customSandbox = path.join(tempRootDir, "custom-sandbox");
+    const tmpPluginData = path.join(tempRootDir, "tmp", "plugin_data");
+    assert.equal(
+      resolveRuntimeDirectories(
+        { localAppDataDir },
+        { LOCALAPPDATA: localAppDataDir, PLUGIN_DATA: customSandbox },
+      ).pluginDataDir,
+      path.resolve(customSandbox),
+    );
+    assert.equal(
+      resolveRuntimeDirectories(
+        { localAppDataDir },
+        { LOCALAPPDATA: localAppDataDir, PLUGIN_DATA: tmpPluginData },
+      ).pluginDataDir,
+      path.resolve(tmpPluginData),
+    );
 
     // Honor AGY_FC_STATE_DIR override alongside AGY_FC_DATA_DIR_OVERRIDE
     const customStateDir = path.join(tempRootDir, "custom_state_dir");

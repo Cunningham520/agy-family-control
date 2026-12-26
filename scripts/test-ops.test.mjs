@@ -1041,7 +1041,11 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   const fakeCliSurface = join(fakeHome, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control');
   const fakeIdeSurface = join(fakeHome, '.gemini', 'antigravity-ide', 'plugin_data', 'agy-family-control');
   const fakeAcpSurface = join(fakeHome, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeRemoteSurface = join(fakeHome, '.gemini', 'antigravity-remote', 'plugin_data', 'agy-family-control');
+  const fakeT3CodeSurface = join(fakeHome, '.t3', 'userdata', 'providers', 'antigravity', '0123456789abcdef'.repeat(4), 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeOrcaSessionSurface = join(fakeHome, '.config', 'orca', 'agy-sessions', 'abcdef0123456789'.repeat(2), 'plugin_data', 'agy-family-control');
   const fakeCustomSandbox = join(dataDir, 'custom-sandbox');
+  const fakeTmpPluginData = join(dataDir, 'tmp', 'plugin_data');
   const fakeOverrideDir = join(dataDir, 'explicit-override');
   const baseEnv = { USERPROFILE: fakeHome, HOME: fakeHome, LOCALAPPDATA: fakeLocalAppData };
 
@@ -1050,12 +1054,16 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeIdeSurface }, platform: 'win32' }), fakeCanonical);
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeAcpSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeRemoteSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeOrcaSessionSurface }, platform: 'win32' }), fakeCanonical);
 
   // Empty canonical dir + populated legacy dir -> must fall back to legacy dir until canonical gets config/quota-state
   mkdirSync(fakeCanonical, { recursive: true });
   mkdirSync(fakeLegacy, { recursive: true });
   writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeT3CodeSurface }, platform: 'win32' }), fakeLegacy);
 
   // Populated canonical dir -> prefers canonical over legacy
   writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
@@ -1065,6 +1073,7 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_DATA_DIR_OVERRIDE: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
   assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), fakeCustomSandbox);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeTmpPluginData }, platform: 'win32' }), fakeTmpPluginData);
 
   // 1. Missing quota-state.json -> Chinese Standby by default + English via locale override
   const missingSummary = readQuotaStateSummary({ statePath: join(dataDir, 'quota-state.json') });

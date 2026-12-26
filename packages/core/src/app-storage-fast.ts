@@ -348,6 +348,8 @@ const CLI_OAUTH_TOKEN_FILENAMES = [
   "antigravity-oauth-token-unified",
   "antigravity-oauth-token",
 ] as const;
+const CLI_OR_ACP_SURFACE_DIRS = ["antigravity-cli", "antigravity-acp"] as const;
+const T3_PROVIDER_SLOT_RE = /^[a-f0-9]{64}$/i;
 const CLI_PROBE_TOKEN_RE = /^[0-9a-f]{32}$/;
 const CLI_PROBE_MAX_TTL_MS = 20_000;
 
@@ -382,10 +384,36 @@ function resolveGeminiRootsFast(opts?: AppStorageFastOptions): string[] {
 
 export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolean {
   for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    const cliDir = path.join(geminiRoot, "antigravity-cli");
-    for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
-      if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
-        return true;
+    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
+      const cliDir = path.join(geminiRoot, surfaceDir);
+      for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
+        if (safeFileMtimeMs(path.join(cliDir, fileName)) !== null) {
+          return true;
+        }
+      }
+    }
+  }
+  const env = opts?.env ?? process.env;
+  if (!env.GEMINI_HOME?.trim()) {
+    const home = resolveFastHomeDir(opts);
+    const t3HomeRaw = env.T3CODE_HOME?.trim();
+    const t3Home = t3HomeRaw || path.join(home, ".t3");
+    for (const state of t3HomeRaw ? ["userdata"] : ["userdata", "dev"]) {
+      const providersDir = path.join(t3Home, state, "providers", "antigravity");
+      try {
+        for (const slot of fs.readdirSync(providersDir, { withFileTypes: true })) {
+          if (!slot.isDirectory() || slot.isSymbolicLink() || !T3_PROVIDER_SLOT_RE.test(slot.name)) {
+            continue;
+          }
+          const acpDir = path.join(providersDir, slot.name, "antigravity-acp");
+          for (const fileName of CLI_OAUTH_TOKEN_FILENAMES) {
+            if (safeFileMtimeMs(path.join(acpDir, fileName)) !== null) {
+              return true;
+            }
+          }
+        }
+      } catch {
+        // Ignore absent or unreadable T3 Code provider directory
       }
     }
   }
@@ -394,31 +422,34 @@ export function hasCliOauthTokenMarkerSync(opts?: AppStorageFastOptions): boolea
 
 /**
  * Synchronously reads the latest regular-file `mtimeMs` of `antigravity-cli/daemon/cli-server.json`
+ * and `antigravity-acp/daemon/cli-server.json`
  * (`<0.1ms`, zero file content reads, rejects symlinks and non-owner/group-accessible files on POSIX).
  */
 export function readCliDaemonMtimeFastSync(opts?: AppStorageFastOptions): number | null {
   const platform = opts?.platform ?? process.platform;
   let latest: number | null = null;
   for (const geminiRoot of resolveGeminiRootsFast(opts)) {
-    const fullPath = path.join(geminiRoot, "antigravity-cli", "daemon", "cli-server.json");
-    try {
-      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-      if (!stat || !stat.isFile()) continue;
-      if (
-        platform !== "win32" &&
-        process.getuid &&
-        (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
-      ) {
-        continue;
-      }
-      if (Number.isFinite(stat.mtimeMs)) {
-        const mt = Math.trunc(stat.mtimeMs);
-        if (latest === null || mt > latest) {
-          latest = mt;
+    for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
+      const fullPath = path.join(geminiRoot, surfaceDir, "daemon", "cli-server.json");
+      try {
+        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+        if (!stat || !stat.isFile()) continue;
+        if (
+          platform !== "win32" &&
+          process.getuid &&
+          (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+        ) {
+          continue;
         }
+        if (Number.isFinite(stat.mtimeMs)) {
+          const mt = Math.trunc(stat.mtimeMs);
+          if (latest === null || mt > latest) {
+            latest = mt;
+          }
+        }
+      } catch {
+        // Ignore absent or unreadable daemon directory
       }
-    } catch {
-      // Ignore absent or unreadable daemon directory
     }
   }
   return latest;
@@ -492,7 +523,13 @@ export function detectActiveSurfaceFastSync(
   if (explicitSurface === "ide" || explicitSurface === "cli" || explicitSurface === "desktop") {
     return explicitSurface;
   }
-  if (env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1") {
+  if (
+    explicitSurface === "acp" ||
+    env.ANTIGRAVITY_CLI === "1" ||
+    env.AGY_CLI === "1" ||
+    env.ANTIGRAVITY_ACP === "1" ||
+    env.AGY_ACP === "1"
+  ) {
     return "cli";
   }
   const desktopMtime = safeFileMtimeMs(resolveAntigravityAppStoragePathFast(opts)) ?? 0;
@@ -607,7 +644,12 @@ export function readAppStorageAccountInfoFastSync(
   }
 
   const surface: AppStorageSurface =
-    explicitSurface === "cli" || env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1"
+    explicitSurface === "cli" ||
+    explicitSurface === "acp" ||
+    env.ANTIGRAVITY_CLI === "1" ||
+    env.AGY_CLI === "1" ||
+    env.ANTIGRAVITY_ACP === "1" ||
+    env.AGY_ACP === "1"
       ? "cli"
       : desktopFp
         ? "desktop"

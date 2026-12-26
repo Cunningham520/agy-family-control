@@ -47,7 +47,7 @@ export function resolveLegacyPluginDataDirs(env = process.env) {
 }
 
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])\.gemini[\\/]antigravity(?:-(?:cli|ide|acp))?[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 export function resolveStateDir({ dataDir = '', env = process.env, platform = process.platform } = {}) {
   if (typeof dataDir === 'string' && dataDir.trim()) return resolve(dataDir.trim());

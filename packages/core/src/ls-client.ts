@@ -82,16 +82,16 @@ function resolveAntigravityRootDir(opts?: LsClientOptions): string {
 export function resolveAntigravityCliRootDirs(opts?: LsClientOptions): string[] {
   const platform = opts?.platform ?? process.platform;
   const home = resolveLsHomeDir(opts);
-  const defaultCliRoot = path.join(home, ".gemini", "antigravity-cli");
-  const configuredCliRoot = path.join(
-    path.dirname(resolveAntigravityRootDir(opts)),
-    "antigravity-cli",
-  );
+  const configuredBase = path.dirname(resolveAntigravityRootDir(opts));
+  const defaultBase = path.join(home, ".gemini");
   const out: string[] = [];
-  for (const dir of [configuredCliRoot, defaultCliRoot]) {
-    const key = platform === "win32" ? dir.toLowerCase() : dir;
-    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
-      out.push(dir);
+  for (const base of [configuredBase, defaultBase]) {
+    for (const surfaceDir of ["antigravity-cli", "antigravity-acp"] as const) {
+      const dir = path.join(base, surfaceDir);
+      const key = platform === "win32" ? dir.toLowerCase() : dir;
+      if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+        out.push(dir);
+      }
     }
   }
   return out;
@@ -1862,7 +1862,7 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
 
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
   const rootsToInspect = [agyRoot];
-  if (resolvedConn?.source === "cli_daemon") {
+  if (resolvedConn?.source === "cli_daemon" || resolvedConn?.source === "env") {
     for (const cliRoot of resolveAntigravityCliRootDirs(params?.lsOptions)) {
       if (!rootsToInspect.includes(cliRoot)) {
         rootsToInspect.push(cliRoot);

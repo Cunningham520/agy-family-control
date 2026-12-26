@@ -96,7 +96,7 @@ const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
 const SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
 const FC_SLASH_CMD_RE = /^\/fc(?:\s+(status|leases|doctor|open|help|\?))?\s*$/i;
 const SURFACE_SCOPED_PLUGIN_DATA_RE =
-  /(?:^|[\\/])\.gemini[\\/]antigravity(?:-(?:cli|ide|acp))?[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+  /(?:^|[\\/])(?:antigravity(?:-(?:cli|ide|acp|remote))?|agy-sessions[\\/][a-f0-9]{32})[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 /**
  * Hard-lock, per-pool lock, and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
