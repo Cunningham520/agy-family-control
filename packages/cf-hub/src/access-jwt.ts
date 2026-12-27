@@ -1,6 +1,7 @@
 import {
   type Env,
   PIN_PBKDF2_ITERATIONS,
+  UuidLikeSchema,
   base64OrUrlToBytes,
   bytesToBase64Url,
   bytesToHex,
@@ -179,13 +180,15 @@ export type DashboardAuthOutcome =
     }
   | {
       ok: false;
-      status: 401 | 403 | 500;
+      status: 400 | 401 | 403 | 404 | 500;
       errorCode:
         | "server_misconfigured"
         | "cloudflare_access_edge_required"
         | "missing_access_jwt"
         | "admin_token_required"
         | "invalid_admin_token"
+        | "invalid_family_id"
+        | "family_not_found"
         | "invalid_family_key_proof"
         | "invalid_owner_key_proof"
         | "invalid_access_jwt"
@@ -194,6 +197,25 @@ export type DashboardAuthOutcome =
         | "access_jwks_unavailable"
         | "access_member_not_authorized";
     };
+
+export function getAllServerAccessPeppers(env: Pick<Env, "SERVER_ACCESS_PEPPER" | "LEGACY_SERVER_ACCESS_PEPPERS">): string[] {
+  const primary = env.SERVER_ACCESS_PEPPER?.trim() ?? "";
+  if (primary.length < 16) return [];
+  const seen = new Set<string>([primary]);
+  const out = [primary];
+  const rawLegacy = env.LEGACY_SERVER_ACCESS_PEPPERS?.trim() ?? "";
+  if (rawLegacy) {
+    for (const part of rawLegacy.split(",")) {
+      const p = part.trim();
+      if (p.length >= 16 && !seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+        if (out.length >= 9) break;
+      }
+    }
+  }
+  return out;
+}
 
 export function isCloudflareAccessJwtConfigured(env: Env): boolean {
   const expectedAud = env.CF_ACCESS_AUD?.trim() ?? "";
@@ -663,6 +685,50 @@ export async function authenticateDashboardAccessRequest(
 
     const tokenSha = await sha256Hex(configuredAdminToken);
     const loginHashHex = await hmacSha256Hex(pepper, `admin-token:${tokenSha}`);
+    const requestedFamilyId =
+      request.headers.get("X-Agy-Family-Id")?.trim().toLowerCase() ?? "";
+
+    // Multi-family site-admin targeting: when `X-Agy-Family-Id` is supplied with a valid
+    // `DASHBOARD_ADMIN_TOKEN`, scope this request strictly to that hosted family.
+    if (requestedFamilyId) {
+      if (!UuidLikeSchema.safeParse(requestedFamilyId).success) {
+        return {
+          ok: false,
+          status: 400,
+          errorCode: "invalid_family_id",
+        };
+      }
+      const targetFamily = await env.DB.prepare(
+        `SELECT family_id FROM families WHERE family_id = ? LIMIT 1`,
+      )
+        .bind(requestedFamilyId)
+        .first<{ family_id: string }>();
+      if (!targetFamily) {
+        return {
+          ok: false,
+          status: 404,
+          errorCode: "family_not_found",
+        };
+      }
+      const targetAdmin = await resolveStableFamilyAdmin(
+        env.DB,
+        requestedFamilyId,
+        nowMs,
+      );
+      return {
+        ok: true,
+        authMode: "admin_token",
+        principal: {
+          kind: "member",
+          familyId: targetFamily.family_id,
+          accountBlindId: targetAdmin?.account_blind_id ?? "",
+          role: "admin",
+          accessPolicy: targetAdmin?.access_policy ?? "authorized",
+          authScope: "admin_token",
+          loginHashHex,
+        },
+      };
+    }
 
     let directRow: {
       account_blind_id: string;
@@ -772,20 +838,23 @@ export async function authenticateDashboardAccessRequest(
         errorCode: "invalid_owner_key_proof",
       };
     }
-    const ownerHashBytes = await hmacSha256Bytes(
-      pepper,
-      `v2-owner:${providedOwnerProof}`,
+    const allPeppers = getAllServerAccessPeppers(env);
+    const candidateHashes = await Promise.all(
+      allPeppers.map(async (p) => {
+        const bytes = await hmacSha256Bytes(p, `v2-owner:${providedOwnerProof}`);
+        return { bytes, hex: bytesToHex(bytes) };
+      }),
     );
-    const ownerHashHex = bytesToHex(ownerHashBytes);
     let keyRow: { family_id: string; owner_auth_hash: string } | null = null;
     try {
+      const placeholders = candidateHashes.map(() => "?").join(", ");
       keyRow = await env.DB.prepare(
         `SELECT family_id, owner_auth_hash
          FROM family_v2_keys
-         WHERE owner_auth_hash = ?
+         WHERE owner_auth_hash IN (${placeholders})
          LIMIT 1`,
       )
-        .bind(ownerHashHex)
+        .bind(...candidateHashes.map((c) => c.hex))
         .first<{ family_id: string; owner_auth_hash: string }>();
     } catch {
       keyRow = null;
@@ -799,7 +868,10 @@ export async function authenticateDashboardAccessRequest(
       };
     }
     const storedBytes = hexToBytes(keyRow.owner_auth_hash);
-    if (!storedBytes || !timingSafeEqualBytes(ownerHashBytes, storedBytes)) {
+    const matchedCandidate = storedBytes
+      ? candidateHashes.find((c) => timingSafeEqualBytes(c.bytes, storedBytes))
+      : undefined;
+    if (!matchedCandidate) {
       return {
         ok: false,
         status: 401,
@@ -823,7 +895,7 @@ export async function authenticateDashboardAccessRequest(
         role: "admin",
         accessPolicy: adminRow?.access_policy ?? "authorized",
         authScope: "owner_key",
-        loginHashHex: ownerHashHex,
+        loginHashHex: matchedCandidate.hex,
       },
     };
   }
@@ -839,20 +911,23 @@ export async function authenticateDashboardAccessRequest(
         errorCode: "invalid_family_key_proof",
       };
     }
-    const memberHashBytes = await hmacSha256Bytes(
-      pepper,
-      `v2-member:${providedFamilyProof}`,
+    const allPeppers = getAllServerAccessPeppers(env);
+    const candidateHashes = await Promise.all(
+      allPeppers.map(async (p) => {
+        const bytes = await hmacSha256Bytes(p, `v2-member:${providedFamilyProof}`);
+        return { bytes, hex: bytesToHex(bytes) };
+      }),
     );
-    const memberHashHex = bytesToHex(memberHashBytes);
     let keyRow: { family_id: string; member_auth_hash: string } | null = null;
     try {
+      const placeholders = candidateHashes.map(() => "?").join(", ");
       keyRow = await env.DB.prepare(
         `SELECT family_id, member_auth_hash
          FROM family_v2_keys
-         WHERE member_auth_hash = ?
+         WHERE member_auth_hash IN (${placeholders})
          LIMIT 1`,
       )
-        .bind(memberHashHex)
+        .bind(...candidateHashes.map((c) => c.hex))
         .first<{ family_id: string; member_auth_hash: string }>();
     } catch {
       keyRow = null;
@@ -866,13 +941,18 @@ export async function authenticateDashboardAccessRequest(
       };
     }
     const storedBytes = hexToBytes(keyRow.member_auth_hash);
-    if (!storedBytes || !timingSafeEqualBytes(memberHashBytes, storedBytes)) {
+    const matchedCandidate = storedBytes
+      ? candidateHashes.find((c) => timingSafeEqualBytes(c.bytes, storedBytes))
+      : undefined;
+    if (!matchedCandidate) {
       return {
         ok: false,
         status: 401,
         errorCode: "invalid_family_key_proof",
       };
     }
+
+    const memberHashHex = matchedCandidate.hex;
 
     let sessionExpiresAt: number | undefined;
     let boundAccountBlindId = "";

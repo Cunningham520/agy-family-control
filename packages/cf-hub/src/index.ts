@@ -2986,8 +2986,10 @@ async function handleDashboardHost(
     // Do not disclose a directory of IDs or silently select a different family.
     const candidates = await env.DB.prepare(`SELECT family_id FROM families LIMIT 2`)
       .all<{family_id:string}>();
+    const singleOriginMode = isSingleOriginMode(env);
     if (candidates.results.length > 1) {
       return dashboardJson({needsBootstrap:false, familyId:null, requiresFamilyId:true,
+        singleOriginMode,
         realtimeAvailable:env.REALTIME_DISABLED !== "true",serverTimeMs:nowMs});
     }
     const fam = candidates.results[0];
@@ -2995,6 +2997,7 @@ async function handleDashboardHost(
       return dashboardJson({
         needsBootstrap: true,
         familyId: null,
+        singleOriginMode,
         v2KeysConfigured: false,
         keyVersion: 0,
         serverTimeMs: nowMs,
@@ -3004,6 +3007,7 @@ async function handleDashboardHost(
     return dashboardJson({
       needsBootstrap: false,
       familyId: fam.family_id,
+      singleOriginMode,
       realtimeAvailable:env.REALTIME_DISABLED !== "true",
       v2KeysConfigured: Boolean(v2Keys),
       keyVersion: v2Keys?.key_version ?? 0,
@@ -3066,6 +3070,7 @@ async function handleDashboardHost(
               k?: string;
               v?: string;
               s?: string;
+              f?: string;
             };
             if (parsed.k === "family" && parsed.v) {
               syntheticHeaders.set("X-Agy-Family-Proof", parsed.v);
@@ -3073,6 +3078,9 @@ async function handleDashboardHost(
               syntheticHeaders.set("X-Agy-Owner-Proof", parsed.v);
             } else if (parsed.k === "admin" && parsed.v) {
               syntheticHeaders.set("X-Agy-Admin-Token", parsed.v);
+              if (parsed.f) {
+                syntheticHeaders.set("X-Agy-Family-Id", parsed.f);
+              }
             }
             if (parsed.s) {
               syntheticHeaders.set("X-Agy-Member-Session", parsed.s);
@@ -3331,6 +3339,196 @@ async function handleDashboardHost(
     );
   }
 
+  // Site-Operator Multi-Family Directory & Creation (`DASHBOARD_ADMIN_TOKEN` ONLY —
+  // strictly forbidden for per-family `owner_key`, `family_key`, and CF Access users!)
+  if (path === "/api/v1/dashboard/admin/families") {
+    if (accessAuth.authMode !== "admin_token") {
+      return dashboardJson(
+        { error: "admin_token_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+
+    if (method === "GET") {
+      const famRows = await env.DB.prepare(
+        `SELECT f.family_id, f.privacy_mode, f.policy_revision, f.created_at_ms,
+                (SELECT COUNT(*) FROM family_accounts a WHERE a.family_id = f.family_id) AS member_count,
+                (SELECT COUNT(*) FROM devices d WHERE d.family_id = f.family_id AND d.status = 'active') AS active_device_count,
+                (SELECT key_version FROM family_v2_keys k WHERE k.family_id = f.family_id LIMIT 1) AS key_version
+         FROM families f
+         ORDER BY f.created_at_ms ASC`,
+      ).all<{
+        family_id: string;
+        privacy_mode: string;
+        policy_revision: number;
+        created_at_ms: number;
+        member_count: number;
+        active_device_count: number;
+        key_version: number | null;
+      }>();
+
+      return dashboardJson({
+        families: (famRows.results ?? []).map((r) => ({
+          familyId: r.family_id,
+          privacyMode: r.privacy_mode,
+          policyRevision: Number(r.policy_revision ?? 1),
+          createdAtMs: Number(r.created_at_ms ?? 0),
+          memberCount: Number(r.member_count ?? 0),
+          activeDeviceCount: Number(r.active_device_count ?? 0),
+          v2KeysConfigured: r.key_version !== null && r.key_version !== undefined,
+          keyVersion: Number(r.key_version ?? 0),
+        })),
+        serverTimeMs: nowMs,
+      });
+    }
+
+    if (method === "POST") {
+      const parsed = DashboardBootstrapRequestSchema.safeParse(parsedMutationData);
+      if (!parsed.success) {
+        return dashboardJson(
+          { error: "invalid_bootstrap_payload", serverTimeMs: nowMs },
+          400,
+        );
+      }
+
+      const {
+        adminAccountBlindId,
+        adminAccessPolicy,
+        privacyMode,
+        e2eeProfileBlob,
+      } = parsed.data;
+      const familyId = parsed.data.familyId.trim().toLowerCase();
+      const initialAlloc = adminAccessPolicy === "authorized" ? DEFAULT_ALLOCATED_PPM : 0;
+      const initialBurst = adminAccessPolicy === "authorized" ? DEFAULT_BURST_MAX_PPM : 0;
+      const initialFreeze =
+        adminAccessPolicy === "authorized" ? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM : 1_000_000;
+      const initialTailBurst =
+        adminAccessPolicy === "authorized" ? DEFAULT_TAIL_BURST_MAX_PPM : 0;
+      const initialTailFloor =
+        adminAccessPolicy === "authorized" ? DEFAULT_TAIL_POOL_FLOOR_PPM : 1_000_000;
+
+      const existing = await env.DB.prepare(
+        `SELECT family_id FROM families WHERE family_id = ? LIMIT 1`,
+      )
+        .bind(familyId)
+        .first<{ family_id: string }>();
+      if (existing) {
+        return dashboardJson(
+          { error: "family_already_exists", serverTimeMs: nowMs },
+          409,
+        );
+      }
+
+      // Secondary families pass `singleton_key = NULL` (allowed alongside bootstrap's `singleton_key = 1`
+      // after migration 0010_multi_family.sql).
+      try {
+        await env.DB.prepare(
+          `INSERT INTO families (
+             family_id, privacy_mode, policy_revision, created_at_ms,
+             owner_account_blind_id, singleton_key
+           ) VALUES (?, ?, 1, ?, ?, NULL)`,
+        )
+          .bind(familyId, privacyMode, nowMs, adminAccountBlindId)
+          .run();
+      } catch (err) {
+        if (isMissingSchemaError(err)) {
+          await env.DB.prepare(
+            `INSERT INTO families (
+               family_id, privacy_mode, policy_revision, created_at_ms, owner_account_blind_id
+             ) VALUES (?, ?, 1, ?, ?)`,
+          )
+            .bind(familyId, privacyMode, nowMs, adminAccountBlindId)
+            .run();
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/UNIQUE|constraint/i.test(msg)) {
+            return dashboardJson(
+              { error: "family_already_exists", serverTimeMs: nowMs },
+              409,
+            );
+          }
+          throw err;
+        }
+      }
+
+      // Leave `access_login_hash = NULL` on multi-family site-admin creation so global UNIQUE never collides;
+      // site admin authenticates via `DASHBOARD_ADMIN_TOKEN` + `X-Agy-Family-Id`, and family owner configures dual keys.
+      await env.DB.prepare(
+        `INSERT INTO family_accounts (
+           account_blind_id, family_id, role, access_policy,
+           access_login_hash, e2ee_profile_blob, updated_at_ms
+         ) VALUES (?, ?, 'admin', ?, NULL, ?, ?)`,
+      )
+        .bind(
+          adminAccountBlindId,
+          familyId,
+          adminAccessPolicy,
+          e2eeProfileBlob ?? null,
+          nowMs,
+        )
+        .run();
+
+      try {
+        await env.DB.batch(
+          CANONICAL_QUOTA_BUCKETS.map((bucketId) =>
+            env.DB.prepare(
+              `INSERT INTO member_quota_policies (
+                 family_id, account_blind_id, bucket_id, allocated_ppm,
+                 burst_max_ppm, elastic_freeze_floor_ppm,
+                 tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes,
+                 hard_block_enabled, updated_at_ms
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            ).bind(
+              familyId,
+              adminAccountBlindId,
+              bucketId,
+              initialAlloc,
+              initialBurst,
+              initialFreeze,
+              initialTailBurst,
+              initialTailFloor,
+              defaultTailWindowMinutes(bucketId),
+              nowMs,
+            ),
+          ),
+        );
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        await env.DB.batch(
+          CANONICAL_QUOTA_BUCKETS.map((bucketId) =>
+            env.DB.prepare(
+              `INSERT INTO member_quota_policies (
+                 family_id, account_blind_id, bucket_id, allocated_ppm,
+                 burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+               ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+            ).bind(
+              familyId,
+              adminAccountBlindId,
+              bucketId,
+              initialAlloc,
+              initialBurst,
+              initialFreeze,
+              nowMs,
+            ),
+          ),
+        );
+      }
+
+      return dashboardJson(
+        {
+          created: true,
+          familyId,
+          adminAccountBlindId,
+          adminAccessPolicy,
+          serverTimeMs: nowMs,
+        },
+        201,
+      );
+    }
+
+    return dashboardJson({ error: "method_not_allowed", serverTimeMs: nowMs }, 405);
+  }
+
   if (accessAuth.principal.kind === "bootstrap_needed") {
     if (method === "GET" && path === "/api/v1/dashboard/summary") {
       return dashboardJson({
@@ -3451,6 +3649,7 @@ async function handleDashboardHost(
     return dashboardJson({
       needsBootstrap: false,
       serverTimeMs: nowMs,
+      authScope: member.authScope,
       viewer: {
         accountBlindId: member.accountBlindId,
         role: member.role,

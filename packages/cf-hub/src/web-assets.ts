@@ -227,15 +227,17 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="tab-auth-token" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthToken">部署管理员令牌</button>
           </div>
 
+          <div id="auth-key-detect-pill" class="alert-strip alert-strip--info is-hidden" role="status"></div>
           <label id="login-family-selector" class="field is-hidden">
             <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
             <input id="login-family-id" class="input input--mono" autocomplete="off" maxlength="36" />
           </label>
+          <button id="btn-toggle-legacy-family-id" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnToggleLegacyFamilyId">旧版密钥？填写家庭组 ID</button>
           <form id="form-family-key-login" class="auth-form" autocomplete="off">
             <label class="field">
               <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥</span>
               <div class="input-action-row">
-                <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
+                <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v2-… / agy-own-v3-…（支持单串自动识别）" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-family-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -246,7 +248,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <label class="field">
               <span class="field__label" data-i18n="ownerKeyLoginLabel">主号管理员密钥</span>
               <div class="input-action-row">
-                <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
+                <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v3-… / agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-owner-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -270,6 +272,24 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
           <div class="win-guide-strip">
             <span class="meta-note" data-i18n="winClientGuide">插件安装：Windows 运行 install-from-release.ps1（或 install.ps1），macOS / Linux 运行 scripts/install.sh。</span>
+          </div>
+        </section>
+
+        <!-- Site-Admin Multi-Family Switcher & Creator Bar (admin_token only) -->
+        <section id="site-admin-families-bar" class="panel is-hidden" aria-labelledby="site-admin-families-title">
+          <div class="panel__body stack-list">
+            <div class="banner__body--row">
+              <div class="btn-row">
+                <strong id="site-admin-families-title" data-i18n="siteAdminFamiliesTitle">站长多家庭管理</strong>
+                <span id="site-admin-families-count" class="pill pill--accent mono">0</span>
+              </div>
+              <div class="btn-row">
+                <select id="site-admin-family-select" class="input input--sm mono" aria-label="选择家庭组" data-i18n-aria-label="siteAdminSelectFamilyAria"></select>
+                <button id="btn-site-admin-rename-family" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSiteAdminRenameFamily">本地备注</button>
+                <button id="btn-site-admin-new-family" type="button" class="btn btn--primary btn--sm" data-i18n="btnSiteAdminNewFamily">+ 新建家庭组</button>
+              </div>
+            </div>
+            <div id="site-admin-family-pills" class="btn-row"></div>
           </div>
         </section>
 
@@ -1592,6 +1612,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </select>
                 </label>
                 <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnGenPasskey">随机生成新口令</button>
+                <button id="btn-copy-portable-key" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnCopyPortableKey">复制单串登录密钥</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
                 <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
@@ -1693,7 +1714,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.9.0 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.9.1 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5625,6 +5646,7 @@ const AUTOLOCK_MIN_STORAGE_KEY = "agy_fc_autolock_min";
 const DND_STORAGE_KEY = "agy_fc_dnd_prefs";
 const BROWSER_NOTIFY_STORAGE_KEY = "agy_fc_browser_notify";
 const ENROLL_API_HOST_STORAGE_KEY = "agy_fc_enroll_api_host";
+const FAMILY_LOCAL_ALIASES_KEY = "agy_fc_site_admin_family_aliases";
 const ADMIN_TOKEN_SESSION_KEY = "agy_fc_admin_token";
 const MEMBER_SESSION_KEY = "agy_fc_member_session";
 const HANDOFF_STASH_SESSION_KEY = "agy_fc_pending_handoff";
@@ -5750,10 +5772,10 @@ export const I18N = {
     tabAuthOwner: "主号管理员密钥",
     tabAuthToken: "部署管理员令牌",
     familyKeyLoginLabel: "家庭共享密钥",
-    familyKeyLoginPlaceholder: "输入 agy-fam-v1-… 家庭共享密钥",
+    familyKeyLoginPlaceholder: "输入 agy-fam-v2-… / agy-own-v3-…（单串自动识别家庭）",
     btnUnlockFamilyView: "进入成员视图",
     ownerKeyLoginLabel: "主号管理员密钥",
-    ownerKeyLoginPlaceholder: "输入 agy-own-v2-… 主号管理员密钥",
+    ownerKeyLoginPlaceholder: "输入 agy-own-v3-… / agy-own-v2-… 主号管理员密钥",
     btnUnlockOwnerView: "进入主号视图",
     adminTokenLabel: "部署管理员令牌",
     adminTokenPlaceholder: "粘贴部署管理员令牌…",
@@ -6367,7 +6389,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.9.0 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.9.1 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6635,6 +6657,29 @@ export const I18N = {
     adjAppliedOk: "历史用量修正已应用（保留快照），受影响窗口数：",
     adjAlreadyApplied: "该修正批次此前已应用，已自动跳过，未重复扣减。",
     adjFail: "历史用量修正失败：",
+    btnToggleLegacyFamilyId: "旧版密钥？手动填家庭组 ID",
+    btnCopyPortableKey: "复制单串登录密钥",
+    msgPortableKeyCopied: "已复制单串自包含登录密钥（含家庭标识），下次直接粘贴这一串即可直登。",
+    siteAdminFamiliesTitle: "站长多家庭管理",
+    siteAdminSelectFamilyAria: "选择要管理的家庭组",
+    btnSiteAdminRenameFamily: "本地备注",
+    btnSiteAdminNewFamily: "+ 新建家庭组",
+    modalRenameFamilyAliasTitle: "设置家庭本地备注（仅保存在当前浏览器）",
+    modalRenameFamilyAliasDesc: "仅用于您自己区分多个家庭（例如：1号主力 / 2号车），绝不上传服务器。",
+    modalRenameFamilyAliasLabel: "家庭本地备注名（留空则恢复默认序号）",
+    btnSave: "保存",
+    msgFamilyAliasSaved: "已保存本机家庭备注。",
+    modalNewFamilyTitle: "新建家庭组（同站点多家庭）",
+    modalNewFamilyDesc: "在同一站点内新建独立端到端加密家庭组，系统将自动生成新版单串自包含密钥，无需新建网站或容器。",
+    btnCreateFamilySubmit: "创建家庭组",
+    msgFamilyCreatedOk: "新家庭组已创建！请先完成离线密钥备份，再配置网页双密钥。",
+    msgFamilyCreateFail: "创建家庭组失败：",
+    msgLegacyKeyNeedFamilyId: "当前站点托管多个家庭，旧版密钥请填写家庭组 ID，或改用新版单串密钥直登。",
+    authDetectOwnerPrefix: "已自动识别家庭组（",
+    authDetectOwnerSuffix: "）· 主号管理员密钥，直接点击即可进入。",
+    authDetectFamilyPrefix: "已自动识别家庭组（",
+    authDetectFamilySuffix: "）· 家庭共享密钥，直接点击即可进入。",
+    authDetectLegacyHint: "检测到旧版密钥（不含家庭标识），请补填一次家庭组 ID；登录后可在密钥箱一键复制单串密钥。",
   },
 
   en: {
@@ -6729,10 +6774,10 @@ export const I18N = {
     tabAuthOwner: "Owner Master Key",
     tabAuthToken: "Deploy Admin Token",
     familyKeyLoginLabel: "Family Shared Key",
-    familyKeyLoginPlaceholder: "Enter agy-fam-v1-… Family Key",
+    familyKeyLoginPlaceholder: "Enter agy-fam-v2-… / agy-own-v3-… (auto-detects family)",
     btnUnlockFamilyView: "Open Member View",
     ownerKeyLoginLabel: "Owner Master Key",
-    ownerKeyLoginPlaceholder: "Enter agy-own-v2-… Owner Master Key",
+    ownerKeyLoginPlaceholder: "Enter agy-own-v3-… / agy-own-v2-… Owner Master Key",
     btnUnlockOwnerView: "Open Owner View",
     adminTokenLabel: "Deploy Admin Token",
     adminTokenPlaceholder: "Paste deploy admin token…",
@@ -7346,7 +7391,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.9.0 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.9.1 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -7614,6 +7659,29 @@ export const I18N = {
     adjAppliedOk: "Historical adjustment applied (snapshot preserved). Affected windows: ",
     adjAlreadyApplied: "This adjustment batch was already applied — skipped without duplicate deduction.",
     adjFail: "Historical adjustment failed: ",
+    btnToggleLegacyFamilyId: "Legacy key? Enter Family ID",
+    btnCopyPortableKey: "Copy single-string login key",
+    msgPortableKeyCopied: "Copied self-contained login key (includes family ID). Paste this single string to sign in next time.",
+    siteAdminFamiliesTitle: "Multi-Family Site Admin",
+    siteAdminSelectFamilyAria: "Select hosted family",
+    btnSiteAdminRenameFamily: "Local Label",
+    btnSiteAdminNewFamily: "+ New Family",
+    modalRenameFamilyAliasTitle: "Set Local Family Label (Browser-Only)",
+    modalRenameFamilyAliasDesc: "Stored strictly in this browser to help you tell families apart; never uploaded to the server.",
+    modalRenameFamilyAliasLabel: "Local label (leave blank for default numbering)",
+    btnSave: "Save",
+    msgFamilyAliasSaved: "Local family label saved.",
+    modalNewFamilyTitle: "Create New Family (Multi-Family Hub)",
+    modalNewFamilyDesc: "Creates an isolated E2EE family on this same site with a self-contained single-string key — no extra domain or container needed.",
+    btnCreateFamilySubmit: "Create Family",
+    msgFamilyCreatedOk: "New family created! Complete offline backup first, then configure Dual Keys.",
+    msgFamilyCreateFail: "Failed to create family: ",
+    msgLegacyKeyNeedFamilyId: "This hub hosts multiple families. Enter the Family ID for a legacy key, or use a self-contained single-string key.",
+    authDetectOwnerPrefix: "Family detected (",
+    authDetectOwnerSuffix: ") · Owner Master Key — click to enter directly.",
+    authDetectFamilyPrefix: "Family detected (",
+    authDetectFamilySuffix: ") · Family Shared Key — click to enter directly.",
+    authDetectLegacyHint: "Legacy key detected (no embedded family ID). Enter the Family ID below, or copy a single-string key from Keyring after signing in.",
   },
 };
 
@@ -7622,6 +7690,10 @@ export const I18N = {
 // ============================================================================
 const ERROR_CODE_DICTIONARY = {
   invalid_admin_token: { zh: "管理员令牌无效，请核对完整内容。", en: "Invalid admin token. Please check and retry." },
+  admin_token_required: { zh: "此操作仅限部署管理员令牌（站长）执行。", en: "Deployment Admin Token (site operator) is required." },
+  family_already_exists: { zh: "该家庭组 ID 已存在，请更换后重试。", en: "That Family ID already exists." },
+  family_not_found: { zh: "未找到指定的家庭组。", en: "Requested family was not found." },
+  invalid_family_id: { zh: "家庭组 ID 格式无效（需标准 UUID）。", en: "Invalid Family ID format (canonical UUID expected)." },
   invalid_family_key_proof: { zh: "家庭共享密钥校验失败，请确认口令与家庭组 ID 匹配。", en: "Family Shared Key verification failed." },
   invalid_owner_key_proof: { zh: "主号管理员密钥校验失败，请核对主号密钥。", en: "Owner Master Key verification failed." },
   admin_required: { zh: "该操作仅限家庭主号或管理员执行。", en: "This action requires family Admin/Owner permission." },
@@ -7906,6 +7978,8 @@ let vaultState = {
   adminEcdhPrivateKey: null,
   memberEcdhPrivateKey: null,
   memberEcdhPublicJwk: "",
+  rawLoginSecret: "",
+  rawLoginKind: "",
 };
 
 let appState = {
@@ -7913,6 +7987,8 @@ let appState = {
   viewMode: readViewMode(),
   activeNav: "sec-overview",
   authTabUserPicked: false,
+  selectedAdminFamilyId: "",
+  adminFamilies: [],
   isDemo:
     new URLSearchParams(
       typeof window !== "undefined" ? window.location.search : "",
@@ -8310,23 +8386,119 @@ function downloadBlobFile(filename, content, mimeType) {
 
 // ============================================================================
 // WebCrypto Dual-Key E2EE + ECDH P-256 Sealed-Box + Room Key Wrapping
-// Byte-for-byte compatible with @agy-family-control/core v0.4.0!
+// Byte-for-byte compatible with @agy-family-control/core!
+// Supports self-contained single-string keys (agy-fam-v2-..., agy-own-v3-...,
+// and portable legacy wrappers agy-fam-s1-..., agy-own-s1-...).
 // ============================================================================
-export function generateFamilyPasskey() {
+const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMPACT_UUID_B64URL_RE = /^[A-Za-z0-9_-]{22}$/;
+const SELF_CONTAINED_FAM_V2_RE = /^agy-fam-v2-([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{16,128})$/;
+const SELF_CONTAINED_OWN_V3_RE = /^agy-own-v3-([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{16,128})$/;
+const SELF_CONTAINED_FAM_S1_RE = /^agy-fam-s1-([A-Za-z0-9_-]{22})\\.(\\S{12,256})$/;
+const SELF_CONTAINED_OWN_S1_RE = /^agy-own-s1-([A-Za-z0-9_-]{22})\\.(\\S{12,256})$/;
+
+export function uuidToCompactB64Url(familyId) {
+  const clean = String(familyId || "").trim().toLowerCase();
+  if (!CANONICAL_UUID_RE.test(clean)) throw new Error("Expected canonical UUID");
+  const hex = clean.replace(/-/g, "");
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytesToBase64Url(bytes);
+}
+
+export function compactB64UrlToUuid(token) {
+  const clean = String(token || "").trim();
+  if (!COMPACT_UUID_B64URL_RE.test(clean)) return null;
+  let bytes;
+  try {
+    bytes = base64UrlToBytes(clean);
+  } catch {
+    return null;
+  }
+  if (!bytes || bytes.byteLength !== 16) return null;
+  const hex = bytesToHex(bytes);
+  const uuid =
+    hex.slice(0, 8) + "-" +
+    hex.slice(8, 12) + "-" +
+    hex.slice(12, 16) + "-" +
+    hex.slice(16, 20) + "-" +
+    hex.slice(20, 32);
+  return uuidToCompactB64Url(uuid) === clean ? uuid : null;
+}
+
+export function parseSelfContainedKey(rawKey) {
+  const trimmed = String(rawKey || "").trim();
+  let m = SELF_CONTAINED_FAM_V2_RE.exec(trimmed);
+  if (m) {
+    const familyId = compactB64UrlToUuid(m[1]);
+    if (familyId) return { kind: "family", familyId, secretForKdf: trimmed, selfContained: true, wrappedLegacy: false };
+  }
+  m = SELF_CONTAINED_OWN_V3_RE.exec(trimmed);
+  if (m) {
+    const familyId = compactB64UrlToUuid(m[1]);
+    if (familyId) return { kind: "owner", familyId, secretForKdf: trimmed, selfContained: true, wrappedLegacy: false };
+  }
+  m = SELF_CONTAINED_FAM_S1_RE.exec(trimmed);
+  if (m) {
+    const familyId = compactB64UrlToUuid(m[1]);
+    if (familyId) return { kind: "family", familyId, secretForKdf: m[2], selfContained: true, wrappedLegacy: true };
+  }
+  m = SELF_CONTAINED_OWN_S1_RE.exec(trimmed);
+  if (m) {
+    const familyId = compactB64UrlToUuid(m[1]);
+    if (familyId) return { kind: "owner", familyId, secretForKdf: m[2], selfContained: true, wrappedLegacy: true };
+  }
+  if (trimmed.startsWith("agy-own-")) {
+    return { kind: "owner", familyId: null, secretForKdf: trimmed, selfContained: false, wrappedLegacy: false };
+  }
+  if (trimmed.startsWith("agy-fam-")) {
+    return { kind: "family", familyId: null, secretForKdf: trimmed, selfContained: false, wrappedLegacy: false };
+  }
+  return { kind: "unknown", familyId: null, secretForKdf: trimmed, selfContained: false, wrappedLegacy: false };
+}
+
+export function wrapKeyWithFamilyId(rawKey, familyId, kindHint = "") {
+  const trimmed = String(rawKey || "").trim();
+  const normalizedFamilyId = String(familyId || "").trim().toLowerCase();
+  const compact = uuidToCompactB64Url(normalizedFamilyId);
+  const parsed = parseSelfContainedKey(trimmed);
+  if (parsed.selfContained) {
+    if (parsed.familyId !== normalizedFamilyId) throw new Error("familyId_mismatch");
+    return trimmed;
+  }
+  const kind = kindHint === "owner" || (!kindHint && parsed.kind === "owner") ? "owner" : "family";
+  return (kind === "owner" ? "agy-own-s1-" : "agy-fam-s1-") + compact + "." + trimmed;
+}
+
+export function generateFamilyPasskey(familyId = "") {
   const entropy = new Uint8Array(32);
   crypto.getRandomValues(entropy);
+  const cleanId = String(familyId || "").trim().toLowerCase();
+  if (cleanId && CANONICAL_UUID_RE.test(cleanId)) {
+    return "agy-fam-v2-" + uuidToCompactB64Url(cleanId) + "." + bytesToBase64Url(entropy);
+  }
   return "agy-fam-v1-" + bytesToBase64Url(entropy);
 }
 
-export function generateOwnerMasterKey() {
+export function generateOwnerMasterKey(familyId = "") {
   const entropy = new Uint8Array(32);
   crypto.getRandomValues(entropy);
+  const cleanId = String(familyId || "").trim().toLowerCase();
+  if (cleanId && CANONICAL_UUID_RE.test(cleanId)) {
+    return "agy-own-v3-" + uuidToCompactB64Url(cleanId) + "." + bytesToBase64Url(entropy);
+  }
   return "agy-own-v2-" + bytesToBase64Url(entropy);
 }
 
 export async function deriveFamilyKeys(passkey, familyId, iterations = 600000) {
   const normalizedFamilyId = String(familyId).trim().toLowerCase();
-  const trimmedPasskey = String(passkey).trim();
+  const parsed = parseSelfContainedKey(passkey);
+  if (parsed.selfContained && parsed.familyId && parsed.familyId !== normalizedFamilyId) {
+    throw new Error("Self-contained key familyId mismatch");
+  }
+  const trimmedPasskey = parsed.secretForKdf;
   const saltDigest = await crypto.subtle.digest(
     "SHA-256",
     enc.encode("agy-fc-salt-v1:" + normalizedFamilyId),
@@ -8485,6 +8657,10 @@ async function unwrapPostAuthDataKeyEnvelope(familyId, summary) {
 
 export async function deriveOwnerKeys(ownerMasterKey, familyId, iterations = 600000) {
   const normalizedFamilyId = String(familyId).trim().toLowerCase();
+  const parsed = parseSelfContainedKey(ownerMasterKey);
+  if (parsed.selfContained && parsed.familyId && parsed.familyId !== normalizedFamilyId) {
+    throw new Error("Self-contained owner key familyId mismatch");
+  }
   const saltDigest = await crypto.subtle.digest(
     "SHA-256",
     enc.encode("agy-fc-owner-salt-v2:" + normalizedFamilyId),
@@ -8493,7 +8669,7 @@ export async function deriveOwnerKeys(ownerMasterKey, familyId, iterations = 600
 
   const pbkdf2Base = await crypto.subtle.importKey(
     "raw",
-    enc.encode(String(ownerMasterKey).trim()),
+    enc.encode(parsed.secretForKdf),
     "PBKDF2",
     false,
     ["deriveBits"],
@@ -9657,7 +9833,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.9.0 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.9.1 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10125,7 +10301,12 @@ async function apiFetch(path, options = {}, pdf = false) {
     if (mSess) headers.set("X-Agy-Member-Session", mSess);
   } else {
     const sessionToken = readSessionAdminToken();
-    if (sessionToken) headers.set("X-Agy-Admin-Token", sessionToken);
+    if (sessionToken) {
+      headers.set("X-Agy-Admin-Token", sessionToken);
+      if (appState.selectedAdminFamilyId && !String(path || "").startsWith("/api/v1/dashboard/admin/families")) {
+        headers.set("X-Agy-Family-Id", appState.selectedAdminFamilyId);
+      }
+    }
   }
   if (options.method && options.method !== "GET") {
     headers.set("X-Requested-With", "agy-fc-dashboard");
@@ -10231,7 +10412,11 @@ function connectDashboardWebSocket(isRetry = false) {
         s: readMemberSessionToken() || undefined,
       };
     } else if (readSessionAdminToken()) {
-      proofObj = { k: "admin", v: readSessionAdminToken() };
+      proofObj = {
+        k: "admin",
+        v: readSessionAdminToken(),
+        ...(appState.selectedAdminFamilyId ? { f: appState.selectedAdminFamilyId } : {}),
+      };
     }
     if (!proofObj) {
       appState.wsState = "idle";
@@ -11097,7 +11282,9 @@ function renderEnrollmentPanel(familyId, memberNameMap) {
       endpointInput.value = savedHost;
     } else if (typeof window !== "undefined") {
       const h = window.location.host || "agy.example.com";
-      endpointInput.value = window.location.protocol + "//" + h.replace(/^agy\\./, "agy-api.");
+      endpointInput.value = appState.familyInfo?.singleOriginMode
+        ? window.location.origin
+        : window.location.protocol + "//" + h.replace(/^agy\\./, "agy-api.");
     }
   }
 
@@ -13598,7 +13785,18 @@ async function renderAll() {
   const firstSetup = canManageKeys && summary?.v2KeysConfigured === false;
   document.getElementById("key-setup-guide")?.classList.toggle("is-hidden", !firstSetup);
   document.getElementById("btn-generate-passkey")?.classList.toggle("is-hidden", !showBootstrap);
+  document.getElementById("btn-copy-portable-key")?.classList.toggle(
+    "is-hidden",
+    appState.isDemo || !showWorkspace || !vaultState.rawLoginSecret || !vaultState.familyId,
+  );
   document.getElementById("btn-open-v2-keys")?.classList.toggle("is-hidden", !canManageKeys || firstSetup);
+
+  const isSiteAdmin = !appState.isDemo && !showAuthCard && (appState.authMode === "admin_token" || summary?.authScope === "admin_token");
+  const siteAdminBar = document.getElementById("site-admin-families-bar");
+  siteAdminBar?.classList.toggle("is-hidden", !isSiteAdmin);
+  if (isSiteAdmin) {
+    renderSiteAdminFamiliesBar(familyId);
+  }
   const setupPanel = document.getElementById("v2-keys-setup-panel");
   if (!canManageKeys || firstSetup) setupPanel?.classList.toggle("is-hidden", !firstSetup);
   const vaultLabel = document.getElementById("vault-passkey-label");
@@ -16279,12 +16477,314 @@ function bindFamilyViews() {
   });
 }
 
+function readSiteAdminFamilyAliases() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(FAMILY_LOCAL_ALIASES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSiteAdminFamilyAlias(familyId, label) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const map = readSiteAdminFamilyAliases();
+    const clean = String(label || "").trim().slice(0, 32);
+    if (clean) map[familyId] = clean;
+    else delete map[familyId];
+    localStorage.setItem(FAMILY_LOCAL_ALIASES_KEY, JSON.stringify(map));
+  } catch { /* ignore */ }
+}
+
+function switchSiteAdminFamily(nextId) {
+  const clean = String(nextId || "").trim().toLowerCase();
+  if (!clean || clean === appState.selectedAdminFamilyId) return;
+  resetFamilyScopedStateForSwitch();
+  appState.selectedAdminFamilyId = clean;
+  void loadLiveDashboard(true);
+}
+
+function renderSiteAdminFamiliesBar(activeFamilyId) {
+  const sel = document.getElementById("site-admin-family-select");
+  const cnt = document.getElementById("site-admin-families-count");
+  const pillsHost = document.getElementById("site-admin-family-pills");
+  const list = Array.isArray(appState.adminFamilies) ? appState.adminFamilies : [];
+  const aliases = readSiteAdminFamilyAliases();
+  const zh = appState.locale !== "en";
+  if (cnt) cnt.textContent = String(list.length) + (zh ? " 个家庭" : " families");
+  const chosen = appState.selectedAdminFamilyId || activeFamilyId || list[0]?.familyId || "";
+  if (sel) {
+    clearChildren(sel);
+    list.forEach((f, idx) => {
+      const opt = document.createElement("option");
+      opt.value = f.familyId;
+      const label = aliases[f.familyId] || (zh ? "家庭 " + (idx + 1) : "Family " + (idx + 1));
+      const stats = zh
+        ? f.memberCount + " 席 / " + f.activeDeviceCount + " 设备"
+        : f.memberCount + " seats / " + f.activeDeviceCount + " dev";
+      const keyTag = f.v2KeysConfigured ? "" : (zh ? " · 未配双密钥" : " · keys pending");
+      opt.textContent = label + " · " + f.familyId.slice(0, 8) + "… (" + stats + ")" + keyTag;
+      sel.appendChild(opt);
+    });
+    if (chosen) sel.value = chosen;
+  }
+  if (pillsHost) {
+    clearChildren(pillsHost);
+    pillsHost.classList.toggle("is-hidden", list.length <= 1 || list.length > 10);
+    if (list.length > 1 && list.length <= 10) {
+      list.forEach((f, idx) => {
+        const label = aliases[f.familyId] || (zh ? "家庭 " + (idx + 1) : "Family " + (idx + 1));
+        const isCurrent = f.familyId === chosen;
+        const btn = el("button", isCurrent ? "btn btn--primary btn--sm" : "btn btn--secondary btn--sm", label + " (" + f.memberCount + "/" + f.activeDeviceCount + ")");
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+        btn.addEventListener("click", () => switchSiteAdminFamily(f.familyId));
+        pillsHost.appendChild(btn);
+      });
+    }
+  }
+}
+
+function openRenameSiteAdminFamilyModal() {
+  const familyId = appState.selectedAdminFamilyId || appState.summary?.family?.familyId || "";
+  if (!familyId) return;
+  const aliases = readSiteAdminFamilyAliases();
+  let nextLabel = aliases[familyId] || "";
+  openModal({
+    title: t("modalRenameFamilyAliasTitle"),
+    buildBody: (body) => {
+      body.appendChild(el("p", "panel__desc", t("modalRenameFamilyAliasDesc")));
+      body.appendChild(el("div", "meta-note mono", t("familyIdLabel") + ": " + familyId));
+      const field = el("label", "field");
+      field.appendChild(el("span", "field__label", t("modalRenameFamilyAliasLabel")));
+      const inp = el("input", "input");
+      inp.type = "text";
+      inp.maxLength = 32;
+      inp.value = nextLabel;
+      inp.addEventListener("input", () => { nextLabel = inp.value; });
+      field.appendChild(inp);
+      body.appendChild(field);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const saveBtn = el("button", "btn btn--primary", t("btnSave"));
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", () => {
+        writeSiteAdminFamilyAlias(familyId, nextLabel);
+        closeModal();
+        renderSiteAdminFamiliesBar(familyId);
+        showBanner(t("msgFamilyAliasSaved"), "ok");
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(saveBtn);
+    },
+  });
+}
+
+function resetFamilyScopedStateForSwitch() {
+  clearDeviceRefreshes();
+  clearFamilyViews();
+  teardownWebSocket();
+  appState.wsState = "idle";
+  updateWsStatusIndicator();
+  vaultState = {
+    unlocked: false,
+    familyId: "",
+    kBlind: null,
+    kE2ee: null,
+    kSess: null,
+    kChatBase: null,
+    memberAuthProofHex: "",
+    authKE2ee: null,
+    dataKeyUnwrapped: false,
+    epochKeys: new Map(),
+    ownerUnlocked: false,
+    ownerAuthProofHex: "",
+    kOwnerWrap: null,
+    adminEcdhPrivateKey: null,
+    memberEcdhPrivateKey: null,
+    memberEcdhPublicJwk: "",
+    rawLoginSecret: "",
+    rawLoginKind: "",
+  };
+  appState.summary = null;
+  appState.membersData = null;
+  appState.expandedMemberBlindId = "";
+  appState.memberDetailCache.clear();
+  appState.chatMessages = [];
+  appState.chatRooms = [];
+  appState.chatRoomKeyCache.clear();
+  appState.chatUnreadByRoom.clear();
+  appState.decryptedLedger = null;
+  appState.decryptedCovenant = null;
+  appState.decryptedFamilyName = "";
+  appState.enrollmentCodes = [];
+  appState.latestIssuedCodes = [];
+  appState.violations = [];
+  appState.expectedClientHashes = [];
+  appState.keyVersions = [];
+  appState.keyEpochs = [];
+  appState.eventsLoaded = false;
+  appState.events = [];
+  appState.auditEvents = [];
+  appState.keyringExpanded = null;
+  const famField = document.getElementById("input-family-id");
+  if (famField) famField.value = "";
+  const passField = document.getElementById("input-passkey");
+  if (passField) passField.value = "";
+}
+
+function openCreateFamilyModal() {
+  const newFamilyId = crypto.randomUUID().toLowerCase();
+  const initialPasskey = generateFamilyPasskey(newFamilyId);
+  let adminEmail = "";
+  let adminNick = appState.locale === "en" ? "Admin (Owner)" : "管理员（主账号）";
+  let familyName = "";
+  let adminHasAgy = true;
+
+  openModal({
+    title: t("modalNewFamilyTitle"),
+    buildBody: (body) => {
+      body.appendChild(el("p", "panel__desc", t("modalNewFamilyDesc")));
+      const idNote = el("div", "meta-note mono", t("familyIdLabel") + ": " + newFamilyId);
+      body.appendChild(idNote);
+
+      const fEmail = el("label", "field");
+      fEmail.appendChild(el("span", "field__label", t("bootEmailLabel")));
+      const inpEmail = el("input", "input");
+      inpEmail.type = "email";
+      inpEmail.placeholder = "admin@example.com";
+      inpEmail.required = true;
+      inpEmail.addEventListener("input", () => { adminEmail = inpEmail.value.trim(); });
+      fEmail.appendChild(inpEmail);
+      body.appendChild(fEmail);
+
+      const fNick = el("label", "field");
+      fNick.appendChild(el("span", "field__label", t("bootNickLabel")));
+      const inpNick = el("input", "input");
+      inpNick.type = "text";
+      inpNick.maxLength = 48;
+      inpNick.value = adminNick;
+      inpNick.addEventListener("input", () => { adminNick = inpNick.value.trim(); });
+      fNick.appendChild(inpNick);
+      body.appendChild(fNick);
+
+      const fName = el("label", "field");
+      fName.appendChild(el("span", "field__label", t("bootFamilyNameLabel")));
+      const inpName = el("input", "input");
+      inpName.type = "text";
+      inpName.maxLength = 48;
+      inpName.placeholder = t("bootFamilyNamePlaceholder");
+      inpName.addEventListener("input", () => { familyName = inpName.value.trim(); });
+      fName.appendChild(inpName);
+      body.appendChild(fName);
+
+      const fAgy = el("label", "device-chip");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      cb.addEventListener("change", () => { adminHasAgy = cb.checked; });
+      fAgy.appendChild(cb);
+      fAgy.appendChild(el("span", "", t("bootAdminAntigravityLabel")));
+      body.appendChild(fAgy);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const createBtn = el("button", "btn btn--primary", t("btnCreateFamilySubmit"));
+      createBtn.type = "button";
+      createBtn.addEventListener("click", async () => {
+        if (!adminEmail || !adminEmail.includes("@")) {
+          showBanner(t("msgNeedValidBlindId"), "warn");
+          return;
+        }
+        createBtn.disabled = true;
+        createBtn.textContent = t("btnDerivingKey");
+        try {
+          const keys = await deriveFamilyKeys(initialPasskey, newFamilyId, 600000);
+          const adminAccountBlindId = await computeAccountBlindId(keys.kBlind, adminEmail);
+          const emailMasked = maskEmailPrefix3(adminEmail);
+          const e2eeProfileBlob = await encryptE2eeObject(
+            keys.kE2ee,
+            AAD_BUILDERS.memberProfile(newFamilyId, adminAccountBlindId),
+            {
+              v: 2,
+              nickname: adminNick || "Admin",
+              ...(emailMasked ? { emailMasked } : {}),
+              permissions: {
+                antigravity: adminHasAgy,
+                googleOne: true,
+                youtubePremium: false,
+                geminiPro: adminHasAgy,
+                playFamily: false,
+              },
+              tags: [],
+            },
+          );
+          await apiFetch("/api/v1/dashboard/admin/families", {
+            method: "POST",
+            body: JSON.stringify({
+              familyId: newFamilyId,
+              adminAccountBlindId,
+              adminAccessPolicy: adminHasAgy ? "authorized" : "restricted",
+              privacyMode: "e2ee_strict",
+              e2eeProfileBlob,
+            }),
+          });
+          resetFamilyScopedStateForSwitch();
+          appState.selectedAdminFamilyId = newFamilyId;
+          vaultState = {
+            ...vaultState,
+            unlocked: true,
+            familyId: newFamilyId,
+            ...keys,
+            rawLoginSecret: initialPasskey,
+            rawLoginKind: "family",
+          };
+          if (familyName) {
+            const e2eeFamilyNameBlob = await encryptE2eeObject(keys.kE2ee, AAD_BUILDERS.familyName(newFamilyId), { name: familyName });
+            await apiFetch("/api/v1/dashboard/family-ledger", {
+              method: "PUT",
+              body: JSON.stringify({ e2eeFamilyNameBlob }),
+            }).catch(() => {});
+          }
+          closeModal();
+          showBanner(t("msgFamilyCreatedOk"), "ok");
+          openMandatoryBackupModal({
+            familyId: newFamilyId,
+            familyKey: initialPasskey,
+            keyVersion: 1,
+            onAck: async () => { await loadLiveDashboard(true); },
+          });
+        } catch (err) {
+          createBtn.disabled = false;
+          createBtn.textContent = t("btnCreateFamilySubmit");
+          showBanner(t("msgFamilyCreateFail") + err.message, "danger");
+        }
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(createBtn);
+    },
+  });
+}
+
 async function fetchFamilyInfoQuiet() {
   try {
     const resp = await fetch("/api/v1/dashboard/family-info", { headers: { Accept: "application/json" }, redirect: "error" });
     if (resp.ok) {
       appState.familyInfo = await resp.json();
-      document.getElementById("login-family-selector")?.classList.toggle("is-hidden", !appState.familyInfo.requiresFamilyId);
+      const multi = Boolean(appState.familyInfo.requiresFamilyId);
+      document.getElementById("btn-toggle-legacy-family-id")?.classList.toggle("is-hidden", !multi);
+      if (!multi) {
+        document.getElementById("login-family-selector")?.classList.add("is-hidden");
+      }
       const famInput = document.getElementById("input-family-id");
       if (famInput && !famInput.value && appState.familyInfo?.familyId) {
         famInput.value = appState.familyInfo.familyId;
@@ -16336,7 +16836,7 @@ async function loadLiveDashboard(quiet = false) {
       if (famInput && !famInput.value) famInput.value = crypto.randomUUID();
       const passInput = document.getElementById("input-passkey");
       if (passInput && !passInput.value) {
-        passInput.value = generateFamilyPasskey();
+        passInput.value = generateFamilyPasskey(famInput?.value || "");
         passInput.type = "password";
       }
       await renderAll();
@@ -16344,6 +16844,18 @@ async function loadLiveDashboard(quiet = false) {
     }
 
     appState.needsBootstrap = false;
+    if (summary?.authScope === "admin_token") {
+      appState.authMode = "admin_token";
+      if (!appState.selectedAdminFamilyId && summary?.family?.familyId) {
+        appState.selectedAdminFamilyId = summary.family.familyId;
+      }
+      try {
+        const listRes = await apiFetch("/api/v1/dashboard/admin/families");
+        if (generation === dashboardGeneration && Array.isArray(listRes?.families)) {
+          appState.adminFamilies = listRes.families;
+        }
+      } catch { /* ignore */ }
+    }
     const returnedFamilyId = summary?.family?.familyId;
     if (vaultState.familyId && returnedFamilyId && vaultState.familyId !== returnedFamilyId) {
       await zeroizeVaultAndSignOut("keyGroupMismatch");
@@ -17406,9 +17918,14 @@ async function handleRegisterMemberEcdh() {
 }
 
 function clearKeyInputs() {
-  for (const id of ["input-passkey", "v2-setup-family-key", "v2-setup-owner-key", "input-login-family-key", "input-login-owner-key", "input-admin-token"]) {
+  for (const id of ["input-passkey", "v2-setup-family-key", "v2-setup-owner-key", "input-login-family-key", "input-login-owner-key", "input-admin-token", "login-family-id"]) {
     const field = document.getElementById(id);
     if (field) field.value = "";
+  }
+  const detectPill = document.getElementById("auth-key-detect-pill");
+  if (detectPill) {
+    detectPill.textContent = "";
+    detectPill.classList.add("is-hidden");
   }
   for (const [id, btn] of [["input-passkey", "btn-toggle-passkey-vis"], ["input-login-family-key", "btn-toggle-family-key-vis"], ["input-login-owner-key", "btn-toggle-owner-key-vis"], ["input-admin-token", "btn-toggle-admin-token-vis"]]) {
     const field = document.getElementById(id);
@@ -17446,9 +17963,13 @@ async function zeroizeVaultAndSignOut(reasonKey) {
     adminEcdhPrivateKey: null,
     memberEcdhPrivateKey: null,
     memberEcdhPublicJwk: "",
+    rawLoginSecret: "",
+    rawLoginKind: "",
   };
   appState.authMode = "none";
   appState.authTabUserPicked = false;
+  appState.selectedAdminFamilyId = "";
+  appState.adminFamilies = [];
   appState.summary = null;
   appState.membersData = null;
   appState.expandedMemberBlindId = "";
@@ -17708,50 +18229,113 @@ function wireEvents() {
   document.getElementById("tab-auth-owner")?.addEventListener("click", () => { appState.authTabUserPicked = true; setAuthTab("owner"); });
   document.getElementById("tab-auth-token")?.addEventListener("click", () => { appState.authTabUserPicked = true; setAuthTab("token"); });
 
-  document.getElementById("form-family-key-login")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const rawKey = document.getElementById("input-login-family-key")?.value?.trim() || "";
-    if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
+  const updateAuthKeyDetectUi = (rawValue) => {
+    const pill = document.getElementById("auth-key-detect-pill");
+    const sel = document.getElementById("login-family-selector");
+    const trimmed = String(rawValue || "").trim();
+    if (!trimmed) {
+      pill?.classList.add("is-hidden");
+      if (pill) pill.textContent = "";
+      return;
+    }
+    const parsed = parseSelfContainedKey(trimmed);
+    if (parsed.selfContained && parsed.familyId) {
+      sel?.classList.add("is-hidden");
+      if (pill) {
+        const shortId = parsed.familyId.slice(0, 8) + "…";
+        pill.textContent = parsed.kind === "owner"
+          ? t("authDetectOwnerPrefix") + shortId + t("authDetectOwnerSuffix")
+          : t("authDetectFamilyPrefix") + shortId + t("authDetectFamilySuffix");
+        pill.classList.remove("is-hidden");
+      }
+    } else if (appState.familyInfo?.requiresFamilyId && trimmed.length >= 12) {
+      sel?.classList.remove("is-hidden");
+      if (pill) {
+        pill.textContent = t("authDetectLegacyHint");
+        pill.classList.remove("is-hidden");
+      }
+    } else {
+      pill?.classList.add("is-hidden");
+    }
+  };
+
+  document.getElementById("input-login-family-key")?.addEventListener("input", (e) => updateAuthKeyDetectUi(e.currentTarget.value));
+  document.getElementById("input-login-owner-key")?.addEventListener("input", (e) => updateAuthKeyDetectUi(e.currentTarget.value));
+  document.getElementById("btn-toggle-legacy-family-id")?.addEventListener("click", () => {
+    const sel = document.getElementById("login-family-selector");
+    sel?.classList.toggle("is-hidden");
+    if (sel && !sel.classList.contains("is-hidden")) {
+      document.getElementById("login-family-id")?.focus();
+    }
+  });
+
+  const loginWithSmartKey = async (rawKey, preferredKind, submitBtnId) => {
+    const trimmed = String(rawKey || "").trim();
+    if (trimmed.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
     if (needsLoginKeys(appState.familyInfo)) { showBanner(t("keysPending"), "warn"); return; }
-    const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
-    if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
-    await runWithDerivingState("btn-submit-family-login", async () => {
-      const keys = await unlockFamilyCredentials(rawKey, familyId);
-      vaultState = { ...vaultState, unlocked: true, familyId, ...keys, ownerUnlocked: false, ownerAuthProofHex: "" };
-      appState.authMode = "family_key";
+    const parsed = parseSelfContainedKey(trimmed);
+    const effectiveKind = parsed.kind === "owner" ? "owner" : parsed.kind === "family" ? "family" : preferredKind;
+    const familyId =
+      parsed.familyId ||
+      appState.familyInfo?.familyId ||
+      document.getElementById("login-family-id")?.value?.trim().toLowerCase() ||
+      document.getElementById("input-family-id")?.value?.trim().toLowerCase() ||
+      "";
+    if (!familyId) {
+      document.getElementById("login-family-selector")?.classList.remove("is-hidden");
+      document.getElementById("login-family-id")?.focus();
+      showBanner(t("msgLegacyKeyNeedFamilyId"), "warn");
+      return;
+    }
+    await runWithDerivingState(submitBtnId, async () => {
+      if (effectiveKind === "owner") {
+        const ownerKeys = await deriveOwnerKeys(trimmed, familyId, 600000);
+        vaultState = {
+          ...vaultState,
+          unlocked: false,
+          familyId,
+          ownerUnlocked: true,
+          ownerAuthProofHex: ownerKeys.ownerAuthProofHex,
+          kOwnerWrap: ownerKeys.kOwnerWrap,
+          rawLoginSecret: parsed.secretForKdf,
+          rawLoginKind: "owner",
+        };
+        appState.authMode = "owner_key";
+      } else {
+        const keys = await unlockFamilyCredentials(trimmed, familyId);
+        vaultState = {
+          ...vaultState,
+          unlocked: true,
+          familyId,
+          ...keys,
+          ownerUnlocked: false,
+          ownerAuthProofHex: "",
+          rawLoginSecret: parsed.secretForKdf,
+          rawLoginKind: "family",
+        };
+        appState.authMode = "family_key";
+      }
+      appState.selectedAdminFamilyId = "";
+      appState.adminFamilies = [];
       appState.isDemo = false;
       appState.keyringExpanded = null;
       await redeemStashedHandoffIfPresent();
       showBanner(t("msgTokenSaved"), "ok");
       await loadLiveDashboard();
     });
+  };
+
+  document.getElementById("form-family-key-login")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawKey = document.getElementById("input-login-family-key")?.value?.trim() || "";
+    await loginWithSmartKey(rawKey, "family", "btn-submit-family-login");
   });
 
   document.getElementById("form-owner-key-login")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const rawKey = document.getElementById("input-login-owner-key")?.value?.trim() || "";
-    if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
-    await fetchFamilyInfoQuiet();
-    if (needsLoginKeys(appState.familyInfo)) { showBanner(t("keysPending"), "warn"); return; }
-    const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
-    if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
-    await runWithDerivingState("btn-submit-owner-login", async () => {
-      const ownerKeys = await deriveOwnerKeys(rawKey, familyId, 600000);
-      vaultState = {
-        ...vaultState,
-        familyId,
-        ownerUnlocked: true,
-        ownerAuthProofHex: ownerKeys.ownerAuthProofHex,
-        kOwnerWrap: ownerKeys.kOwnerWrap,
-      };
-      appState.authMode = "owner_key";
-      appState.isDemo = false;
-      appState.keyringExpanded = null;
-      await redeemStashedHandoffIfPresent();
-      showBanner(t("msgTokenSaved"), "ok");
-      await loadLiveDashboard();
-    });
+    await loginWithSmartKey(rawKey, "owner", "btn-submit-owner-login");
   });
 
   document.getElementById("form-admin-token")?.addEventListener("submit", async (e) => {
@@ -17763,12 +18347,34 @@ function wireEvents() {
       return;
     }
     writeSessionAdminToken(tok);
+    appState.selectedAdminFamilyId = "";
+    appState.adminFamilies = [];
     appState.authMode = "admin_token";
     appState.isDemo = false;
     appState.keyringExpanded = null;
     await redeemStashedHandoffIfPresent();
     showBanner(t("msgTokenSaved"), "ok");
     await loadLiveDashboard();
+  });
+
+  document.getElementById("site-admin-family-select")?.addEventListener("change", (e) => {
+    switchSiteAdminFamily(e.currentTarget.value);
+  });
+
+  document.getElementById("btn-site-admin-rename-family")?.addEventListener("click", () => {
+    openRenameSiteAdminFamilyModal();
+  });
+
+  document.getElementById("btn-site-admin-new-family")?.addEventListener("click", () => {
+    openCreateFamilyModal();
+  });
+
+  document.getElementById("btn-copy-portable-key")?.addEventListener("click", async () => {
+    if (!vaultState.rawLoginSecret || !vaultState.familyId) return;
+    const portable = wrapKeyWithFamilyId(vaultState.rawLoginSecret, vaultState.familyId, vaultState.rawLoginKind || "family");
+    if (await copyTextSafe(portable)) {
+      showBanner(t("msgPortableKeyCopied"), "ok");
+    }
   });
 
   document.getElementById("btn-privacy-blur")?.addEventListener("click", () => {
@@ -17844,7 +18450,7 @@ function wireEvents() {
     const passInput = document.getElementById("input-passkey");
     const famInput = document.getElementById("input-family-id");
     if (famInput && !famInput.value) famInput.value = crypto.randomUUID();
-    if (passInput) { passInput.value = generateFamilyPasskey(); passInput.type = "password"; }
+    if (passInput) { passInput.value = generateFamilyPasskey(famInput?.value || ""); passInput.type = "password"; }
     showBanner(t("msgPasskeyGenerated"), "ok");
   });
 
@@ -17855,8 +18461,9 @@ function wireEvents() {
   document.getElementById("btn-gen-dual-keys")?.addEventListener("click", () => {
     const famOut = document.getElementById("v2-setup-family-key");
     const ownOut = document.getElementById("v2-setup-owner-key");
-    if (famOut) famOut.value = generateFamilyPasskey();
-    if (ownOut) ownOut.value = generateOwnerMasterKey();
+    const fid = appState.summary?.family?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
+    if (famOut) famOut.value = generateFamilyPasskey(fid);
+    if (ownOut) ownOut.value = generateOwnerMasterKey(fid);
   });
 
   document.getElementById("btn-copy-v2-fam")?.addEventListener("click", async () => {
@@ -17984,6 +18591,8 @@ function wireEvents() {
               ownerAuthProofHex: ownDerived.ownerAuthProofHex,
               kOwnerWrap: ownDerived.kOwnerWrap,
               adminEcdhPrivateKey: ecdhPair.privateKey,
+              rawLoginSecret: ownKey,
+              rawLoginKind: "owner",
             };
             appState.authMode = "owner_key";
             writeSessionAdminToken("");
@@ -18097,7 +18706,7 @@ function wireEvents() {
   document.getElementById("form-bootstrap")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const familyId = (document.getElementById("input-family-id")?.value?.trim() || crypto.randomUUID()).toLowerCase();
-    const passkey = document.getElementById("input-passkey")?.value?.trim() || generateFamilyPasskey();
+    const passkey = document.getElementById("input-passkey")?.value?.trim() || generateFamilyPasskey(familyId);
     const adminEmail = document.getElementById("boot-admin-email")?.value?.trim() || "";
     const nickname = document.getElementById("boot-admin-nickname")?.value?.trim() || "Admin";
     const familyName = document.getElementById("boot-family-name")?.value?.trim() || "";

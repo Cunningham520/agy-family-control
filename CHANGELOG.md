@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.9.1] - 2026-12-27
+
+### Added (Single-Hub Multi-Family Hosting, Self-Contained Single-String Keys & Site-Admin Console)
+- **Single-Hub Multi-Family Hosting (`0010_multi_family.sql`)**:
+  - Replaced the unconditional `idx_families_singleton` index with a partial unique index `idx_families_bootstrap_singleton ON families (singleton_key) WHERE singleton_key = 1`, preserving the atomic `P1-13` concurrent `/bootstrap` race guard while allowing unlimited isolated families (`singleton_key IS NULL`) to coexist on a single self-hosted Hub (one domain, one container, one SQLite/D1 database, separate `FamilyHubDO` actor DBs per `family_id`).
+  - Added `idx_family_v2_keys_member_auth` and `idx_family_v2_keys_owner_auth` lookup indexes for fast O(1) multi-family zero-knowledge proof verification.
+  - Added site-operator-only (`DASHBOARD_ADMIN_TOKEN` strictly required; per-family `owner_key` / `family_key` fail-closed `403`) endpoints `GET /api/v1/dashboard/admin/families` and `POST /api/v1/dashboard/admin/families`, plus `X-Agy-Family-Id` family targeting for `admin_token` requests and WebSocket subprotocol handshakes (`f`). Unauthenticated `/api/v1/dashboard/family-info` continues to hide the family directory (`familyId: null, requiresFamilyId: true`) and now exposes `singleOriginMode` so join packages default cleanly to the unified origin.
+- **Self-Contained Single-String Keys & Smart Zero-Friction Web Login**:
+  - Added compact 22-char base64url UUID key codecs (`uuidToCompactB64Url`, `compactB64UrlToUuid`, `parseSelfContainedKey`, `wrapKeyWithFamilyId`) identically across `@agy-family-control/core` (`packages/core/src/crypto-e2ee.ts`) and the Web Dashboard SPA (`packages/cf-hub/src/web-assets.ts`).
+  - Newly provisioned keys embed the family UUID (`agy-fam-v2-<uuidB64>.<entropy>` and `agy-own-v3-<uuidB64>.<entropy>`) while hashing the full string via PBKDF2 so existing `v0.9.0` clients work out of the box without requiring an immediate plugin update. Existing legacy keys (`agy-fam-v1-…` / `agy-own-v2-…`) can also be wrapped into rotation-free portable single-string keys (`agy-fam-s1-…` / `agy-own-s1-…`) directly in the Keyring ("Copy single-string login key").
+  - Upgraded the Web Dashboard login screen to auto-detect both target family and Member vs. Owner role from a single pasted key string (keeping the Family ID input hidden unless a legacy bare key is pasted on a multi-family Hub).
+- **Site-Admin Multi-Family Switcher, Browser-Local Aliases & Merged-Hub Legacy Pepper Compatibility**:
+  - Added the `admin_token`-only **Multi-Family Site Admin** bar at the top of the Web Dashboard with 1-click family switch pills, dropdown selector, browser-only local family labels (`localStorage`, never uploaded), and an inline **+ New Family** creation modal.
+  - Added optional `LEGACY_SERVER_ACCESS_PEPPERS` (comma-separated read-only verification fallback in `access-jwt.ts` and `packages/server-node/src/server.mjs`) so operators consolidating multiple previously separate single-family Hubs into one unified Hub retain uninterrupted dual-key login for all merged families without forced key rotation.
+
+### Compatibility
+- Strictly additive migration `0010_multi_family.sql` (Node 22 / Docker self-hosted servers apply automatically and idempotently on startup; Cloudflare D1 users run `wrangler d1 migrations apply`).
+- 100% wire-compatible with `v0.8.2`–`v0.9.0` clients and existing enrolled Ed25519 devices (including reverse-proxy forwarding of legacy API hostnames to a single unified Hub).
+
+---
+
 ## [0.9.0] - 2026-12-26
 
 ### Same-Version Revision (2026-12-26 — Idle-Resume Boundary & Verified `CANCELED` Billing, `FamilyHubDO` SQLite Indexing — Issues #11 & #12)

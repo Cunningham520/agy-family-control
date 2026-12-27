@@ -22,13 +22,22 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.0</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.1</a>
   </p>
 </div>
 
 ---
 
-### [v0.9.0 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.0) 核心更新
+### [v0.9.1 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.1) 核心更新
+
+- **单站多家庭托管（`0010_multi_family.sql`）**：**一个网站、一个容器、一份数据库即可同时托管多个彼此完全隔离的家庭组**（每家独立的端到端加密密钥与独立 `FamilyHubDO` 实时账本文件）。迁移 `0010` 保留首次初始化并发锁（`WHERE singleton_key = 1`），放开附加家庭并存并补齐 `family_v2_keys` 认证索引；未登录 `/family-info` 仍坚持零目录枚举。
+- **新版自包含单串密钥与智能一步直登**：新生成的双密钥（`agy-fam-v2-<22位编码>.<随机熵>` 与 `agy-own-v3-<22位编码>.<随机熵>`）将家庭标识紧凑编入密钥本身——成员或主号打开统一站点**只需粘贴这一串密钥**，浏览器本地自动识别所属家庭与成员/主号角色直接进入（且 100% 兼容未升级的 `v0.9.0` 旧插件）；存量老密钥也可在密钥箱一键导出免轮换便携单串（`agy-fam-s1-…` / `agy-own-s1-…`）。
+- **站长多家庭切换、本机备注与存量多站合服兼容**：使用部署管理员令牌（`DASHBOARD_ADMIN_TOKEN`）登录后自动展开顶部 **「站长多家庭管理」** 栏（`GET/POST /api/v1/dashboard/admin/families` + `X-Agy-Family-Id`，单家密钥调用严格返回 `403`），支持一键胶囊切家庭、纯本机浏览器备注（零上传）与在线 **「+ 新建家庭组」**；服务端新增可选环境变量 `LEGACY_SERVER_ACCESS_PEPPERS`，方便将此前分站部署的多套家庭无损合并至单一站点且保留存量双密钥零中断。
+- **升级提示**：新增严格追加迁移 `0010_multi_family.sql`（Node 22 / Docker 启动自动幂等应用，Cloudflare D1 执行 `wrangler d1 migrations apply`），与 `v0.8.2`–`v0.9.0` 客户端及旧设备 100% 协议兼容。
+
+---
+
+### 上版核心更新（[v0.9.0](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.0)）
 
 - **空闲恢复首步边界精度修复与已计费 `CANCELED` 步骤纳统（`Q50`，[#11](https://github.com/Cunningham520/agy-family-control/issues/11)，感谢 `@Dvanis` · 2026-12-26 同版本修订）**：在 100% 保留 `Q25–Q27` 零个人账号泄露底线的前提下，通过带 HMAC 封签的 `"hook-trigger"` 触发时刻透传、探测前 `probeStartedAtMs` 捕获、`.db` `tag 1` 与严格 `tag 8` 有界同席位恢复及无桌面/非桌面 fail-closed 钳制，消除超过 10 分钟空闲恢复时因延迟与整秒截断导致的冷缓存首步漏计；同时对具备上游真实计费证据的 `CANCELED`/`CANCELLED` 步骤按独立 `#cxN`/`#cpcxN` 槽位精准计费。
 - **`FamilyHubDO` 嵌入式 SQLite 索引与 O(1) 存在性查询加固（`P21`，[#12](https://github.com/Cunningham520/agy-family-control/issues/12)，感谢 `@Dvanis` · 2026-12-26 同版本修订）**：新增覆盖索引 `idx_ingested_events_window_cover`（同时覆盖高水位汇总与回满重建 `sumWindowCost`，并移除已被取代的 `events_by_pool_reset` 以保护 Cloudflare DO 免费层 `100K rows_written/day` 限额）、90 天清理索引 `idx_ingested_events_ingested_at`、`idx_seen_nonces_expires_at`（叠加先主键判重防 0 写重放与 60s 时钟安全清理节流）、`idx_calibration_samples_bucket_source_time` 及 `scheduleNextAlarmIfNeeded` 等 O(1) `LIMIT 1` 改造，消除全表扫描导致的 Cloudflare DO 免费层 `5M rows_read/day` 耗尽。
@@ -70,7 +79,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 | **普通家庭成员电脑**<br>*（每位成员各自一台或多台）* | **Windows 10 (21H2+) / 11**、**macOS** 或 **Linux**（x64 / arm64 桌面端；Linux Remote-SSH 在宿主提供 LS 认证时可用） | **Antigravity `2.38+`**（完整适配 `2.42.0+` Linux `antigravity-app`、`2.x` 独立 IDE 只读共存及 CLI `agy >= 1.5.28`）+ **Node.js `>= 22.5.0`**（推荐 Node 24 LTS） | 加入同一 Google One AI Pro / Ultra 家庭组的**本人独立 Google 邮箱**（最多 6 席；不支持多人共用同一邮箱）；可 HTTPS (`443`) 访问自托管家庭中枢（支持认证代理） |
 | **原生系统凭据库**<br>*（可选 — 一键切号与加密保险箱）* | Windows / macOS / Linux 桌面图形环境 | 系统内置 **Windows 凭据管理器**、**macOS 钥匙串** 或 **Linux Secret Service**（`secret-tool` / Python3 PyGObject 回退） | 无需额外云账号；无桌面密钥环的无头 Linux / Remote-SSH 自动退回宿主登录指引与 `0600` 本地加密密钥文件 |
 | **管理员操作设备**<br>*（每组 1 位主管理员）* | 任意电脑或手机（Windows / macOS / Linux / iOS / Android） | 现代浏览器（**Chrome / Edge / Safari / Firefox**，支持 WebCrypto） | 仅在浏览器内存中本地解密数据（`家庭共享口令` 与 `主号管理密钥` 永不上传服务器） |
-| **自托管家庭中枢**<br>*（可选 — 每个家庭组任选 **一种**）* | **方案 A：** Cloudflare 免费层*（无需买服务器）*<br>**方案 B：** 任意 VPS / 家用服务器 / NAS / 迷你主机（`1 vCPU`、`512 MB–1 GB 内存`、`~1 GB 硬盘` 即可）<br>**方案 C：** 无需服务器*（纯本地单机模式）* | **方案 A：** Cloudflare 账号 + `wrangler`<br>**方案 B：** Docker / Docker Compose **或** Node.js `>= 22.5.0`（内置 `node:sqlite`，零外部数据库）+ HTTPS 反代（Caddy / Nginx / Cloudflare Tunnel）<br>**方案 C：** 仅安装本机插件 | **每套中枢实例对应 1 个家庭组**（数据库强制单家庭隔离）；默认 HTTPS，[局域网直连 HTTP](./docs/lan-http.md) 仅限隔离测试网 |
+| **自托管家庭中枢**<br>*（可选 — 一套中枢可托管 1 个或多个家庭组）* | **方案 A：** Cloudflare 免费层*（无需买服务器）*<br>**方案 B：** 任意 VPS / 家用服务器 / NAS / 迷你主机（`1 vCPU`、`512 MB–1 GB 内存`、`~1 GB 硬盘` 即可）<br>**方案 C：** 无需服务器*（纯本地单机模式）* | **方案 A：** Cloudflare 账号 + `wrangler`<br>**方案 B：** Docker / Docker Compose **或** Node.js `>= 22.5.0`（内置 `node:sqlite`，零外部数据库）+ HTTPS 反代（Caddy / Nginx / Cloudflare Tunnel）<br>**方案 C：** 仅安装本机插件 | **一套中枢实例即可托管 1 个或多个彼此完全隔离的家庭组**（`v0.9.1+` 自包含单串密钥 + 按家庭独立 DO 状态库）；默认 HTTPS，[局域网直连 HTTP](./docs/lan-http.md) 仅限隔离测试网 |
 
 ### 1.2 三种部署模式怎么选？
 

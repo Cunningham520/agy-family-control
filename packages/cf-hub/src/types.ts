@@ -11,6 +11,8 @@ export interface Env {
   CF_ACCESS_AUD?: string;
   REQUIRE_CLOUDFLARE_ACCESS_EDGE?: string;
   SERVER_ACCESS_PEPPER: string;
+  /** Optional comma-separated legacy peppers from merged single-family hubs (read-only verification fallback). */
+  LEGACY_SERVER_ACCESS_PEPPERS?: string;
   DASHBOARD_ADMIN_TOKEN?: string;
   EPHEMERAL_RL_SECRET?: string;
   WEBHOOK_ENCRYPTION_KEY?: string;

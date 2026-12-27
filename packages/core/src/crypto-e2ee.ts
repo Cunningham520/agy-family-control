@@ -103,11 +103,161 @@ export async function computePayloadHash(payload: unknown): Promise<string> {
 // Layer 1: Family Passkey & Domain-Separated Key Derivation (docs/03 §4.1)
 // ============================================================================
 
-export function generateFamilyPasskey(): string {
+const CANONICAL_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMPACT_UUID_B64URL_RE = /^[A-Za-z0-9_-]{22}$/;
+const SELF_CONTAINED_FAM_V2_RE =
+  /^agy-fam-v2-([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{16,128})$/;
+const SELF_CONTAINED_OWN_V3_RE =
+  /^agy-own-v3-([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{16,128})$/;
+const SELF_CONTAINED_FAM_S1_RE =
+  /^agy-fam-s1-([A-Za-z0-9_-]{22})\.(\S{12,256})$/;
+const SELF_CONTAINED_OWN_S1_RE =
+  /^agy-own-s1-([A-Za-z0-9_-]{22})\.(\S{12,256})$/;
+
+export function uuidToCompactB64Url(familyId: string): string {
+  const clean = String(familyId || "").trim().toLowerCase();
+  if (!CANONICAL_UUID_RE.test(clean)) {
+    throw new Error("Expected canonical UUID for compact key encoding");
+  }
+  const hex = clean.replace(/-/g, "");
+  return bytesToBase64Url(hexToBytes(hex));
+}
+
+export function compactB64UrlToUuid(token: string): string | null {
+  const clean = String(token || "").trim();
+  if (!COMPACT_UUID_B64URL_RE.test(clean)) return null;
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlToBytes(clean);
+  } catch {
+    return null;
+  }
+  if (bytes.byteLength !== 16) return null;
+  const hex = bytesToHex(bytes);
+  const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  // Reject non-canonical trailing base64 bits
+  return uuidToCompactB64Url(uuid) === clean ? uuid : null;
+}
+
+export interface ParsedSelfContainedKey {
+  readonly kind: "family" | "owner" | "unknown";
+  readonly familyId: string | null;
+  readonly secretForKdf: string;
+  readonly selfContained: boolean;
+  readonly wrappedLegacy: boolean;
+}
+
+export function parseSelfContainedKey(rawKey: string): ParsedSelfContainedKey {
+  const trimmed = String(rawKey || "").trim();
+  const famV2 = SELF_CONTAINED_FAM_V2_RE.exec(trimmed);
+  if (famV2) {
+    const familyId = compactB64UrlToUuid(famV2[1]!);
+    if (familyId) {
+      return {
+        kind: "family",
+        familyId,
+        secretForKdf: trimmed,
+        selfContained: true,
+        wrappedLegacy: false,
+      };
+    }
+  }
+  const ownV3 = SELF_CONTAINED_OWN_V3_RE.exec(trimmed);
+  if (ownV3) {
+    const familyId = compactB64UrlToUuid(ownV3[1]!);
+    if (familyId) {
+      return {
+        kind: "owner",
+        familyId,
+        secretForKdf: trimmed,
+        selfContained: true,
+        wrappedLegacy: false,
+      };
+    }
+  }
+  const famS1 = SELF_CONTAINED_FAM_S1_RE.exec(trimmed);
+  if (famS1) {
+    const familyId = compactB64UrlToUuid(famS1[1]!);
+    if (familyId) {
+      return {
+        kind: "family",
+        familyId,
+        secretForKdf: famS1[2]!,
+        selfContained: true,
+        wrappedLegacy: true,
+      };
+    }
+  }
+  const ownS1 = SELF_CONTAINED_OWN_S1_RE.exec(trimmed);
+  if (ownS1) {
+    const familyId = compactB64UrlToUuid(ownS1[1]!);
+    if (familyId) {
+      return {
+        kind: "owner",
+        familyId,
+        secretForKdf: ownS1[2]!,
+        selfContained: true,
+        wrappedLegacy: true,
+      };
+    }
+  }
+  if (trimmed.startsWith("agy-own-")) {
+    return {
+      kind: "owner",
+      familyId: null,
+      secretForKdf: trimmed,
+      selfContained: false,
+      wrappedLegacy: false,
+    };
+  }
+  if (trimmed.startsWith("agy-fam-")) {
+    return {
+      kind: "family",
+      familyId: null,
+      secretForKdf: trimmed,
+      selfContained: false,
+      wrappedLegacy: false,
+    };
+  }
+  return {
+    kind: "unknown",
+    familyId: null,
+    secretForKdf: trimmed,
+    selfContained: false,
+    wrappedLegacy: false,
+  };
+}
+
+export function wrapKeyWithFamilyId(
+  rawKey: string,
+  familyId: string,
+  kindHint?: "family" | "owner",
+): string {
+  const trimmed = String(rawKey || "").trim();
+  const normalizedFamilyId = String(familyId || "").trim().toLowerCase();
+  const compact = uuidToCompactB64Url(normalizedFamilyId);
+  const parsed = parseSelfContainedKey(trimmed);
+  if (parsed.selfContained) {
+    if (parsed.familyId !== normalizedFamilyId) {
+      throw new Error("Self-contained key belongs to a different familyId");
+    }
+    return trimmed;
+  }
+  const kind =
+    kindHint ?? (parsed.kind === "owner" ? "owner" : "family");
+  return `${kind === "owner" ? "agy-own-s1-" : "agy-fam-s1-"}${compact}.${trimmed}`;
+}
+
+export function generateFamilyPasskey(familyId?: string): string {
   const entropy = new Uint8Array(32);
   webcrypto.getRandomValues(entropy);
   const encoded = bytesToBase64Url(entropy);
   zeroizeBytes(entropy);
+  const cleanId = typeof familyId === "string" ? familyId.trim().toLowerCase() : "";
+  if (cleanId && CANONICAL_UUID_RE.test(cleanId)) {
+    return `agy-fam-v2-${uuidToCompactB64Url(cleanId)}.${encoded}`;
+  }
   return `agy-fam-v1-${encoded}`;
 }
 
@@ -242,11 +392,15 @@ export async function deriveFamilyKeys(
   familyId: string,
   iterations: number = PBKDF2_ITERATIONS,
 ): Promise<DerivedFamilyKeys> {
-  const trimmedPasskey = passkey.trim();
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  const parsed = parseSelfContainedKey(passkey);
+  if (parsed.selfContained && parsed.familyId && parsed.familyId !== normalizedFamilyId) {
+    throw new Error("Self-contained family key does not match target familyId");
+  }
+  const trimmedPasskey = parsed.secretForKdf;
   if (trimmedPasskey.length < 12) {
     throw new Error("Family Passkey must be at least 12 characters");
   }
-  const normalizedFamilyId = familyId.trim().toLowerCase();
   const salt = await computeFamilyKdfSalt(normalizedFamilyId);
   const passkeyBytes = textEncoder.encode(trimmedPasskey);
 
@@ -947,11 +1101,15 @@ export async function verifyCanonicalRequest(params: {
 // can decrypt per-account model usage; neither Cloudflare nor regular members can!
 // ============================================================================
 
-export function generateOwnerMasterKey(): string {
+export function generateOwnerMasterKey(familyId?: string): string {
   const entropy = new Uint8Array(32);
   webcrypto.getRandomValues(entropy);
   const encoded = bytesToBase64Url(entropy);
   zeroizeBytes(entropy);
+  const cleanId = typeof familyId === "string" ? familyId.trim().toLowerCase() : "";
+  if (cleanId && CANONICAL_UUID_RE.test(cleanId)) {
+    return `agy-own-v3-${uuidToCompactB64Url(cleanId)}.${encoded}`;
+  }
   return `agy-own-v2-${encoded}`;
 }
 
@@ -966,11 +1124,15 @@ export async function deriveOwnerKeys(
   familyId: string,
   iterations: number = PBKDF2_ITERATIONS,
 ): Promise<DerivedOwnerKeys> {
-  const trimmed = ownerMasterKey.trim();
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  const parsed = parseSelfContainedKey(ownerMasterKey);
+  if (parsed.selfContained && parsed.familyId && parsed.familyId !== normalizedFamilyId) {
+    throw new Error("Self-contained owner key does not match target familyId");
+  }
+  const trimmed = parsed.secretForKdf;
   if (trimmed.length < 12) {
     throw new Error("Owner Master Key must be at least 12 characters");
   }
-  const normalizedFamilyId = familyId.trim().toLowerCase();
   const salt = await sha256Bytes(`agy-fc-owner-salt-v2:${normalizedFamilyId}`);
   const keyBytes = textEncoder.encode(trimmed);
 

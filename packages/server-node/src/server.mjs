@@ -38,6 +38,9 @@ export async function startNodeServer({
   migrationsDir = DEFAULT_MIGRATIONS_DIR,
   dashboardAdminToken = String(process.env.DASHBOARD_ADMIN_TOKEN || "").trim(),
   serverAccessPepper = String(process.env.SERVER_ACCESS_PEPPER || "").trim(),
+  legacyServerAccessPeppers = String(
+    process.env.LEGACY_SERVER_ACCESS_PEPPERS || "",
+  ).trim(),
   ephemeralRlSecret = String(process.env.EPHEMERAL_RL_SECRET || "").trim(),
   webhookEncryptionKey = String(process.env.WEBHOOK_ENCRYPTION_KEY || "").trim(),
   publicHost = String(process.env.PUBLIC_HOST || "").trim(),
@@ -136,6 +139,9 @@ export async function startNodeServer({
     DASHBOARD_HOST: resolvedDashboardHost,
     AGENT_API_HOST: resolvedAgentApiHost,
     SERVER_ACCESS_PEPPER: effectivePepper,
+    ...(legacyServerAccessPeppers
+      ? { LEGACY_SERVER_ACCESS_PEPPERS: legacyServerAccessPeppers }
+      : {}),
     EPHEMERAL_RL_SECRET: effectiveRlSecret,
     DASHBOARD_ADMIN_TOKEN: effectiveAdminToken,
     ...(cfAccessTeamDomain

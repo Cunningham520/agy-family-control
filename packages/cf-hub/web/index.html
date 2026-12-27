@@ -221,15 +221,17 @@
             <button id="tab-auth-token" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthToken">部署管理员令牌</button>
           </div>
 
+          <div id="auth-key-detect-pill" class="alert-strip alert-strip--info is-hidden" role="status"></div>
           <label id="login-family-selector" class="field is-hidden">
             <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
             <input id="login-family-id" class="input input--mono" autocomplete="off" maxlength="36" />
           </label>
+          <button id="btn-toggle-legacy-family-id" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnToggleLegacyFamilyId">旧版密钥？填写家庭组 ID</button>
           <form id="form-family-key-login" class="auth-form" autocomplete="off">
             <label class="field">
               <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥</span>
               <div class="input-action-row">
-                <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
+                <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v2-… / agy-own-v3-…（支持单串自动识别）" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-family-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -240,7 +242,7 @@
             <label class="field">
               <span class="field__label" data-i18n="ownerKeyLoginLabel">主号管理员密钥</span>
               <div class="input-action-row">
-                <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
+                <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v3-… / agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-owner-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -264,6 +266,24 @@
           </div>
           <div class="win-guide-strip">
             <span class="meta-note" data-i18n="winClientGuide">插件安装：Windows 运行 install-from-release.ps1（或 install.ps1），macOS / Linux 运行 scripts/install.sh。</span>
+          </div>
+        </section>
+
+        <!-- Site-Admin Multi-Family Switcher & Creator Bar (admin_token only) -->
+        <section id="site-admin-families-bar" class="panel is-hidden" aria-labelledby="site-admin-families-title">
+          <div class="panel__body stack-list">
+            <div class="banner__body--row">
+              <div class="btn-row">
+                <strong id="site-admin-families-title" data-i18n="siteAdminFamiliesTitle">站长多家庭管理</strong>
+                <span id="site-admin-families-count" class="pill pill--accent mono">0</span>
+              </div>
+              <div class="btn-row">
+                <select id="site-admin-family-select" class="input input--sm mono" aria-label="选择家庭组" data-i18n-aria-label="siteAdminSelectFamilyAria"></select>
+                <button id="btn-site-admin-rename-family" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSiteAdminRenameFamily">本地备注</button>
+                <button id="btn-site-admin-new-family" type="button" class="btn btn--primary btn--sm" data-i18n="btnSiteAdminNewFamily">+ 新建家庭组</button>
+              </div>
+            </div>
+            <div id="site-admin-family-pills" class="btn-row"></div>
           </div>
         </section>
 
@@ -1586,6 +1606,7 @@
                   </select>
                 </label>
                 <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnGenPasskey">随机生成新口令</button>
+                <button id="btn-copy-portable-key" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnCopyPortableKey">复制单串登录密钥</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
                 <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
@@ -1687,7 +1708,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.9.0 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.9.1 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
