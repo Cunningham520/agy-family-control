@@ -2587,4 +2587,220 @@ describe("packages/cf-hub v0.8.2 Experience, Reliability & Live-Bug Regression S
       "Agent roster windows=1 must include untouched 100%-full 3p-weekly window",
     );
   });
+
+  it("Bug #1: achieves solo_verified on gemini-weekly while 2nd device is idle >30m, stops >6h sleeping peer from deferring personal lock, and drops prior-window dormant spares after rollover", async () => {
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-00000000b001";
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    await h.dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: h.adminHdr,
+      body: { accountBlindId: bob, role: "member", accessPolicy: "authorized" },
+    });
+    const devA = await h.enrollDevice({
+      deviceId: "11111111-1111-4111-8111-00000000b001",
+      boundAccountBlindId: alice,
+    });
+    const devB = await h.enrollDevice({
+      deviceId: "22222222-2222-4222-8222-00000000b002",
+      boundAccountBlindId: bob,
+    });
+
+    const weekReset1 = h.getNowMs() + 6 * 86_400_000;
+
+    // 1. Alice pulses cleanly (`scanCompleted: true`) then her laptop goes to sleep
+    const pAliceInit = await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 950_000, resetAtMs: weekReset1 }],
+        },
+        eventsBatch: [],
+      },
+    });
+    assert.equal(pAliceInit.status, 200);
+
+    // 2. Advance 45m (>30m idle threshold, <=6h deferral threshold):
+    //    Bob sends 4 clean solo calibration samples on gemini-weekly -> Hub MUST learn solo_verified!
+    h.advanceMs(45 * 60_000);
+    for (let i = 0; i < 4; i++) {
+      h.advanceMs(5 * 60_000);
+      const remPpm = 940_000 - i * 10_000;
+      const pCal = await devB.signedFetch({
+        method: "POST",
+        path: "/api/v1/sync/pulse",
+        body: {
+          schemaVersion: 2,
+          familyId,
+          activeAccountBlindId: bob,
+          knownPolicyRevision: 1,
+          syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+          quotaSample: {
+            sampledAtMinuteMs: h.getNowMs(),
+            buckets: [{ bucketId: "gemini-weekly", remainingPpm: remPpm, resetAtMs: weekReset1 }],
+          },
+          calibrationSamples: [
+            {
+              bucketId: "gemini-weekly",
+              windowResetAtMs: weekReset1,
+              deltaRemainingPpm: 10_000, // 1%
+              deltaCostMicroUsd: 10_000_000, // $10 -> implies $1,000 full pool
+              sampledAtMinuteMs: h.getNowMs(),
+            },
+          ],
+          eventsBatch: [],
+        },
+      });
+      assert.equal(pCal.status, 200);
+    }
+
+    // Verify gemini-weekly achieved `solo_verified` even while Alice's laptop is still asleep (pending_peer_sync)!
+    const pCheckCal = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 900_000, resetAtMs: weekReset1 }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pCheckCalJson = (await pCheckCal.json()) as {
+      poolVerification?: Array<{
+        bucketId: string;
+        state: string;
+        calibrationMode?: string;
+        expectedDeviceCount: number;
+      }>;
+    };
+    const gemPv = pCheckCalJson.poolVerification?.find((x) => x.bucketId === "gemini-weekly");
+    assert.equal(gemPv?.state, "pending_peer_sync");
+    assert.equal(gemPv?.expectedDeviceCount, 2);
+    assert.equal(
+      gemPv?.calibrationMode,
+      "solo_verified",
+      "Active device must achieve solo_verified on gemini-weekly while 2nd device is idle >30m",
+    );
+
+    // 3. While Alice's lag is <=6h (currently ~65m), Bob exceeding his 50% cap gets deferredPersonalLock = true
+    const pBobWithin6h = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 350_000, resetAtMs: weekReset1 }],
+        },
+        eventsBatch: [
+          {
+            eventId: "e".repeat(64),
+            accountBlindId: bob,
+            bucketId: "gemini-weekly",
+            occurredMinuteMs: h.getNowMs(),
+            windowResetAtMs: weekReset1,
+            totalTokens: 500_000,
+            costMicroUsd: 600_000_000, // $600 / $1,000 = 60% (>50% default 2-member cap)
+            pricingStatus: "priced",
+            payloadHash: "f".repeat(64),
+          },
+        ],
+      },
+    });
+    const pBobWithin6hJson = (await pBobWithin6h.json()) as {
+      myBucketBudgets: Array<{ bucketId: string; deferredPersonalLock?: boolean; verificationState?: string }>;
+      lockedBuckets?: string[];
+    };
+    const gemWithin6h = pBobWithin6hJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")!;
+    assert.equal(gemWithin6h.verificationState, "pending_peer_sync");
+    assert.equal(gemWithin6h.deferredPersonalLock, true, "<=6h lag must still defer personal lock");
+    assert.ok(!(pBobWithin6hJson.lockedBuckets ?? []).includes("gemini-weekly"));
+
+    // 4. Advance 6 hours (Alice's cleanly-synced laptop is now asleep >6h):
+    //    deferredPersonalLock MUST become false and Bob's personal lock MUST enforce!
+    h.advanceMs(6 * 3_600_000);
+    const pBobAfter6h = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 350_000, resetAtMs: weekReset1 }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pBobAfter6hJson = (await pBobAfter6h.json()) as {
+      myBucketBudgets: Array<{ bucketId: string; deferredPersonalLock?: boolean; verificationState?: string }>;
+      lockedBuckets?: string[];
+    };
+    const gemAfter6h = pBobAfter6hJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")!;
+    assert.equal(gemAfter6h.verificationState, "pending_peer_sync");
+    assert.equal(
+      gemAfter6h.deferredPersonalLock,
+      false,
+      ">6h cleanly-synced sleeping peer must NOT grant personal lock bypass",
+    );
+    assert.ok((pBobAfter6hJson.lockedBuckets ?? []).includes("gemini-weekly"));
+
+    // 5. Window rollover (advance past weekReset1 into a brand-new weekly window):
+    //    Alice had `!scanIncomplete`, zero activity in the new window, and zero spend in the new window ->
+    //    her dormant prior-window laptop must NOT be counted in `expectedDeviceCount`!
+    h.advanceMs(6 * 86_400_000);
+    const weekReset2 = h.getNowMs() + 7 * 86_400_000;
+    const pNewWindow = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 950_000, resetAtMs: weekReset2 }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pNewWindowJson = (await pNewWindow.json()) as {
+      poolVerification?: Array<{
+        bucketId: string;
+        state: string;
+        expectedDeviceCount: number;
+        coveredDeviceCount: number;
+      }>;
+    };
+    const pvNewWin = pNewWindowJson.poolVerification?.find((x) => x.bucketId === "gemini-weekly");
+    assert.equal(pvNewWin?.expectedDeviceCount, 1, "Dormant prior-window spare must be excluded after rollover");
+    assert.equal(pvNewWin?.coveredDeviceCount, 1);
+    assert.equal(pvNewWin?.state, "verified");
+  });
 });

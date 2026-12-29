@@ -382,6 +382,148 @@ if ($PurgeCredentials) {
     }
 }
 
+function Remove-T3IsolatedSlotLinks {
+    param(
+        [Parameter(Mandatory = $true)][string]$PluginRootDir,
+        [Parameter()][switch]$DryRunMode
+    )
+    $normRoot = [System.IO.Path]::GetFullPath($PluginRootDir).TrimEnd('\', '/')
+    $homeDir = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $env:HOME }
+    if ([string]::IsNullOrWhiteSpace($homeDir)) { return }
+
+    $t3Home = ''
+    $states = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME)) {
+        $rawT3 = $env:T3CODE_HOME.Trim()
+        if ($rawT3 -eq '~') {
+            $rawT3 = $homeDir
+        } elseif ($rawT3.StartsWith('~/') -or $rawT3.StartsWith('~\')) {
+            $rawT3 = Join-Path -Path $homeDir -ChildPath $rawT3.Substring(2)
+        }
+        if (-not [System.IO.Path]::IsPathRooted($rawT3)) {
+            return
+        }
+        $t3Home = [System.IO.Path]::GetFullPath($rawT3)
+        $states = @('userdata')
+    } else {
+        $t3Home = Join-Path -Path $homeDir -ChildPath '.t3'
+        $states = @('userdata', 'dev')
+    }
+
+    $removedCount = 0
+    foreach ($state in $states) {
+        $providersDir = Join-Path -Path (Join-Path -Path (Join-Path -Path $t3Home -ChildPath $state) -ChildPath 'providers') -ChildPath 'antigravity'
+        if (-not (Test-Path -LiteralPath $providersDir -PathType Container)) { continue }
+        $provItem = Get-Item -LiteralPath $providersDir -Force
+        if (($provItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+        foreach ($slot in @(Get-ChildItem -LiteralPath $providersDir -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($slot.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($slot.Name -notmatch '^[a-fA-F0-9]{64}$') { continue }
+            $linkPath = Join-Path -Path (Join-Path -Path (Join-Path -Path $slot.FullName -ChildPath 'config') -ChildPath 'plugins') -ChildPath 'agy-family-control'
+            if (-not (Test-Path -LiteralPath $linkPath)) { continue }
+            try {
+                $item = Get-Item -LiteralPath $linkPath -Force
+                if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    continue
+                }
+                $rawTarget = ''
+                if ($null -ne $item.Target) {
+                    $rawTarget = if ($item.Target -is [System.Array]) { [string]$item.Target[0] } else { [string]$item.Target }
+                }
+                if ([string]::IsNullOrWhiteSpace($rawTarget)) { continue }
+                $cleanTarget = $rawTarget -replace '^\\\?\?\\', ''
+                $normTarget = [System.IO.Path]::GetFullPath($cleanTarget).TrimEnd('\', '/')
+                $targetLeaf = [System.IO.Path]::GetFileName($normTarget)
+                if (($normTarget -ine $normRoot) -and ($targetLeaf -ine 'agy-family-control')) {
+                    continue
+                }
+                if ($DryRunMode) {
+                    Write-Host "[DryRun] Would remove T3 Code plugin junction: $linkPath"
+                } else {
+                    [System.IO.Directory]::Delete($linkPath, $false)
+                    $removedCount++
+                }
+            } catch {
+                # Best-effort only
+            }
+        }
+    }
+    if ($removedCount -gt 0) {
+        Write-Host "[Uninstall] Removed $removedCount T3 Code isolated provider slot junction(s)."
+    }
+}
+
+function Remove-CliCommandShims {
+    param(
+        [Parameter(Mandatory = $true)][string]$PluginRootDir,
+        [Parameter()][switch]$DryRunMode
+    )
+    $normRoot = [System.IO.Path]::GetFullPath($PluginRootDir).TrimEnd('\', '/')
+    $expectedCliEntry = Join-Path -Path $normRoot -ChildPath 'dist\cli\agy-family-control.mjs'
+    $escapedExpectedCli = $expectedCliEntry.Replace('%', '%%')
+    $homeDir = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $env:HOME }
+    if ([string]::IsNullOrWhiteSpace($homeDir)) { return }
+    $localAppDataBase = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $env:LOCALAPPDATA
+    } else {
+        Join-Path -Path $homeDir -ChildPath 'AppData\Local'
+    }
+
+    $candidateDirs = [System.Collections.Generic.List[string]]::new()
+    $candidateDirs.Add((Join-Path -Path $localAppDataBase -ChildPath 'agy\bin'))
+    $candidateDirs.Add((Join-Path -Path $homeDir -ChildPath '.local\bin'))
+    if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        $candidateDirs.Add((Join-Path -Path $env:APPDATA -ChildPath 'npm'))
+    }
+
+    $seenDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $removedCount = 0
+    foreach ($cand in $candidateDirs) {
+        if ([string]::IsNullOrWhiteSpace($cand) -or -not (Test-Path -LiteralPath $cand -PathType Container)) {
+            continue
+        }
+        try {
+            $dirItem = Get-Item -LiteralPath $cand -Force
+            if (($dirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                continue
+            }
+            $fullDir = [System.IO.Path]::GetFullPath($cand).TrimEnd('\', '/')
+            if (-not $seenDirs.Add($fullDir)) { continue }
+            foreach ($shimName in @('agy-fc.cmd', 'agy-family-control.cmd')) {
+                $shimPath = Join-Path -Path $fullDir -ChildPath $shimName
+                if (-not (Test-Path -LiteralPath $shimPath)) { continue }
+                $item = Get-Item -LiteralPath $shimPath -Force
+                if ($item.PSIsContainer -or (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                    continue
+                }
+                $content = [System.IO.File]::ReadAllText($shimPath, [System.Text.Encoding]::UTF8)
+                if ($content.IndexOf('REM agy-family-control-cli-shim', [System.StringComparison]::Ordinal) -lt 0) {
+                    continue
+                }
+                $refsTarget = ($content.IndexOf($expectedCliEntry, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                    ($content.IndexOf($escapedExpectedCli, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+                if (-not $refsTarget) {
+                    continue
+                }
+                if ($DryRunMode) {
+                    Write-Host "[DryRun] Would remove CLI shim: $shimPath"
+                } else {
+                    Invoke-FsWithRetry -OperationName "remove CLI shim '$shimPath'" -Action {
+                        [System.IO.File]::SetAttributes($shimPath, [System.IO.FileAttributes]::Normal)
+                        [System.IO.File]::Delete($shimPath)
+                    }
+                    $removedCount++
+                }
+            }
+        } catch {
+            # Best-effort only
+        }
+    }
+    if ($removedCount -gt 0) {
+        Write-Host "[Uninstall] Removed $removedCount Windows CLI shim(s) (agy-fc / agy-family-control)."
+    }
+}
+
 # 0. Check for running plugin Sidecar / MCP processes that may hold locks on sidecars\monitor
 $lockingProcs = @(Find-LockingPluginProcesses -PluginRootPath $resolvedTarget -StateDirs $dataDirsToInspect.ToArray() | Where-Object { $null -ne $_ })
 if ($lockingProcs.Count -gt 0) {
@@ -392,7 +534,15 @@ if ($lockingProcs.Count -gt 0) {
     Write-Host "                 请先在 Antigravity 的 Plugins Manager 中禁用插件，或完全退出 Antigravity 后再重新运行卸载脚本。" -ForegroundColor Yellow
 }
 
-# 1. Remove installed plugin runtime directory
+# 1. Remove T3 Code isolated slot links (only junctions targeting agy-family-control), CLI shims & installed plugin runtime directory
+$normTarget = $resolvedTarget.TrimEnd('\', '/')
+$defaultLivePlugin = $defaultLiveTarget.TrimEnd('\', '/')
+if (($normTarget -ieq $defaultLivePlugin) -or (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME))) {
+    Remove-T3IsolatedSlotLinks -PluginRootDir $resolvedTarget -DryRunMode:$DryRun
+}
+if ($normTarget -ieq $defaultLivePlugin) {
+    Remove-CliCommandShims -PluginRootDir $normTarget -DryRunMode:$DryRun
+}
 if (Test-Path -LiteralPath $resolvedTarget) {
     if ($DryRun) {
         Write-Host "[DryRun] Would remove plugin directory / 将移除插件目录: $resolvedTarget"

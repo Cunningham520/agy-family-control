@@ -30,11 +30,13 @@ import {
   getUserStatusAndBlindIdentity,
   hasAliveDesktopHubFileSync,
   hasExplicitCliOrAcpEnvHints,
+  isRealDirNoSymlinkSync,
   prepareAddLocalAccount,
   readAppStorageAccountInfoSync,
   reconcileFiveHourQuotaWithUserStatus,
   removeLocalAccountProfile,
   readLocalAccountProfiles,
+  resolveT3CodeHomeFast,
   retrieveUserQuotaSummary,
   runDetachedSync,
   runRelaunchWorkerJob,
@@ -43,6 +45,7 @@ import {
   saveLocalSessionTelemetry,
   setLocalAccountAlias,
   switchLocalAccount,
+  syncIsolatedHostPluginLinks,
   syncLocalAccountVaultAndPowertoolsInterop,
   upsertLocalAccountProfile,
   verifyPluginIntegrity,
@@ -82,6 +85,104 @@ import {
 const WORKER_MAX_LIFETIME_MS = 25_000;
 const LS_RPC_TIMEOUT_MS = 2000;
 export const SYNC_DETACHED_LOCK_STALE_MS = 60_000;
+export const T3_SLOT_LINKS_HEAL_STAMP_FILENAME = ".t3-slot-links.stamp";
+export const T3_SLOT_LINKS_HEAL_MIN_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Mtime-throttled auto-heal for T3 Code `<64-hex>` isolated host plugin links.
+ * Skips when T3 Code is absent or within `minIntervalMs` unless a T3 providers directory
+ * was modified more recently than the last heal stamp (instant pickup of newly created slots).
+ */
+export function maybeHealIsolatedHostPluginLinks(params: {
+  readonly pluginDataDir: string;
+  readonly pluginRootDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly userHomeDir?: string;
+  readonly nowMs?: number;
+  readonly minIntervalMs?: number;
+}): { readonly ran: boolean; readonly linkedCount: number; readonly scannedSlots: number } {
+  const pluginRootDir = params.pluginRootDir?.trim();
+  if (!pluginRootDir || !isRealDirNoSymlinkSync(pluginRootDir)) {
+    return { ran: false, linkedCount: 0, scannedSlots: 0 };
+  }
+  const env = params.env ?? process.env;
+  const platform = params.platform ?? process.platform;
+  const home = params.userHomeDir ?? resolveWorkerUserHomeDir(env);
+  const t3 = resolveT3CodeHomeFast(env, home);
+  if (!t3) {
+    return { ran: false, linkedCount: 0, scannedSlots: 0 };
+  }
+
+  let latestProvidersMtimeMs: number | null = null;
+  for (const state of t3.states) {
+    const providersDir = path.join(t3.t3Home, state, "providers", "antigravity");
+    if (!isRealDirNoSymlinkSync(providersDir)) continue;
+    try {
+      const mt = Math.trunc(fs.statSync(providersDir).mtimeMs);
+      if (latestProvidersMtimeMs === null || mt > latestProvidersMtimeMs) {
+        latestProvidersMtimeMs = mt;
+      }
+    } catch {
+      // Ignore transient stat error
+    }
+  }
+  if (latestProvidersMtimeMs === null) {
+    return { ran: false, linkedCount: 0, scannedSlots: 0 };
+  }
+
+  const nowMs = params.nowMs ?? Date.now();
+  const minIntervalMs = params.minIntervalMs ?? T3_SLOT_LINKS_HEAL_MIN_INTERVAL_MS;
+  const stampPath = path.join(params.pluginDataDir, T3_SLOT_LINKS_HEAL_STAMP_FILENAME);
+  let lastCheckedMs: number | null = null;
+  try {
+    const st = fs.lstatSync(stampPath, { throwIfNoEntry: false });
+    if (st && st.isFile() && !st.isSymbolicLink()) {
+      const raw = readBoundedUtf8FileSync(stampPath, 1024, defaultFastStateRetryDelays());
+      const parsed = raw ? (JSON.parse(raw) as { checkedAtMs?: unknown } | null) : null;
+      lastCheckedMs =
+        typeof parsed?.checkedAtMs === "number" && Number.isFinite(parsed.checkedAtMs)
+          ? Math.trunc(parsed.checkedAtMs)
+          : Math.trunc(st.mtimeMs);
+    }
+  } catch {
+    lastCheckedMs = null;
+  }
+
+  if (
+    lastCheckedMs !== null &&
+    nowMs - lastCheckedMs >= 0 &&
+    nowMs - lastCheckedMs < minIntervalMs &&
+    latestProvidersMtimeMs <= lastCheckedMs
+  ) {
+    return { ran: false, linkedCount: 0, scannedSlots: 0 };
+  }
+
+  const res = syncIsolatedHostPluginLinks({
+    pluginRootDir,
+    env,
+    platform,
+    userHomeDir: home,
+  });
+  try {
+    fs.mkdirSync(params.pluginDataDir, { recursive: true });
+    atomicWriteFileSync(
+      stampPath,
+      JSON.stringify({
+        checkedAtMs: nowMs,
+        scannedSlots: res.scannedSlots,
+        linkedCount: res.linked.length,
+      }),
+    );
+  } catch {
+    // Best-effort stamp update
+  }
+  return {
+    ran: true,
+    linkedCount: res.linked.length,
+    scannedSlots: res.scannedSlots,
+  };
+}
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -951,6 +1052,18 @@ export async function executeDetachedSyncWorker(
     }
 
     // Mode 3: Full delta sync + explicit `leaseAction` (default `{ op: "none" }`, `B-09`)
+    try {
+      maybeHealIsolatedHostPluginLinks({
+        pluginDataDir,
+        pluginRootDir,
+        env,
+        userHomeDir,
+        nowMs,
+      });
+    } catch {
+      // Non-fatal auto-heal
+    }
+
     const leaseAction = buildRuntimeLeaseAction({
       leaseOp,
       workload: options.workload,

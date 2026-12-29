@@ -16,6 +16,155 @@ import {
 
 export const JOIN_PACKAGE_PREFIX = "agy-join://v1/";
 
+const ENROLLMENT_PASTE_URI_RE = /agy-join:\/\/v1\/[A-Za-z0-9_-]+/;
+const PASSKEY_LABEL_PREFIX_RE =
+  /^(?:family\s*passkey|passkey|password|家庭口令|口令)\s*[:：=]\s*/i;
+const DEVICE_LABEL_LINE_RE =
+  /^(?:device\s*(?:label|name)|label|设备(?:名称|备注|名)?)\s*[:：=]\s*(.+)$/i;
+const MIN_PASTE_PASSKEY_LENGTH = 12;
+const MAX_PASTE_PASSKEY_LENGTH = 256;
+const MAX_PASTE_DEVICE_LABEL_LENGTH = 64;
+
+export interface ParsedEnrollmentPasteInput {
+  readonly joinPackage: string;
+  readonly familyPasskey: string | null;
+  readonly deviceLabel: string | null;
+}
+
+function unwrapMatchingQuotes(val: string): string {
+  const trimmed = val.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith("`") && trimmed.endsWith("`")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function extractPasteDeviceLabel(rawLine: string): string | null {
+  const trimmed = rawLine.trim();
+  if (!trimmed || ENROLLMENT_PASTE_URI_RE.test(trimmed)) return null;
+  const match = DEVICE_LABEL_LINE_RE.exec(trimmed);
+  if (!match || !match[1]) return null;
+  const cleaned = unwrapMatchingQuotes(match[1]).slice(0, MAX_PASTE_DEVICE_LABEL_LENGTH).trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function normalizePastePasskeyCandidate(rawCandidate: string): string | null {
+  let candidate = rawCandidate.trim();
+  if (!candidate) return null;
+  // Ignore lines that are just another join URI or a labeled device name
+  if (ENROLLMENT_PASTE_URI_RE.test(candidate)) return null;
+  if (DEVICE_LABEL_LINE_RE.test(candidate)) return null;
+  // Strip optional common label prefixes (e.g. "Family Passkey: ..." or "家庭口令：...")
+  const stripped = candidate.replace(PASSKEY_LABEL_PREFIX_RE, "").trim();
+  if (stripped.length >= MIN_PASTE_PASSKEY_LENGTH) {
+    candidate = stripped;
+  }
+  // Unwrap matching quotes or backticks if present
+  if (candidate.length >= MIN_PASTE_PASSKEY_LENGTH + 2) {
+    candidate = unwrapMatchingQuotes(candidate);
+  }
+  if (
+    candidate.length < MIN_PASTE_PASSKEY_LENGTH ||
+    candidate.length > MAX_PASTE_PASSKEY_LENGTH
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+/**
+ * Formats a clipboard-ready 1-step pairing bundle while keeping `agy-join://v1/...`
+ * strictly secret-free:
+ *   Line 1: `agy-join://v1/<b64>`
+ *   Line 2 (optional): `<familyPasskey>`
+ *   Line 3 (optional): `label: <deviceLabel>`
+ */
+export function formatEnrollmentPasteBundle(
+  joinUri: string,
+  familyPasskey?: string | null,
+  deviceLabel?: string | null,
+): string {
+  const lines: string[] = [];
+  const uri = String(joinUri ?? "").trim();
+  if (uri) lines.push(uri);
+  const pk = String(familyPasskey ?? "").trim();
+  if (pk) lines.push(pk);
+  const cleanLabel = String(deviceLabel ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, MAX_PASTE_DEVICE_LABEL_LENGTH);
+  if (cleanLabel) lines.push(`label: ${cleanLabel}`);
+  return lines.join("\n");
+}
+
+/**
+ * Parses a single clipboard paste block containing an `agy-join://v1/<b64>` join URI,
+ * an optional out-of-band Family Passkey (`>= 12` chars) on a second line or separated
+ * by whitespace on the same line, and an optional labeled device name (`label: <name>`).
+ *
+ * Strictly NEVER alters `encodeJoinPackage` / `decodeJoinPackage` — the URI itself
+ * never embeds the passkey.
+ */
+export function parseEnrollmentPasteInput(raw: string): ParsedEnrollmentPasteInput {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { joinPackage: "", familyPasskey: null, deviceLabel: null };
+  }
+  const normalized = raw.replace(/\r\n?/g, "\n");
+  const uriMatch = ENROLLMENT_PASTE_URI_RE.exec(normalized);
+  if (!uriMatch) {
+    return { joinPackage: "", familyPasskey: null, deviceLabel: null };
+  }
+  const joinPackage = uriMatch[0];
+  const lines = normalized.split("\n");
+  const uriLineIdx = lines.findIndex((line) => line.includes(joinPackage));
+
+  // Extract optional labeled device name first so 12+ char labels are never mistaken for passkeys
+  let deviceLabel: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (i === uriLineIdx) continue;
+    const lbl = extractPasteDeviceLabel(lines[i]!);
+    if (lbl) {
+      deviceLabel = lbl;
+      break;
+    }
+  }
+
+  // 1. Check whitespace-separated trailing token on the same line after joinPackage
+  if (uriLineIdx >= 0) {
+    const uriLine = lines[uriLineIdx]!;
+    const afterUri = uriLine.slice(uriLine.indexOf(joinPackage) + joinPackage.length);
+    if (/^\s+\S/.test(afterUri)) {
+      const sameLinePasskey = normalizePastePasskeyCandidate(afterUri);
+      if (sameLinePasskey) {
+        return { joinPackage, familyPasskey: sameLinePasskey, deviceLabel };
+      }
+    }
+  }
+
+  // 2. Check subsequent non-empty lines first (canonical 2/3-line clipboard bundle)
+  for (let i = uriLineIdx + 1; i < lines.length; i++) {
+    const cand = normalizePastePasskeyCandidate(lines[i]!);
+    if (cand) {
+      return { joinPackage, familyPasskey: cand, deviceLabel };
+    }
+  }
+
+  // 3. Fallback: check preceding non-empty lines (if user pasted passkey above URI)
+  for (let i = 0; i < uriLineIdx; i++) {
+    const cand = normalizePastePasskeyCandidate(lines[i]!);
+    if (cand) {
+      return { joinPackage, familyPasskey: cand, deviceLabel };
+    }
+  }
+
+  return { joinPackage, familyPasskey: null, deviceLabel };
+}
+
 const JoinPackagePayloadSchema = z
   .object({
     v: z.literal(1),

@@ -44,6 +44,7 @@ export const TRACKED_INTEGRITY_FILES = [
   "dist/hooks/sync-detached.mjs",
   "dist/mcp-app/server.mjs",
   "dist/mcp-app/app.html",
+  "dist/cli/agy-family-control.mjs",
   "sidecars/monitor/main.mjs",
   "sidecars/monitor/composer-hud-bridge.mjs",
   "sidecars/monitor/composer-hud-client.js",

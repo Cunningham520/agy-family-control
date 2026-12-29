@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -109,10 +109,12 @@ function stageValidPluginFixture(baseDir) {
   // Stage minimal valid built dist/ runtime artifacts + integrity manifest for installer & strict CLI checks
   mkdirSync(join(baseDir, 'dist', 'hooks'), { recursive: true });
   mkdirSync(join(baseDir, 'dist', 'mcp-app'), { recursive: true });
+  mkdirSync(join(baseDir, 'dist', 'cli'), { recursive: true });
   writeFileSync(join(baseDir, 'dist', 'hooks', 'hook-runner.mjs'), 'process.stdout.write("{}\\n");\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'hooks', 'sync-detached.mjs'), 'process.exit(0);\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'mcp-app', 'server.mjs'), 'export const serverReady = true;\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'mcp-app', 'app.html'), '<!doctype html><html><body>MCP App</body></html>\n', 'utf8');
+  writeFileSync(join(baseDir, 'dist', 'cli', 'agy-family-control.mjs'), '#!/usr/bin/env node\nprocess.exit(0);\n', 'utf8');
   writeFileSync(
     join(baseDir, 'integrity-manifest.json'),
     JSON.stringify(
@@ -443,7 +445,8 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   assert.equal(manifest.version, '0.9.1');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
-  assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
+  assert.equal(entries.length, 14, `Expected 14 tracked integrity files, got ${entries.length}`);
+  assert.equal(typeof manifest.files['dist/cli/agy-family-control.mjs'], 'string', 'dist/cli/agy-family-control.mjs must be tracked in integrity-manifest.json');
   for (const [relPath, expectedHash] of entries) {
     const absPath = join(REPO_ROOT, relPath);
     assert.equal(existsSync(absPath), true, `Tracked integrity file missing: ${relPath}`);
@@ -2789,6 +2792,161 @@ test('uninstall.ps1 and scripts/install.sh --uninstall --purge-data isolate cust
     assert.equal(existsSync(join(decoyState, 'keep.txt')), true, 'Decoy ~/.local/state MUST remain untouched');
     assert.equal(existsSync(join(decoyMacState, 'keep.txt')), true, 'Decoy macOS Application Support state MUST remain untouched');
     assert.equal(existsSync(join(decoyLegacy, 'keep.txt')), true, 'Decoy ~/.gemini legacy plugin_data MUST remain untouched');
+  }
+});
+
+test('scripts/install.sh links T3 Code <64-hex> slots on install and --uninstall removes only agy-family-control symlinks', (t) => {
+  const bashBin = IS_WIN ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash';
+  if (IS_WIN && !existsSync(bashBin)) return t.skip('Git Bash unavailable');
+  const rootTmp = makeTempDir('agy-fc-sh-t3-');
+  t.after(() => rmSync(rootTmp, { recursive: true, force: true }));
+
+  const sourceDir = join(rootTmp, 'src-bundle');
+  stageValidPluginFixture(sourceDir);
+
+  const fakeHome = join(rootTmp, 'home');
+  const targetDir = join(fakeHome, '.gemini', 'config', 'plugins', 'agy-family-control');
+  const dataDir = join(fakeHome, '.local', 'state', 'agy-family-control');
+  const t3Home = join(rootTmp, 'custom-t3');
+  const providersDir = join(t3Home, 'userdata', 'providers', 'antigravity');
+  const slotLink = join(providersDir, 'a'.repeat(64));
+  const slotRealDir = join(providersDir, 'b'.repeat(64));
+  const slotOtherLink = join(providersDir, 'c'.repeat(64));
+  const unrelatedTarget = join(rootTmp, 'unrelated-plugin');
+
+  mkdirSync(slotLink, { recursive: true });
+  mkdirSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control'), { recursive: true });
+  writeFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'keep', 'utf8');
+  mkdirSync(join(slotOtherLink, 'config', 'plugins'), { recursive: true });
+  mkdirSync(unrelatedTarget, { recursive: true });
+
+  const toPosix = (p) => (IS_WIN ? p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`) : p);
+  const env = {
+    ...process.env,
+    HOME: toPosix(fakeHome),
+    XDG_STATE_HOME: toPosix(join(fakeHome, '.local', 'state')),
+    T3CODE_HOME: toPosix(t3Home),
+  };
+
+  if (!IS_WIN) {
+    const otherLinkPath = join(slotOtherLink, 'config', 'plugins', 'agy-family-control');
+    symlinkSync(unrelatedTarget, otherLinkPath, 'dir');
+
+    const installRes = spawnSync(
+      bashBin,
+      ['--noprofile', '--norc', toPosix(INSTALL_SH), '--source', toPosix(sourceDir), '--target', toPosix(targetDir), '--data-dir', toPosix(dataDir), '--force'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(installRes.status, 0, `install.sh failed:\n${installRes.stdout}\n${installRes.stderr}`);
+    assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control', 'plugin.json')), true, 'T3 slot must be linked on install');
+    assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must not be overwritten');
+    assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must not be overwritten');
+
+    const uninstallRes = spawnSync(
+      bashBin,
+      ['--noprofile', '--norc', toPosix(INSTALL_SH), '--uninstall', '--target', toPosix(targetDir), '--data-dir', toPosix(dataDir)],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(uninstallRes.status, 0, `install.sh --uninstall failed:\n${uninstallRes.stdout}\n${uninstallRes.stderr}`);
+    assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control')), false, 'T3 slot symlink must be removed on uninstall');
+    assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must be preserved on uninstall');
+    assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must be preserved on uninstall');
+  }
+});
+
+test('Bug #3 cross-OS CLI PATH shim parity: install.sh manages both agy-fc & agy-family-control symlinks and install.ps1/uninstall.ps1 implement safe .cmd shims', (t) => {
+  // 1. Static contract checks for Windows install.ps1 & uninstall.ps1 CLI shims (runs on all platforms)
+  const installPsSrc = readFileSync(INSTALL_PS1, 'utf8');
+  const uninstallPsSrc = readFileSync(UNINSTALL_PS1, 'utf8');
+  assert.ok(installPsSrc.includes('function Sync-CliCommandShims'), 'install.ps1 must define Sync-CliCommandShims');
+  assert.ok(installPsSrc.includes('REM agy-family-control-cli-shim'), 'install.ps1 must embed shim marker');
+  assert.ok(installPsSrc.includes("'agy-fc.cmd'") && installPsSrc.includes("'agy-family-control.cmd'"), 'install.ps1 must emit both agy-fc.cmd and agy-family-control.cmd');
+  assert.ok(installPsSrc.includes("'agy\\bin'") && installPsSrc.includes("'.local\\bin'") && installPsSrc.includes("'npm'"), 'install.ps1 must inspect all 3 candidate shim dirs');
+  assert.equal(/HKCU:|Set-ItemProperty.*Environment|SetEnvironmentVariable/i.test(installPsSrc), false, 'install.ps1 must NEVER modify Windows Registry or HKCU\\Environment');
+
+  assert.ok(uninstallPsSrc.includes('function Remove-CliCommandShims'), 'uninstall.ps1 must define Remove-CliCommandShims');
+  assert.ok(uninstallPsSrc.includes('REM agy-family-control-cli-shim'), 'uninstall.ps1 must verify shim marker before deleting');
+  assert.ok(uninstallPsSrc.includes("'agy-fc.cmd'") && uninstallPsSrc.includes("'agy-family-control.cmd'"), 'uninstall.ps1 must inspect both agy-fc.cmd and agy-family-control.cmd');
+  assert.equal(/HKCU:|Set-ItemProperty.*Environment|SetEnvironmentVariable/i.test(uninstallPsSrc), false, 'uninstall.ps1 must NEVER modify Windows Registry or HKCU\\Environment');
+
+  // 2. Live isolated-HOME test for scripts/install.sh on POSIX (creates & removes BOTH agy-fc and agy-family-control symlinks)
+  if (!IS_WIN) {
+    const rootTmp = makeTempDir('agy-fc-cli-shims-');
+    t.after(() => rmSync(rootTmp, { recursive: true, force: true }));
+
+    const sourceDir = join(rootTmp, 'src-bundle');
+    stageValidPluginFixture(sourceDir);
+
+    const fakeHome = join(rootTmp, 'home');
+    const defaultTarget = join(fakeHome, '.gemini', 'config', 'plugins', 'agy-family-control');
+    const expectedCliEntry = join(defaultTarget, 'dist', 'cli', 'agy-family-control.mjs');
+    const binDir = join(fakeHome, '.local', 'bin');
+    const fcLink = join(binDir, 'agy-fc');
+    const fullLink = join(binDir, 'agy-family-control');
+
+    const env = {
+      ...process.env,
+      HOME: fakeHome,
+      XDG_STATE_HOME: join(fakeHome, '.local', 'state'),
+    };
+
+    // Install with default target (CUSTOM_TARGET_DIR == 0) -> creates BOTH symlinks
+    const installRes = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', INSTALL_SH, '--source', sourceDir, '--force'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(installRes.status, 0, `install.sh failed:\n${installRes.stdout}\n${installRes.stderr}`);
+    assert.equal(lstatSync(fcLink).isSymbolicLink(), true, 'agy-fc symlink must be created');
+    assert.equal(lstatSync(fullLink).isSymbolicLink(), true, 'agy-family-control symlink must be created');
+    assert.equal(readlinkSync(fcLink), expectedCliEntry, 'agy-fc symlink must point to bundled CLI');
+    assert.equal(readlinkSync(fullLink), expectedCliEntry, 'agy-family-control symlink must point to bundled CLI');
+
+    // Uninstall --dry-run preserves both symlinks and prints DryRun notices
+    const dryRes = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', INSTALL_SH, '--uninstall', '--dry-run'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(dryRes.status, 0, dryRes.stderr);
+    assert.equal(lstatSync(fcLink).isSymbolicLink(), true, '--dry-run must preserve agy-fc');
+    assert.equal(lstatSync(fullLink).isSymbolicLink(), true, '--dry-run must preserve agy-family-control');
+
+    // Real uninstall removes BOTH symlinks
+    const uninstallRes = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', INSTALL_SH, '--uninstall'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(uninstallRes.status, 0, `install.sh --uninstall failed:\n${uninstallRes.stdout}\n${uninstallRes.stderr}`);
+    assert.equal(existsSync(fcLink), false, 'agy-fc symlink must be removed on uninstall');
+    assert.equal(existsSync(fullLink), false, 'agy-family-control symlink must be removed on uninstall');
+
+    // Safety: never clobber an unrelated regular file at ~/.local/bin/agy-fc or unrelated symlink at ~/.local/bin/agy-family-control
+    const foreignTarget = join(rootTmp, 'foreign-cli');
+    writeFileSync(foreignTarget, '#!/bin/sh\necho foreign\n', 'utf8');
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(fcLink, '#!/bin/sh\necho custom-user-file\n', 'utf8');
+    symlinkSync(foreignTarget, fullLink);
+
+    const installSafeRes = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', INSTALL_SH, '--source', sourceDir, '--force'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(installSafeRes.status, 0, installSafeRes.stderr);
+    assert.equal(lstatSync(fcLink).isSymbolicLink(), false, 'Regular file at agy-fc must not be clobbered');
+    assert.equal(readFileSync(fcLink, 'utf8').includes('custom-user-file'), true);
+    assert.equal(readlinkSync(fullLink), foreignTarget, 'Unrelated symlink at agy-family-control must not be clobbered');
+
+    const uninstallSafeRes = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', INSTALL_SH, '--uninstall'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(uninstallSafeRes.status, 0, uninstallSafeRes.stderr);
+    assert.equal(existsSync(fcLink), true, 'Unrelated regular file at agy-fc must survive uninstall');
+    assert.equal(readlinkSync(fullLink), foreignTarget, 'Unrelated symlink at agy-family-control must survive uninstall');
   }
 });
 

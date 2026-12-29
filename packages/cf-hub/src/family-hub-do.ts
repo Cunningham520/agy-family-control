@@ -1415,7 +1415,9 @@ export class FamilyHubDO implements DurableObject {
     summaries: PoolVerificationSummary[];
     byBucket: Map<string, PoolVerificationSummary>;
     unverifiedAccountsByBucket: Map<string, Set<string>>;
+    recentUnverifiedAccountsByBucket: Map<string, Set<string>>;
   } {
+    const PEER_SYNC_LOCK_DEFERRAL_MAX_IDLE_MS = 6 * 3_600_000; // 6h
     const sql = this.ctx.storage.sql;
     const devActRows = sql
       .exec<{
@@ -1433,6 +1435,17 @@ export class FamilyHubDO implements DurableObject {
          FROM member_device_activity_live`,
       )
       .toArray();
+
+    const deviceLastSpendByPoolGroup = new Map<string, number>();
+    for (const r of sql
+      .exec<{ pool_group: string; device_id: string; last_spend_at_ms: number }>(
+        `SELECT pool_group, device_id, MAX(last_spend_at_ms) AS last_spend_at_ms
+         FROM pool_device_spend_clock
+         GROUP BY pool_group, device_id`,
+      )
+      .toArray()) {
+      deviceLastSpendByPoolGroup.set(`${r.pool_group}|${r.device_id}`, r.last_spend_at_ms);
+    }
 
     const doDevById = new Map<
       string,
@@ -1511,6 +1524,7 @@ export class FamilyHubDO implements DurableObject {
     const summaries: PoolVerificationSummary[] = [];
     const byBucket = new Map<string, PoolVerificationSummary>();
     const unverifiedAccountsByBucket = new Map<string, Set<string>>();
+    const recentUnverifiedAccountsByBucket = new Map<string, Set<string>>();
 
     for (const [bucketId, bRows] of Array.from(rowsByBucket.entries()).sort((a, b) =>
       a[0].localeCompare(b[0]),
@@ -1584,7 +1598,9 @@ export class FamilyHubDO implements DurableObject {
       let coveredDeviceCount = 0;
       let minCoveredThroughAtMs: number | null = null;
       const unverifiedAccounts = new Set<string>();
+      const recentUnverifiedAccounts = new Set<string>();
       const activeHorizonMs = Math.max(0, windowStartMs - windowDurationMs);
+      const group = poolGroup(bucketId);
 
       for (const dev of mergedDevices.values()) {
         if (dev.retired) continue;
@@ -1595,6 +1611,20 @@ export class FamilyHubDO implements DurableObject {
         // Skip devices that have never pulsed AND have no recorded coverage (e.g. freshly paired idle spare)
         const devLastActivity = Math.max(dev.lastPulseAtMs, dev.usageThroughAtMs);
         if (devLastActivity <= 0 || devLastActivity < activeHorizonMs) {
+          continue;
+        }
+        // Skip cleanly-synced dormant prior-window spares that have zero activity and zero recorded
+        // spend in the current quota window after rollover.
+        const devLastPoolSpendMs =
+          deviceLastSpendByPoolGroup.get(`${group}|${dev.deviceId}`) ?? 0;
+        const hasCurrentWindowSpend =
+          windowStartMs > 0 && devLastPoolSpendMs >= windowStartMs;
+        if (
+          windowStartMs > 0 &&
+          !dev.scanIncomplete &&
+          devLastActivity < windowStartMs &&
+          !hasCurrentWindowSpend
+        ) {
           continue;
         }
         expectedDeviceCount += 1;
@@ -1622,8 +1652,16 @@ export class FamilyHubDO implements DurableObject {
               ? effectiveThrough
               : Math.min(minCoveredThroughAtMs, effectiveThrough);
         } else {
+          const refSampleMs = officialSampleAtMs ?? nowMs;
+          const isRecentOrIncomplete =
+            dev.scanIncomplete ||
+            (devLastActivity > 0 &&
+              refSampleMs - devLastActivity <= PEER_SYNC_LOCK_DEFERRAL_MAX_IDLE_MS);
           for (const id of matchedParticipants) {
             unverifiedAccounts.add(id);
+            if (isRecentOrIncomplete) {
+              recentUnverifiedAccounts.add(id);
+            }
           }
         }
       }
@@ -1663,9 +1701,15 @@ export class FamilyHubDO implements DurableObject {
       summaries.push(summary);
       byBucket.set(bucketId, summary);
       unverifiedAccountsByBucket.set(bucketId, unverifiedAccounts);
+      recentUnverifiedAccountsByBucket.set(bucketId, recentUnverifiedAccounts);
     }
 
-    return { summaries, byBucket, unverifiedAccountsByBucket };
+    return {
+      summaries,
+      byBucket,
+      unverifiedAccountsByBucket,
+      recentUnverifiedAccountsByBucket,
+    };
   }
 
   private getStoredUnattributedBaselinePpm(
@@ -5418,6 +5462,7 @@ export class FamilyHubDO implements DurableObject {
         prevLockSinceByBucket,
         poolVerifByBucket: poolVerif.byBucket,
         unverifiedAccountsByBucket: poolVerif.unverifiedAccountsByBucket,
+        recentUnverifiedAccountsByBucket: poolVerif.recentUnverifiedAccountsByBucket,
       },
     );
     const peerActiveLeases = this.listPeerLeasesForDevice(
@@ -6711,6 +6756,7 @@ export class FamilyHubDO implements DurableObject {
       prevLockSinceByBucket: ReadonlyMap<string, number>;
       poolVerifByBucket?: ReadonlyMap<string, PoolVerificationSummary>;
       unverifiedAccountsByBucket?: ReadonlyMap<string, ReadonlySet<string>>;
+      recentUnverifiedAccountsByBucket?: ReadonlyMap<string, ReadonlySet<string>>;
     },
   ): MyBucketBudgetView[] {
     const sql = this.ctx.storage.sql;
@@ -6946,14 +6992,17 @@ export class FamilyHubDO implements DurableObject {
       );
 
       // Section 4: Unverified-peer deferred provisional personal lock!
-      // Trigger ONLY when another peer in THIS pool has pending sync coverage, AND
-      // NEVER relax: (a) already-confirmed personal lock, (b) official pool <= 1% / 0%,
+      // Trigger ONLY when another peer in THIS pool has recent (<=6h) pending sync coverage
+      // or an incomplete scan (`scanIncomplete === true`), AND NEVER relax:
+      // (a) already-confirmed personal lock, (b) official pool <= 1% / 0%,
       // (c) 0%-excluded seats, (d) restricted access!
-      const unverifiedSet = pulse?.unverifiedAccountsByBucket?.get(bucketId);
+      const recentUnverifiedSet =
+        pulse?.recentUnverifiedAccountsByBucket?.get(bucketId) ??
+        pulse?.unverifiedAccountsByBucket?.get(bucketId);
       const hasUnverifiedOtherPeer = Boolean(
         pv?.state === "pending_peer_sync" &&
-          unverifiedSet &&
-          Array.from(unverifiedSet).some((id) => id !== accountBlindId),
+          recentUnverifiedSet &&
+          Array.from(recentUnverifiedSet).some((id) => id !== accountBlindId),
       );
       const prevLockSince = pulse?.prevLockSinceByBucket.get(bucketId);
       const windowDurationMs = bucketId.endsWith("-5h")
@@ -8494,6 +8543,7 @@ export class FamilyHubDO implements DurableObject {
             prevLockSinceByBucket: new Map(),
             poolVerifByBucket: poolVerif.byBucket,
             unverifiedAccountsByBucket: poolVerif.unverifiedAccountsByBucket,
+            recentUnverifiedAccountsByBucket: poolVerif.recentUnverifiedAccountsByBucket,
           })) {
             budgets.set(`${id}|${budget.bucketId}`, budget);
           }

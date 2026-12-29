@@ -16,6 +16,7 @@ import {
   readAppStorageAccountInfoFastSync,
   resolveAntigravityAppStoragePathFast,
   resolveCliAndAcpSurfaceDirsFast,
+  resolveT3CodeHomeFast,
   type AppStorageAccountInfo,
   type AppStorageSurface,
   type IdeStateRowReader,
@@ -139,6 +140,622 @@ export function resolveLocalCliDaemonCandidatesSync(
 
 export function hasLocalCliDaemonFileSync(opts?: LsClientOptions): boolean {
   return resolveLocalCliDaemonCandidatesSync(opts).length > 0;
+}
+
+export const CLI_DAEMON_AUTOSTART_LOCK_FILENAME = ".cli-daemon-autostart.lock";
+export const CLI_DAEMON_AUTOSTART_COOLDOWN_MS = 60_000;
+export const CLI_DAEMON_AUTOSTART_POLL_TIMEOUT_MS = 2_500;
+export const CLI_DAEMON_AUTOSTART_POLL_STEP_MS = 150;
+
+const SHARED_CLI_OAUTH_TOKEN_FILENAMES = [
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token",
+] as const;
+
+const T3_SLOT_SEED_OAUTH_TOKEN_FILENAMES = [
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token-unified-session",
+  "antigravity-oauth-token",
+] as const;
+
+const T3_SLOT_HEX_RE = /^[a-f0-9]{64}$/i;
+const T3_SLOT_PATH_PREFIX_RE =
+  /^(.*(?:^|[\\/])providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i;
+const MAX_OAUTH_TOKEN_SEED_BYTES = 1024 * 1024; // 1 MiB safety cap
+
+export interface AutostartTargetGeminiHome {
+  readonly kind: "shared" | "t3_slot";
+  readonly geminiHome: string;
+  readonly selectionReason: "explicit_t3_env" | "shared_cli_token" | "single_t3_slot";
+}
+
+export interface T3SlotOauthStatus {
+  readonly hasSharedCliToken: boolean;
+  readonly t3SlotDirsWithToken: readonly string[];
+  readonly t3SlotTokenCount: number;
+  readonly explicitT3SlotDir: string | null;
+  readonly autostartTarget: AutostartTargetGeminiHome | null;
+  readonly ambiguousT3Slots: boolean;
+}
+
+function hasRegularOauthTokenInDirSync(
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!isRealDirNoSymlinkSync(dirPath)) return false;
+  for (const name of SHARED_CLI_OAUTH_TOKEN_FILENAMES) {
+    try {
+      const st = fs.lstatSync(path.join(dirPath, name), { throwIfNoEntry: false });
+      if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+      if (platform !== "win32" && process.getuid && st.uid !== process.getuid()) {
+        continue;
+      }
+      return true;
+    } catch {
+      // Ignore unreadable entry
+    }
+  }
+  return false;
+}
+
+function isVerifiedT3SlotWithAcpOauthTokenSync(
+  slotDir: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!slotDir || !path.isAbsolute(slotDir)) return false;
+  const resolvedSlot = path.resolve(slotDir);
+  if (!T3_SLOT_HEX_RE.test(path.basename(resolvedSlot))) return false;
+  const antigravityDir = path.dirname(resolvedSlot);
+  const providersDir = path.dirname(antigravityDir);
+  if (
+    path.basename(antigravityDir).toLowerCase() !== "antigravity" ||
+    path.basename(providersDir).toLowerCase() !== "providers"
+  ) {
+    return false;
+  }
+  if (
+    !isRealDirNoSymlinkSync(providersDir) ||
+    !isRealDirNoSymlinkSync(antigravityDir) ||
+    !isRealDirNoSymlinkSync(resolvedSlot)
+  ) {
+    return false;
+  }
+  return hasRegularOauthTokenInDirSync(
+    path.join(resolvedSlot, "antigravity-acp"),
+    platform,
+  );
+}
+
+function extractExplicitT3SlotDirWithTokenSync(opts?: LsClientOptions): string | null {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveLsHomeDir(opts);
+  const candidates = [
+    env.GEMINI_HOME,
+    env.AGY_FC_ORIGINAL_PLUGIN_DATA,
+    env.PLUGIN_DATA,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const expanded = trimmed.replace(/^~(?=$|[\\/])/, () => home);
+    const match = T3_SLOT_PATH_PREFIX_RE.exec(expanded);
+    if (!match?.[1]) continue;
+    const slotDir = path.resolve(match[1]);
+    if (isVerifiedT3SlotWithAcpOauthTokenSync(slotDir, platform)) {
+      return slotDir;
+    }
+  }
+  return null;
+}
+
+function listT3SlotDirsWithOauthTokenSync(opts?: LsClientOptions): string[] {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveLsHomeDir(opts);
+  const t3 = resolveT3CodeHomeFast(env, home);
+  if (!t3) return [];
+  const slots: string[] = [];
+  const seen = new Set<string>();
+  for (const state of t3.states) {
+    const providersDir = path.join(t3.t3Home, state, "providers", "antigravity");
+    if (!isRealDirNoSymlinkSync(providersDir)) continue;
+    try {
+      for (const entry of fs.readdirSync(providersDir, { withFileTypes: true })) {
+        if (
+          !entry.isDirectory() ||
+          entry.isSymbolicLink() ||
+          !T3_SLOT_HEX_RE.test(entry.name)
+        ) {
+          continue;
+        }
+        const slotDir = path.resolve(path.join(providersDir, entry.name));
+        if (!isRealDirNoSymlinkSync(slotDir)) continue;
+        const acpDir = path.join(slotDir, "antigravity-acp");
+        if (!hasRegularOauthTokenInDirSync(acpDir, platform)) continue;
+        const key = platform === "win32" ? slotDir.toLowerCase() : slotDir;
+        if (!seen.has(key)) {
+          seen.add(key);
+          slots.push(slotDir);
+        }
+      }
+    } catch {
+      // Ignore unreadable T3 providers dir
+    }
+  }
+  return slots;
+}
+
+/**
+ * Returns `true` iff the shared `~/.gemini/antigravity-cli` directory exists as a real
+ * non-symlink directory and contains a regular non-symlink CLI OAuth token file.
+ */
+export function hasSharedCliOauthTokenSync(opts?: LsClientOptions): boolean {
+  const platform = opts?.platform ?? process.platform;
+  const home = resolveLsHomeDir(opts);
+  const sharedCliDir = path.join(home, ".gemini", "antigravity-cli");
+  return hasRegularOauthTokenInDirSync(sharedCliDir, platform);
+}
+
+/**
+ * Returns `true` iff any isolated T3 Code `<64-hex>/antigravity-acp` slot contains a regular
+ * non-symlink OAuth token file.
+ */
+export function hasAnyT3SlotOauthTokenSync(opts?: LsClientOptions): boolean {
+  return listT3SlotDirsWithOauthTokenSync(opts).length > 0;
+}
+
+/**
+ * Inspects shared CLI and T3 Code `<64-hex>` OAuth token availability and resolves the
+ * deterministic autostart `GEMINI_HOME` target (used by both `tryAutostartCliDaemon` and `doctor`):
+ *   (i)  Explicit `GEMINI_HOME` / `AGY_FC_ORIGINAL_PLUGIN_DATA` / `PLUGIN_DATA` inside a real
+ *        non-symlink T3 `<64-hex>` slot with a regular ACP OAuth token -> that `<slotDir>`.
+ *   (ii) Else if shared `~/.gemini/antigravity-cli` has a regular OAuth token -> `~/.gemini`.
+ *   (iii) Else if uniquely 1 T3 `<64-hex>` slot has a regular ACP OAuth token -> that `<slotDir>`.
+ *   (iv) Otherwise (0 or >=2 ambiguous T3 slots with no shared token/explicit hint) -> `null` (fail-closed).
+ */
+export function inspectCliAutostartOauthStatusSync(
+  opts?: LsClientOptions,
+): T3SlotOauthStatus {
+  const home = resolveLsHomeDir(opts);
+  const hasSharedCliToken = hasSharedCliOauthTokenSync(opts);
+  const explicitT3SlotDir = extractExplicitT3SlotDirWithTokenSync(opts);
+  const t3SlotDirsWithToken = listT3SlotDirsWithOauthTokenSync(opts);
+
+  let autostartTarget: AutostartTargetGeminiHome | null = null;
+  if (explicitT3SlotDir) {
+    autostartTarget = {
+      kind: "t3_slot",
+      geminiHome: explicitT3SlotDir,
+      selectionReason: "explicit_t3_env",
+    };
+  } else if (hasSharedCliToken) {
+    autostartTarget = {
+      kind: "shared",
+      geminiHome: path.resolve(path.join(home, ".gemini")),
+      selectionReason: "shared_cli_token",
+    };
+  } else if (t3SlotDirsWithToken.length === 1) {
+    autostartTarget = {
+      kind: "t3_slot",
+      geminiHome: t3SlotDirsWithToken[0]!,
+      selectionReason: "single_t3_slot",
+    };
+  }
+
+  return {
+    hasSharedCliToken,
+    t3SlotDirsWithToken,
+    t3SlotTokenCount: t3SlotDirsWithToken.length,
+    explicitT3SlotDir,
+    autostartTarget,
+    ambiguousT3Slots:
+      !explicitT3SlotDir && !hasSharedCliToken && t3SlotDirsWithToken.length >= 2,
+  };
+}
+
+/**
+ * Resolves the target `GEMINI_HOME` for lazy `agy server start` autostart, or `null` when
+ * no unambiguous OAuth token source exists (fail-closed on 0 tokens or >=2 ambiguous T3 slots).
+ */
+export function resolveAutostartTargetGeminiHomeSync(
+  opts?: LsClientOptions,
+): AutostartTargetGeminiHome | null {
+  return inspectCliAutostartOauthStatusSync(opts).autostartTarget;
+}
+
+function readRegularTokenBytesNoSymlinkSync(
+  filePath: string,
+  platform: NodeJS.Platform,
+): { readonly bytes: Buffer; readonly atime: Date; readonly mtime: Date; readonly mtimeMs: number } | null {
+  if (platform !== "win32") {
+    let fd: number | undefined;
+    try {
+      const flags =
+        fs.constants.O_RDONLY |
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0);
+      fd = fs.openSync(filePath, flags);
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1 || st.size > MAX_OAUTH_TOKEN_SEED_BYTES) {
+        return null;
+      }
+      if (process.getuid && st.uid !== process.getuid()) {
+        return null;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const buf = Buffer.allocUnsafe(16384);
+      while (true) {
+        let n: number;
+        try {
+          n = fs.readSync(fd, buf, 0, buf.length, null);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === "EINTR") continue;
+          throw err;
+        }
+        if (n === 0) break;
+        total += n;
+        if (total > MAX_OAUTH_TOKEN_SEED_BYTES) return null;
+        chunks.push(Buffer.from(buf.subarray(0, n)));
+      }
+      return {
+        bytes: Buffer.concat(chunks, total),
+        atime: st.atime,
+        mtime: st.mtime,
+        mtimeMs: st.mtimeMs,
+      };
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
+  try {
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.isSymbolicLink() || st.size > MAX_OAUTH_TOKEN_SEED_BYTES) {
+      return null;
+    }
+    const bytes = fs.readFileSync(filePath);
+    if (bytes.length > MAX_OAUTH_TOKEN_SEED_BYTES) return null;
+    return {
+      bytes,
+      atime: st.atime,
+      mtime: st.mtime,
+      mtimeMs: st.mtimeMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Safely seeds regular non-symlink OAuth token files from `<slotDir>/antigravity-acp/` into
+ * `<slotDir>/antigravity-cli/` strictly inside the verified T3 `<64-hex>` slot (never writing
+ * to global `~/.gemini/antigravity-cli`). Rejects symlinks/junctions on directories and files,
+ * enforces `0o700` dir / `0o600` file permissions, and writes atomically only when missing or newer.
+ */
+export function seedT3SlotCliOauthTokensSync(
+  slotDir: string,
+  platform: NodeJS.Platform = process.platform,
+): { readonly ok: boolean; readonly seeded: number; readonly skippedSymlink: boolean } {
+  const resolvedSlot = path.resolve(slotDir);
+  if (!isVerifiedT3SlotWithAcpOauthTokenSync(resolvedSlot, platform)) {
+    return { ok: false, seeded: 0, skippedSymlink: false };
+  }
+
+  const acpDir = path.join(resolvedSlot, "antigravity-acp");
+  const cliDir = path.join(resolvedSlot, "antigravity-cli");
+  const existingCliStat = fs.lstatSync(cliDir, { throwIfNoEntry: false });
+  if (existingCliStat) {
+    if (!existingCliStat.isDirectory() || existingCliStat.isSymbolicLink()) {
+      return { ok: false, seeded: 0, skippedSymlink: true };
+    }
+  } else {
+    try {
+      fs.mkdirSync(cliDir, { mode: 0o700 });
+    } catch {
+      return { ok: false, seeded: 0, skippedSymlink: false };
+    }
+  }
+  if (platform !== "win32") {
+    try {
+      fs.chmodSync(cliDir, 0o700);
+    } catch {
+      // Best-effort permission tightening
+    }
+  }
+
+  // Containment check: confirm resolved `cliDir` is strictly a direct child of `slotDir`
+  try {
+    const realSlot = fs.realpathSync(resolvedSlot);
+    const realCli = fs.realpathSync(cliDir);
+    const normParent =
+      platform === "win32"
+        ? path.dirname(realCli).toLowerCase()
+        : path.dirname(realCli);
+    const normSlot = platform === "win32" ? realSlot.toLowerCase() : realSlot;
+    if (normParent !== normSlot) {
+      return { ok: false, seeded: 0, skippedSymlink: true };
+    }
+  } catch {
+    return { ok: false, seeded: 0, skippedSymlink: false };
+  }
+
+  let seeded = 0;
+  let skippedSymlink = false;
+  for (const fileName of T3_SLOT_SEED_OAUTH_TOKEN_FILENAMES) {
+    const srcPath = path.join(acpDir, fileName);
+    const dstPath = path.join(cliDir, fileName);
+    const srcStat = fs.lstatSync(srcPath, { throwIfNoEntry: false });
+    if (!srcStat) continue;
+    if (!srcStat.isFile() || srcStat.isSymbolicLink()) {
+      skippedSymlink = true;
+      continue;
+    }
+
+    const dstStat = fs.lstatSync(dstPath, { throwIfNoEntry: false });
+    if (dstStat) {
+      if (!dstStat.isFile() || dstStat.isSymbolicLink()) {
+        skippedSymlink = true;
+        continue;
+      }
+      if (dstStat.mtimeMs >= srcStat.mtimeMs) {
+        continue;
+      }
+    }
+
+    const srcData = readRegularTokenBytesNoSymlinkSync(srcPath, platform);
+    if (!srcData) {
+      continue;
+    }
+
+    const tmpPath = path.join(
+      cliDir,
+      `.${fileName}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+    );
+    try {
+      const fd = fs.openSync(tmpPath, "wx", 0o600);
+      try {
+        fs.writeSync(fd, srcData.bytes);
+      } finally {
+        fs.closeSync(fd);
+      }
+      try {
+        fs.utimesSync(tmpPath, srcData.atime, srcData.mtime);
+      } catch {
+        // Best-effort mtime preservation
+      }
+      // Re-verify destination is not a symlink right before atomic rename
+      const preRenameDst = fs.lstatSync(dstPath, { throwIfNoEntry: false });
+      if (preRenameDst && (!preRenameDst.isFile() || preRenameDst.isSymbolicLink())) {
+        skippedSymlink = true;
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup error
+        }
+        continue;
+      }
+      fs.renameSync(tmpPath, dstPath);
+      if (platform !== "win32") {
+        try {
+          fs.chmodSync(dstPath, 0o600);
+        } catch {
+          // Best-effort permission tightening
+        }
+      }
+      seeded += 1;
+    } catch {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup error
+      }
+    }
+  }
+
+  return {
+    ok: hasRegularOauthTokenInDirSync(cliDir, platform),
+    seeded,
+    skippedSymlink,
+  };
+}
+
+function tryAcquireAutostartCooldownLockSync(
+  pluginDataDir: string,
+  cooldownMs: number,
+  nowMs: number,
+): boolean {
+  const lockPath = path.join(pluginDataDir, CLI_DAEMON_AUTOSTART_LOCK_FILENAME);
+  const payload = JSON.stringify({ pid: process.pid, startedAtMs: nowMs });
+  const createExclusive = (): boolean => {
+    try {
+      fs.mkdirSync(pluginDataDir, { recursive: true });
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      try {
+        fs.writeSync(fd, payload, 0, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+        return false;
+      }
+      return false;
+    }
+  };
+
+  if (createExclusive()) {
+    return true;
+  }
+
+  let existingAtMs = nowMs;
+  try {
+    const raw = readBoundedUtf8FileSync(lockPath, 1024, defaultFastStateRetryDelays());
+    const parsed = raw ? (JSON.parse(raw) as { startedAtMs?: unknown } | null) : null;
+    if (typeof parsed?.startedAtMs === "number" && Number.isFinite(parsed.startedAtMs)) {
+      existingAtMs = parsed.startedAtMs;
+    } else {
+      existingAtMs = fs.statSync(lockPath).mtimeMs;
+    }
+  } catch {
+    try {
+      existingAtMs = fs.statSync(lockPath).mtimeMs;
+    } catch {
+      existingAtMs = 0;
+    }
+  }
+
+  if (nowMs - existingAtMs < cooldownMs) {
+    return false;
+  }
+
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    // Racing cleanup
+  }
+  return createExclusive();
+}
+
+/**
+ * Lazily spawns `agy server start` under an atomic 60s cooldown lock when running in a headless
+ * CLI / ACP / Remote environment with either a shared `~/.gemini/antigravity-cli` OAuth token
+ * or an unambiguous T3 Code `<64-hex>/antigravity-acp` slot OAuth token (seeding tokens strictly
+ * intra-slot into `<slotDir>/antigravity-cli/`), then polls `discoverLocalLanguageServer` up to 2.5s.
+ *
+ * Strictly NEVER called from synchronous `hook-runner.ts`.
+ */
+export async function tryAutostartCliDaemon(params: {
+  readonly pluginDataDir: string;
+  readonly lsOptions?: LsClientOptions;
+  readonly cooldownMs?: number;
+  readonly pollTimeoutMs?: number;
+  readonly pollStepMs?: number;
+  readonly nowMs?: number;
+}): Promise<LocalLsConnection | null> {
+  const lsOptions = params.lsOptions;
+  const env = lsOptions?.env ?? process.env;
+  const platform = lsOptions?.platform ?? process.platform;
+  if (env.AGY_FC_AUTOSTART_CLI_DAEMON === "0") {
+    return null;
+  }
+  if (hasAliveDesktopHubFileSync(lsOptions) || hasLocalCliDaemonFileSync(lsOptions)) {
+    return null;
+  }
+  if (!hasExplicitCliOrAcpEnvHints(env) && !isRemoteHost(lsOptions, platform)) {
+    return null;
+  }
+  const autostartTarget = resolveAutostartTargetGeminiHomeSync(lsOptions);
+  if (!autostartTarget) {
+    return null;
+  }
+
+  const exe = resolveAgyCliExecutable(lsOptions);
+  if (!exe) {
+    return null;
+  }
+
+  if (autostartTarget.kind === "t3_slot") {
+    const seeded = seedT3SlotCliOauthTokensSync(autostartTarget.geminiHome, platform);
+    if (!seeded.ok) {
+      return null;
+    }
+  }
+
+  const nowMs = params.nowMs ?? Date.now();
+  const cooldownMs = params.cooldownMs ?? CLI_DAEMON_AUTOSTART_COOLDOWN_MS;
+  if (!tryAcquireAutostartCooldownLockSync(params.pluginDataDir, cooldownMs, nowMs)) {
+    return null;
+  }
+
+  const sanitizedEnv: NodeJS.ProcessEnv = { ...env };
+  delete sanitizedEnv.GEMINI_API_KEY;
+  delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+  delete sanitizedEnv.AGY_FC_INTERNAL_PROBE;
+  delete sanitizedEnv[CLI_PROBE_TOKEN_ENV];
+
+  const home = resolveLsHomeDir(lsOptions);
+  if (lsOptions?.userHomeDir) {
+    if (platform === "win32") {
+      sanitizedEnv.USERPROFILE = home;
+    } else {
+      sanitizedEnv.HOME = home;
+    }
+  }
+  if (autostartTarget.kind === "t3_slot") {
+    sanitizedEnv.GEMINI_HOME = autostartTarget.geminiHome;
+  } else if (sanitizedEnv.GEMINI_HOME) {
+    const defaultGemini = path.resolve(path.join(home, ".gemini"));
+    const sharedCli = path.resolve(path.join(defaultGemini, "antigravity-cli"));
+    const normGemini = path.resolve(
+      sanitizedEnv.GEMINI_HOME.trim().replace(/^~(?=$|[\\/])/, () => home),
+    );
+    const sameAsDefault =
+      platform === "win32"
+        ? normGemini.toLowerCase() === defaultGemini.toLowerCase() ||
+          normGemini.toLowerCase() === sharedCli.toLowerCase()
+        : normGemini === defaultGemini || normGemini === sharedCli;
+    if (!sameAsDefault) {
+      delete sanitizedEnv.GEMINI_HOME;
+    }
+  }
+
+  if (
+    platform === "linux" &&
+    !sanitizedEnv.DISPLAY?.trim() &&
+    !sanitizedEnv.WAYLAND_DISPLAY?.trim()
+  ) {
+    sanitizedEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
+  }
+
+  try {
+    const isWinCmdScript = platform === "win32" && /\.(cmd|bat)$/i.test(exe);
+    const spawnCmd = isWinCmdScript
+      ? (sanitizedEnv.COMSPEC?.trim() || process.env.COMSPEC?.trim() || "cmd.exe")
+      : exe;
+    const spawnArgs = isWinCmdScript
+      ? ["/d", "/s", "/c", exe, "server", "start"]
+      : ["server", "start"];
+    const child = spawn(spawnCmd, spawnArgs, {
+      detached: true,
+      shell: false,
+      windowsHide: true,
+      stdio: "ignore",
+      env: sanitizedEnv,
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    return null;
+  }
+
+  const pollTimeoutMs = Math.max(0, params.pollTimeoutMs ?? CLI_DAEMON_AUTOSTART_POLL_TIMEOUT_MS);
+  const pollStepMs = Math.max(10, params.pollStepMs ?? CLI_DAEMON_AUTOSTART_POLL_STEP_MS);
+  const deadline = Date.now() + pollTimeoutMs;
+
+  while (Date.now() < deadline) {
+    const waitMs = Math.min(pollStepMs, Math.max(0, deadline - Date.now()));
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    const discovered = await discoverLocalLanguageServer(lsOptions).catch(() => null);
+    if (discovered) {
+      return discovered;
+    }
+  }
+
+  return await discoverLocalLanguageServer(lsOptions).catch(() => null);
 }
 
 /**

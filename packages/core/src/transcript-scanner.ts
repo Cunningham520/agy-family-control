@@ -505,6 +505,32 @@ export function discoverAntigravityUsageRoots(opts?: {
       });
       continue;
     }
+    if (
+      !isDefaultBase &&
+      /(?:^|[\\/])(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}$/i.test(base)
+    ) {
+      candidates.push({
+        source: "orca",
+        rootId: "configured",
+        baseDir: base,
+      });
+      continue;
+    }
+    if (!isDefaultBase && /(?:^|[\\/])antigravity-(?:agy-)?chat$/i.test(base)) {
+      candidates.push(
+        {
+          source: "orca",
+          rootId: "configured",
+          baseDir: base,
+        },
+        {
+          source: "acp",
+          rootId: "configured",
+          baseDir: path.join(base, "antigravity-acp"),
+        },
+      );
+      continue;
+    }
     if (!isDefaultBase && path.isAbsolute(base)) {
       candidates.push(
         { source: "desktop", rootId: "configured", baseDir: path.join(base, "antigravity") },

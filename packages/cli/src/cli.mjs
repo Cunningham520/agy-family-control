@@ -1,6 +1,7 @@
 import {
   cmdDeploy,
   cmdDoctor,
+  cmdEnroll,
   cmdHost,
   cmdInstall,
   cmdJoin,
@@ -18,7 +19,8 @@ Usage:
 Commands:
   status                      Show live quota mode, buckets, hard-lock & sidecar status
   doctor                      Run zero-PII local diagnostics & manifest integrity check
-  join <agy-join://v1/...>    Validate & stage a Family Hub join URI (passkey stays out-of-band)
+  enroll [agy-join://v1/...]  1-step headless/interactive enrollment (hidden prompt or --stdin / --stdin-json)
+  join <agy-join://v1/...>    Validate & stage a Family Hub join URI (pass --enroll for 1-step enrollment)
   deploy [--target cf|docker|node] [--exec]
                               Guide or run Cloudflare Workers / Docker SQLite / Node 22 hub deployment
   open [host-id|label]        Open the active Family Hub Web Console in your browser
@@ -55,6 +57,8 @@ export async function runCli(argv = process.argv.slice(2), ctxOverrides = {}) {
       return cmdStatus(ctx, rest);
     case 'doctor':
       return cmdDoctor(ctx, rest);
+    case 'enroll':
+      return cmdEnroll(ctx, rest);
     case 'join':
       return cmdJoin(ctx, rest);
     case 'deploy':

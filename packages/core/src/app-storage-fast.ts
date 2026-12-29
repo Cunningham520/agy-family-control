@@ -352,7 +352,11 @@ const EXPLICIT_CLI_ACP_PLUGIN_DATA_RE =
 const EXPLICIT_CLI_ACP_PLUGIN_DATA_ROOT_RE =
   /^(.*(?:^|[\\/])(?:antigravity-(?:cli|acp)|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}))[\\/]plugin_data(?:[\\/]|$)/i;
 const EXPLICIT_CLI_ACP_GEMINI_HOME_RE =
-  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|providers[\\/]antigravity[\\/][a-f0-9]{64})(?:[\\/]|$)/i;
+  /(?:^|[\\/])(?:antigravity-(?:cli|acp)|providers[\\/]antigravity[\\/][a-f0-9]{64}|(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}|antigravity-(?:agy-)?chat)(?:[\\/]|$)/i;
+const DIRECT_ORCA_SESSION_GEMINI_HOME_RE =
+  /(?:^|[\\/])(?:agy-sessions|\.gemini[\\/]sessions)[\\/][a-f0-9]{32}$/i;
+const DIRECT_ANTIGRAVITY_CHAT_GEMINI_HOME_RE =
+  /(?:^|[\\/])antigravity-(?:agy-)?chat$/i;
 const SYNTHETIC_LOOPBACK_SSH_CONNECTION_RE =
   /^(?:127\.0\.0\.1|::1)\s+0\s+(?:127\.0\.0\.1|::1)\s+0$/;
 
@@ -529,8 +533,27 @@ export function resolveCliAndAcpSurfaceDirsFast(opts?: AppStorageFastOptions): s
 
   if (configured) {
     const baseLower = path.basename(configured).toLowerCase();
-    if (baseLower === "antigravity-acp" || baseLower === "antigravity-cli") {
+    if (
+      baseLower === "antigravity-acp" ||
+      baseLower === "antigravity-cli" ||
+      DIRECT_ORCA_SESSION_GEMINI_HOME_RE.test(configured)
+    ) {
       pushUnique(configured);
+      if (baseLower === "antigravity-acp") {
+        const parentSlot = path.dirname(configured);
+        if (
+          T3_PROVIDER_SLOT_RE.test(path.basename(parentSlot)) &&
+          isRealDirNoSymlinkSync(parentSlot)
+        ) {
+          const siblingCliDir = path.join(parentSlot, "antigravity-cli");
+          if (isRealDirNoSymlinkSync(siblingCliDir)) {
+            pushUnique(siblingCliDir);
+          }
+        }
+      }
+    } else if (DIRECT_ANTIGRAVITY_CHAT_GEMINI_HOME_RE.test(configured)) {
+      pushUnique(configured);
+      pushUnique(path.join(configured, "antigravity-acp"));
     } else {
       for (const surfaceDir of CLI_OR_ACP_SURFACE_DIRS) {
         pushUnique(path.join(configured, surfaceDir));
@@ -560,8 +583,13 @@ export function resolveCliAndAcpSurfaceDirsFast(opts?: AppStorageFastOptions): s
             const slotDir = path.join(providersDir, slot.name);
             if (!isRealDirNoSymlinkSync(slotDir)) continue;
             const acpDir = path.join(slotDir, "antigravity-acp");
-            if (!isRealDirNoSymlinkSync(acpDir)) continue;
-            pushUnique(acpDir);
+            if (isRealDirNoSymlinkSync(acpDir)) {
+              pushUnique(acpDir);
+            }
+            const cliDir = path.join(slotDir, "antigravity-cli");
+            if (isRealDirNoSymlinkSync(cliDir)) {
+              pushUnique(cliDir);
+            }
           }
         } catch {
           // Ignore absent or unreadable T3 Code provider directory
@@ -651,7 +679,12 @@ export function hasAliveDesktopHubFileFastSync(opts?: AppStorageFastOptions): bo
   };
   if (configured) {
     const baseLower = path.basename(configured).toLowerCase();
-    if (baseLower !== "antigravity-acp" && baseLower !== "antigravity-cli") {
+    if (
+      baseLower !== "antigravity-acp" &&
+      baseLower !== "antigravity-cli" &&
+      !DIRECT_ORCA_SESSION_GEMINI_HOME_RE.test(configured) &&
+      !DIRECT_ANTIGRAVITY_CHAT_GEMINI_HOME_RE.test(configured)
+    ) {
       pushUnique(path.join(configured, "antigravity"));
     }
   }

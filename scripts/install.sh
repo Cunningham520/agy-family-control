@@ -210,11 +210,191 @@ validate_join_package() {
   }
 }
 
+resolve_t3_home_and_states() {
+  T3_HOME_RESOLVED=""
+  T3_STATES=()
+  if [ -n "${T3CODE_HOME:-}" ]; then
+    local raw="${T3CODE_HOME}"
+    case "${raw}" in
+      "~") raw="${HOME}" ;;
+      "~/"*) raw="${HOME}/${raw#\~/}" ;;
+    esac
+    case "${raw}" in
+      /*)
+        T3_HOME_RESOLVED="${raw%/}"
+        T3_STATES=("userdata")
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  else
+    T3_HOME_RESOLVED="${HOME}/.t3"
+    T3_STATES=("userdata" "dev")
+  fi
+  return 0
+}
+
+sync_t3_slot_links() {
+  local plugin_root="$1"
+  if [ "${CUSTOM_TARGET_DIR}" -eq 1 ] && [ -z "${T3CODE_HOME:-}" ]; then
+    return 0
+  fi
+  if ! resolve_t3_home_and_states; then
+    return 0
+  fi
+  if [ ! -d "${plugin_root}" ] || [ -L "${plugin_root}" ]; then
+    return 0
+  fi
+  local linked_count=0
+  local state providers_dir slot slot_name config_dir plugins_dir link_path cur_target cur_base
+  for state in "${T3_STATES[@]}"; do
+    providers_dir="${T3_HOME_RESOLVED}/${state}/providers/antigravity"
+    [ -d "${providers_dir}" ] && [ ! -L "${providers_dir}" ] || continue
+    for slot in "${providers_dir}"/*; do
+      [ -d "${slot}" ] && [ ! -L "${slot}" ] || continue
+      slot_name="$(basename "${slot}")"
+      case "${slot_name}" in
+        *[!0-9a-fA-F]*) continue ;;
+      esac
+      [ "${#slot_name}" -eq 64 ] || continue
+      config_dir="${slot}/config"
+      plugins_dir="${config_dir}/plugins"
+      link_path="${plugins_dir}/agy-family-control"
+      if [ -L "${config_dir}" ] || [ -L "${plugins_dir}" ]; then
+        continue
+      fi
+      if [ -e "${link_path}" ] && [ ! -L "${link_path}" ]; then
+        continue
+      fi
+      if [ -L "${link_path}" ]; then
+        cur_target="$(readlink "${link_path}" 2>/dev/null || true)"
+        if [ "${cur_target%/}" = "${plugin_root%/}" ]; then
+          continue
+        fi
+        cur_base="$(basename "${cur_target%/}" 2>/dev/null || true)"
+        if [ "${cur_base}" != "agy-family-control" ] && [ -e "${link_path}" ]; then
+          continue
+        fi
+        rm -f "${link_path}" 2>/dev/null || continue
+      else
+        mkdir -p "${plugins_dir}" 2>/dev/null || continue
+      fi
+      if ln -s "${plugin_root}" "${link_path}" 2>/dev/null; then
+        linked_count=$((linked_count + 1))
+      fi
+    done
+  done
+  if [ "${linked_count}" -gt 0 ]; then
+    echo "[Install] Linked ${linked_count} T3 Code isolated provider slot(s) -> ${plugin_root}"
+  fi
+}
+
+remove_t3_slot_links() {
+  local plugin_root="$1"
+  if [ "${CUSTOM_TARGET_DIR}" -eq 1 ] && [ -z "${T3CODE_HOME:-}" ]; then
+    return 0
+  fi
+  if ! resolve_t3_home_and_states; then
+    return 0
+  fi
+  local removed_count=0
+  local state providers_dir slot slot_name link_path cur_target cur_base
+  for state in "${T3_STATES[@]}"; do
+    providers_dir="${T3_HOME_RESOLVED}/${state}/providers/antigravity"
+    [ -d "${providers_dir}" ] && [ ! -L "${providers_dir}" ] || continue
+    for slot in "${providers_dir}"/*; do
+      [ -d "${slot}" ] && [ ! -L "${slot}" ] || continue
+      slot_name="$(basename "${slot}")"
+      case "${slot_name}" in
+        *[!0-9a-fA-F]*) continue ;;
+      esac
+      [ "${#slot_name}" -eq 64 ] || continue
+      link_path="${slot}/config/plugins/agy-family-control"
+      [ -L "${link_path}" ] || continue
+      cur_target="$(readlink "${link_path}" 2>/dev/null || true)"
+      cur_base="$(basename "${cur_target%/}" 2>/dev/null || true)"
+      if [ "${cur_target%/}" != "${plugin_root%/}" ] && [ "${cur_base}" != "agy-family-control" ]; then
+        continue
+      fi
+      if [ "${DRY_RUN}" -eq 1 ]; then
+        echo "[DryRun] Would remove T3 Code plugin link: ${link_path}"
+      else
+        if rm -f "${link_path}" 2>/dev/null; then
+          removed_count=$((removed_count + 1))
+        fi
+      fi
+    done
+  done
+  if [ "${removed_count}" -gt 0 ]; then
+    echo "[Uninstall] Removed ${removed_count} T3 Code isolated provider slot link(s)."
+  fi
+}
+
+sync_cli_bin_symlink() {
+  local target_dir="$1"
+  if [ "${CUSTOM_TARGET_DIR}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
+    return 0
+  fi
+  local cli_entry="${target_dir}/dist/cli/agy-family-control.mjs"
+  if [ ! -f "${cli_entry}" ]; then
+    return 0
+  fi
+  local bin_dir="${HOME}/.local/bin"
+  if [ -L "${bin_dir}" ]; then
+    return 0
+  fi
+  mkdir -p "${bin_dir}" 2>/dev/null || return 0
+  if [ -d "${bin_dir}" ] && [ ! -L "${bin_dir}" ] && [ -w "${bin_dir}" ]; then
+    chmod 755 "${cli_entry}" 2>/dev/null || true
+    local shim_name link_path cur_target
+    for shim_name in agy-fc agy-family-control; do
+      link_path="${bin_dir}/${shim_name}"
+      if [ -e "${link_path}" ] && [ ! -L "${link_path}" ]; then
+        continue
+      fi
+      if [ -L "${link_path}" ]; then
+        cur_target="$(readlink "${link_path}" 2>/dev/null || true)"
+        if [ "${cur_target}" != "${cli_entry}" ] && [ "$(basename "${cur_target}" 2>/dev/null || true)" != "agy-family-control.mjs" ] && [ -e "${link_path}" ]; then
+          continue
+        fi
+      fi
+      ln -sfn "${cli_entry}" "${link_path}" 2>/dev/null || true
+    done
+  fi
+}
+
+remove_cli_bin_symlink() {
+  local target_dir="$1"
+  if [ "${CUSTOM_TARGET_DIR}" -eq 1 ]; then
+    return 0
+  fi
+  local expected_target="${target_dir}/dist/cli/agy-family-control.mjs"
+  local shim_name link_path resolved
+  for shim_name in agy-fc agy-family-control; do
+    link_path="${HOME}/.local/bin/${shim_name}"
+    if [ -L "${link_path}" ]; then
+      resolved="$(readlink "${link_path}" 2>/dev/null || true)"
+      if [ "${resolved}" = "${expected_target}" ]; then
+        if [ "${DRY_RUN}" -eq 1 ]; then
+          echo "[DryRun] Would remove CLI symlink: ${link_path}"
+        else
+          rm -f "${link_path}" 2>/dev/null || true
+          echo "[Uninstall] Removed CLI symlink: ${link_path}"
+        fi
+      fi
+    fi
+  done
+}
+
 run_uninstall() {
   assert_safe_dir "${TARGET_DIR}" "target directory"
   echo "=================================================================="
   echo " agy-family-control · macOS/Linux Uninstaller (v${VERSION_LABEL})"
   echo "=================================================================="
+
+  remove_t3_slot_links "${TARGET_DIR}"
+  remove_cli_bin_symlink "${TARGET_DIR}"
 
   if [ -e "${TARGET_DIR}" ]; then
     if [ "${DRY_RUN}" -eq 1 ]; then
@@ -450,6 +630,7 @@ REQUIRED_DIST=(
   "dist/hooks/sync-detached.mjs"
   "dist/mcp-app/server.mjs"
   "dist/mcp-app/app.html"
+  "dist/cli/agy-family-control.mjs"
 )
 
 MISSING_DIST=0
@@ -618,6 +799,9 @@ fi
 mkdir -p "${DATA_DIR}"
 chmod 700 "${DATA_DIR}" 2>/dev/null || true
 
+sync_t3_slot_links "${TARGET_DIR}"
+sync_cli_bin_symlink "${TARGET_DIR}"
+
 if [ -n "${JOIN_PACKAGE}" ]; then
   "${NODE_BIN:-node}" -e '
     const fs = require("node:fs");
@@ -644,6 +828,6 @@ fi
 echo "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
 echo "[Next]    2. Offline local-only mode works immediately! To connect a Family Hub, open MCP App"
 echo "             'Family Quota Control' ('家庭配额控制') -> 'Sync & Safety' ('绑定与安全') tab,"
-echo "             or run: agy-family-control join \"agy-join://v1/...\""
+echo "             or run: agy-fc enroll (or node \"${TARGET_DIR}/dist/cli/agy-family-control.mjs\" enroll)"
 echo "[Next]    3. To uninstall later, run: ./scripts/install.sh --uninstall"
 exit 0

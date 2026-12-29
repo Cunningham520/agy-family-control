@@ -654,7 +654,8 @@ $requiredDistFiles = @(
     'dist\hooks\hook-runner.mjs',
     'dist\hooks\sync-detached.mjs',
     'dist\mcp-app\server.mjs',
-    'dist\mcp-app\app.html'
+    'dist\mcp-app\app.html',
+    'dist\cli\agy-family-control.mjs'
 )
 
 function Get-MissingDistFiles {
@@ -830,6 +831,232 @@ function Write-NextEnrollmentInstructions {
         Write-Host "[Next]    2. Offline local-only mode works immediately! To connect a Family Hub, open MCP App"
         Write-Host "             'Family Quota Control' -> 'Sync & Safety' tab (or run 'agy-family-control join <agy-join://v1/...>')."
         Write-Host "             离线单机模式立即可用！如需接入家庭云端中枢，打开「家庭配额控制」->「绑定与安全」标签页粘贴加入串与口令（或使用 CLI）。"
+    }
+}
+
+function Sync-T3IsolatedSlotLinks {
+    param(
+        [Parameter(Mandatory = $true)][string]$PluginRootDir
+    )
+    if ([string]::IsNullOrWhiteSpace($PluginRootDir) -or -not (Test-Path -LiteralPath $PluginRootDir -PathType Container)) {
+        return
+    }
+    $rootItem = Get-Item -LiteralPath $PluginRootDir -Force
+    if (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return
+    }
+    $normRoot = [System.IO.Path]::GetFullPath($PluginRootDir).TrimEnd('\', '/')
+    $homeDir = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $env:HOME }
+    if ([string]::IsNullOrWhiteSpace($homeDir)) { return }
+
+    $t3Home = ''
+    $states = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME)) {
+        $rawT3 = $env:T3CODE_HOME.Trim()
+        if ($rawT3 -eq '~') {
+            $rawT3 = $homeDir
+        } elseif ($rawT3.StartsWith('~/') -or $rawT3.StartsWith('~\')) {
+            $rawT3 = Join-Path -Path $homeDir -ChildPath $rawT3.Substring(2)
+        }
+        if (-not [System.IO.Path]::IsPathRooted($rawT3)) {
+            return
+        }
+        $t3Home = [System.IO.Path]::GetFullPath($rawT3)
+        $states = @('userdata')
+    } else {
+        $t3Home = Join-Path -Path $homeDir -ChildPath '.t3'
+        $states = @('userdata', 'dev')
+    }
+
+    $linkedCount = 0
+    foreach ($state in $states) {
+        $providersDir = Join-Path -Path (Join-Path -Path (Join-Path -Path $t3Home -ChildPath $state) -ChildPath 'providers') -ChildPath 'antigravity'
+        if (-not (Test-Path -LiteralPath $providersDir -PathType Container)) { continue }
+        $provItem = Get-Item -LiteralPath $providersDir -Force
+        if (($provItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+        foreach ($slot in @(Get-ChildItem -LiteralPath $providersDir -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (($slot.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if ($slot.Name -notmatch '^[a-fA-F0-9]{64}$') { continue }
+            $configDir = Join-Path -Path $slot.FullName -ChildPath 'config'
+            $pluginsDir = Join-Path -Path $configDir -ChildPath 'plugins'
+            $linkPath = Join-Path -Path $pluginsDir -ChildPath 'agy-family-control'
+            try {
+                if (Test-Path -LiteralPath $configDir) {
+                    $cfgItem = Get-Item -LiteralPath $configDir -Force
+                    if (($cfgItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                }
+                if (Test-Path -LiteralPath $pluginsDir) {
+                    $plgItem = Get-Item -LiteralPath $pluginsDir -Force
+                    if (($plgItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                }
+                if (Test-Path -LiteralPath $linkPath) {
+                    $existing = Get-Item -LiteralPath $linkPath -Force
+                    if (($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        continue
+                    }
+                    $curTarget = ''
+                    if ($null -ne $existing.Target) {
+                        $curTarget = if ($existing.Target -is [System.Array]) { [string]$existing.Target[0] } else { [string]$existing.Target }
+                    }
+                    $cleanCur = $curTarget -replace '^\\\?\?\\', ''
+                    $normCur = if (-not [string]::IsNullOrWhiteSpace($cleanCur)) {
+                        [System.IO.Path]::GetFullPath($cleanCur).TrimEnd('\', '/')
+                    } else { '' }
+                    if ($normCur -ieq $normRoot) { continue }
+                    if ((-not [string]::IsNullOrWhiteSpace($normCur)) -and ([System.IO.Path]::GetFileName($normCur) -ine 'agy-family-control') -and (Test-Path -LiteralPath $normCur)) {
+                        continue
+                    }
+                    [System.IO.Directory]::Delete($linkPath, $false)
+                } else {
+                    New-DirectorySafe -Path $pluginsDir
+                }
+                [void](New-Item -ItemType Junction -Path $linkPath -Target $normRoot -Force)
+                $linkedCount++
+            } catch {
+                # Best-effort only: never fail core plugin installation if a T3 slot is temporarily locked
+            }
+        }
+    }
+    if ($linkedCount -gt 0) {
+        Write-Host "[Install] Linked $linkedCount T3 Code isolated provider slot(s) -> $normRoot"
+    }
+}
+
+function Sync-CliCommandShims {
+    param(
+        [Parameter(Mandatory = $true)][string]$PluginRootDir,
+        [Parameter()][string]$NodeExePath = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($PluginRootDir) -or -not (Test-Path -LiteralPath $PluginRootDir -PathType Container)) {
+        return
+    }
+    $rootItem = Get-Item -LiteralPath $PluginRootDir -Force
+    if (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return
+    }
+    $normRoot = [System.IO.Path]::GetFullPath($PluginRootDir).TrimEnd('\', '/')
+    $cliEntry = Join-Path -Path $normRoot -ChildPath 'dist\cli\agy-family-control.mjs'
+    if (-not (Test-Path -LiteralPath $cliEntry -PathType Leaf)) {
+        return
+    }
+    $cliItem = Get-Item -LiteralPath $cliEntry -Force
+    if (($cliItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return
+    }
+
+    $homeDir = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $env:HOME }
+    if ([string]::IsNullOrWhiteSpace($homeDir)) { return }
+    $localAppDataBase = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $env:LOCALAPPDATA
+    } else {
+        Join-Path -Path $homeDir -ChildPath 'AppData\Local'
+    }
+
+    $candidateDirs = [System.Collections.Generic.List[string]]::new()
+    $candidateDirs.Add((Join-Path -Path $localAppDataBase -ChildPath 'agy\bin'))
+    $candidateDirs.Add((Join-Path -Path $homeDir -ChildPath '.local\bin'))
+    if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        $candidateDirs.Add((Join-Path -Path $env:APPDATA -ChildPath 'npm'))
+    }
+
+    $selectedDirs = [System.Collections.Generic.List[string]]::new()
+    $seenDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($cand in $candidateDirs) {
+        if ([string]::IsNullOrWhiteSpace($cand) -or -not (Test-Path -LiteralPath $cand -PathType Container)) {
+            continue
+        }
+        try {
+            $dirItem = Get-Item -LiteralPath $cand -Force
+            if (($dirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                continue
+            }
+            $fullDir = [System.IO.Path]::GetFullPath($cand).TrimEnd('\', '/')
+            if ($seenDirs.Add($fullDir)) {
+                $selectedDirs.Add($fullDir)
+            }
+        } catch {
+            # Ignore unreadable candidate directory
+        }
+    }
+
+    if ($selectedDirs.Count -eq 0) {
+        $fallbackLocalDir = Join-Path -Path $homeDir -ChildPath '.local'
+        $fallbackBinDir = Join-Path -Path $fallbackLocalDir -ChildPath 'bin'
+        try {
+            $parentIsReparse = $false
+            if (Test-Path -LiteralPath $fallbackLocalDir) {
+                $pItem = Get-Item -LiteralPath $fallbackLocalDir -Force
+                if (($pItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    $parentIsReparse = $true
+                }
+            }
+            if (-not $parentIsReparse) {
+                if (Test-Path -LiteralPath $fallbackBinDir) {
+                    $bItem = Get-Item -LiteralPath $fallbackBinDir -Force
+                    if (-not $bItem.PSIsContainer -or (($bItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                        return
+                    }
+                } else {
+                    New-DirectorySafe -Path $fallbackBinDir
+                }
+                $selectedDirs.Add([System.IO.Path]::GetFullPath($fallbackBinDir).TrimEnd('\', '/'))
+            }
+        } catch {
+            return
+        }
+    }
+
+    $escapedCli = $cliEntry.Replace('%', '%%')
+    $shimLines = if (-not [string]::IsNullOrWhiteSpace($NodeExePath)) {
+        $escapedNode = $NodeExePath.Replace('%', '%%')
+        @(
+            '@echo off',
+            'REM agy-family-control-cli-shim',
+            'setlocal',
+            "if exist `"$escapedNode`" goto :use_pinned",
+            "node `"$escapedCli`" %*",
+            'exit /b %ERRORLEVEL%',
+            ':use_pinned',
+            "`"$escapedNode`" `"$escapedCli`" %*",
+            'exit /b %ERRORLEVEL%'
+        )
+    } else {
+        @(
+            '@echo off',
+            'REM agy-family-control-cli-shim',
+            "node `"$escapedCli`" %*",
+            'exit /b %ERRORLEVEL%'
+        )
+    }
+    $shimContent = ($shimLines -join "`r`n") + "`r`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    $writtenCount = 0
+    foreach ($dir in $selectedDirs) {
+        foreach ($shimName in @('agy-fc.cmd', 'agy-family-control.cmd')) {
+            $shimPath = Join-Path -Path $dir -ChildPath $shimName
+            try {
+                if (Test-Path -LiteralPath $shimPath) {
+                    $existing = Get-Item -LiteralPath $shimPath -Force
+                    if ($existing.PSIsContainer -or (($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                        continue
+                    }
+                    $existingContent = [System.IO.File]::ReadAllText($shimPath, [System.Text.Encoding]::UTF8)
+                    if ($existingContent.IndexOf('REM agy-family-control-cli-shim', [System.StringComparison]::Ordinal) -lt 0) {
+                        continue
+                    }
+                }
+                Invoke-FsWithRetry -OperationName "write CLI shim '$shimPath'" -Action {
+                    [System.IO.File]::WriteAllText($shimPath, $shimContent, $utf8NoBom)
+                }
+                $writtenCount++
+            } catch {
+                # Best-effort only: never fail core plugin installation if a shim directory is not writable
+            }
+        }
+    }
+    if ($writtenCount -gt 0) {
+        Write-Host "[Install] Synced $writtenCount Windows CLI shim(s) (agy-fc / agy-family-control) -> $($selectedDirs -join ', ')"
     }
 }
 
@@ -1030,6 +1257,12 @@ if ($targetHasEntries -and $Force) {
         Remove-StaleEmptyStageDirsBestEffort -SearchRoots @($parentDir, $stageParentDir) -ExcludePaths @($resolvedTarget)
     }
     Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
+    if (($resolvedTarget -ieq $defaultLiveTarget) -or (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME))) {
+        Sync-T3IsolatedSlotLinks -PluginRootDir $resolvedTarget
+    }
+    if (($resolvedTarget -ieq $defaultLiveTarget) -and (-not $DryRun)) {
+        Sync-CliCommandShims -PluginRootDir $resolvedTarget -NodeExePath $nodeExe
+    }
     if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
         [void](Invoke-BestEffortMcpHotReload -ServerName 'agy-family-control_fc')
     }
@@ -1074,6 +1307,13 @@ if ($null -ne $agyExe) {
 }
 
 Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
+
+if (($resolvedTarget -ieq $defaultLiveTarget) -or (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME))) {
+    Sync-T3IsolatedSlotLinks -PluginRootDir $resolvedTarget
+}
+if (($resolvedTarget -ieq $defaultLiveTarget) -and (-not $DryRun)) {
+    Sync-CliCommandShims -PluginRootDir $resolvedTarget -NodeExePath $nodeExe
+}
 
 $freshParentDir = Split-Path -Parent $resolvedTarget
 $freshGrandParentDir = Split-Path -Parent $freshParentDir

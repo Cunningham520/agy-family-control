@@ -69,6 +69,7 @@ import {
 import {
   discoverLocalLanguageServer,
   hasAliveDesktopHubFileSync,
+  hasLocalCliDaemonFileSync,
   isRemoteHost,
   missingRemoteLsAuth,
   getUserStatusAndBlindIdentity,
@@ -78,7 +79,9 @@ import {
   reconcileFiveHourQuotaWithUserStatus,
   resolveAntigravityAppStoragePath,
   resolveAntigravityCliRootDirs,
+  resolveAutostartTargetGeminiHomeSync,
   retrieveUserQuotaSummary,
+  tryAutostartCliDaemon,
   type LocalLsConnection,
   type LsClientOptions,
 } from "./ls-client.ts";
@@ -1062,10 +1065,15 @@ export class FamilyControlRuntime {
    * Resolves a live LS connection once and classifies whether it acts as an authoritative
    * standalone session (`cli_daemon`, headless/CLI-env `env`, or `remote`) without requiring
    * Desktop `app_storage.json`. Preserves Desktop `hub_*.json` precedence & conflict checks!
+   * When `allowAutostartCliDaemon` is enabled and no LS is found on a headless CLI/ACP/Remote
+   * host with a shared `~/.gemini/antigravity-cli` OAuth token or unambiguous T3 `<64-hex>`
+   * slot OAuth token, lazily starts `agy server start` under an atomic 60s cooldown lock and
+   * polls up to 2.5s so Turn 1 connects cleanly.
    */
-  private async resolveLiveIdentitySession(
+  private async resolveStandaloneLsSession(
     lsOptions: LsClientOptions = this.getLsOptions(),
     preReadDesktopFp?: string | null,
+    options?: { readonly allowAutostartCliDaemon?: boolean },
   ): Promise<{
     readonly conn: LocalLsConnection | null;
     readonly standaloneKind: "cli_daemon" | "env_headless" | "remote" | null;
@@ -1076,8 +1084,24 @@ export class FamilyControlRuntime {
       preReadDesktopFp !== undefined
         ? preReadDesktopFp
         : readAppStorageAccountInfoSync(lsOptions).localIdentityFingerprint;
-    const conn = await discoverLocalLanguageServer(lsOptions);
+    let conn = await discoverLocalLanguageServer(lsOptions);
+    const env = lsOptions.env ?? process.env;
     const remoteHost = !desktopFp && isRemoteHost(lsOptions);
+
+    if (
+      conn === null &&
+      options?.allowAutostartCliDaemon === true &&
+      env.AGY_FC_AUTOSTART_CLI_DAEMON !== "0" &&
+      !hasAliveDesktopHubFileSync(lsOptions) &&
+      !hasLocalCliDaemonFileSync(lsOptions) &&
+      (hasExplicitCliOrAcpEnvHints(env) || isRemoteHost(lsOptions)) &&
+      resolveAutostartTargetGeminiHomeSync(lsOptions) !== null
+    ) {
+      conn = await tryAutostartCliDaemon({
+        pluginDataDir: this.pluginDataDir,
+        lsOptions,
+      });
+    }
 
     if (!conn) {
       return {
@@ -1129,6 +1153,14 @@ export class FamilyControlRuntime {
     };
   }
 
+  private async resolveLiveIdentitySession(
+    lsOptions: LsClientOptions = this.getLsOptions(),
+    preReadDesktopFp?: string | null,
+    options?: { readonly allowAutostartCliDaemon?: boolean },
+  ) {
+    return this.resolveStandaloneLsSession(lsOptions, preReadDesktopFp, options);
+  }
+
   /**
    * Direct mid-refresh TOCTOU verification on an already-discovered standalone LS connection
    * (avoids re-scanning Desktop `hub_*.json` directories 3-4x per sync pulse).
@@ -1150,6 +1182,10 @@ export class FamilyControlRuntime {
       if (conn.pid !== null && !isProcessAliveRuntime(conn.pid)) {
         return false;
       }
+      if (hasAliveDesktopHubFileSync(lsOptions)) {
+        return false;
+      }
+    } else if (standaloneKind === "env_headless") {
       if (hasAliveDesktopHubFileSync(lsOptions)) {
         return false;
       }
@@ -2035,7 +2071,9 @@ export class FamilyControlRuntime {
       config = this.loadOrCreateConfig();
     }
     const desktopFp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
-    const liveSession = await this.resolveLiveIdentitySession(lsOpts, desktopFp);
+    const liveSession = await this.resolveStandaloneLsSession(lsOpts, desktopFp, {
+      allowAutostartCliDaemon: !opts?.dryRunSync && !opts?.localOnlyQuotaRefresh,
+    });
     const standaloneKind = liveSession.standaloneKind;
     const isStandaloneSession = standaloneKind !== null;
     const remoteHost = standaloneKind === "remote";
@@ -2363,16 +2401,24 @@ export class FamilyControlRuntime {
       identityGeneration, identityError, realtimeAvailable, mode, activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint, pendingSwitch, storageUnverified,
     };
+    const skipTransientBypassTimeline =
+      isEnrolled &&
+      pendingSwitch &&
+      !userStatus &&
+      !changed &&
+      (storedFp ?? null) === (previousFp ?? null);
     const staged = stateDb.withCurrentIdentity(identityGeneration, () => {
-      stateDb.recordAccountTimelineTransition(
-        familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
-          isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
-        familyConfirmed ? opts?.enrollmentAtMs ?? identityBoundaryAtMs : changed ? boundaryMs : effectiveConfirmNowMs,
-        effectiveIdentityMtimeMs ?? null,
-        familyConfirmed && !opts?.enrollmentAtMs
-          ? Math.max(identityBoundaryAtMs, effectiveConfirmNowMs)
-          : undefined,
-      );
+      if (!skipTransientBypassTimeline) {
+        stateDb.recordAccountTimelineTransition(
+          familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
+            isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
+          familyConfirmed ? opts?.enrollmentAtMs ?? identityBoundaryAtMs : changed ? boundaryMs : effectiveConfirmNowMs,
+          effectiveIdentityMtimeMs ?? null,
+          familyConfirmed && !opts?.enrollmentAtMs
+            ? Math.max(identityBoundaryAtMs, effectiveConfirmNowMs)
+            : undefined,
+        );
+      }
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
         mode, detectedAtMs: nowMs,
@@ -2505,9 +2551,13 @@ export class FamilyControlRuntime {
       );
     }
 
-    if (opts?.localOnlyQuotaRefresh) {
-      // Strictly local-only LS quota refresh (used by personal_bypass staleness refresh):
-      // skip transcript scanning completely for zero overhead and strict personal privacy.
+    const holdScanCursorsForPendingIdentity =
+      isEnrolled && pendingSwitch && mode !== "personal_bypass";
+
+    if (opts?.localOnlyQuotaRefresh || holdScanCursorsForPendingIdentity) {
+      // Strictly local-only LS quota refresh (personal_bypass staleness refresh) OR transient
+      // pendingSwitch in enrolled mode (ls_unavailable / probe_unavailable / identity_pending):
+      // hold transcript scan cursors so steps are neither leaked nor dropped as PERSONAL_BYPASS_ACCOUNT.
       scanCompleted = false;
     } else if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
@@ -2708,11 +2758,6 @@ export class FamilyControlRuntime {
                 l.bucketId.replace(/-(?:5h|weekly|7d)$/i, "") ===
                   b.bucketId.replace(/-(?:5h|weekly|7d)$/i, "")),
           );
-          const unverifiedPeerForBucket = (prevSnapshot.poolVerification ?? []).some(
-            (v) =>
-              v.bucketId === b.bucketId &&
-              (v.state === "pending_peer_sync" || v.unverifiedDeviceCount > 0),
-          );
           const seg = analyzeQuotaCheckpointSegment({
             bucketId: b.bucketId,
             window: b.window,
@@ -2723,14 +2768,12 @@ export class FamilyControlRuntime {
             localSegmentStepsCount: segSteps,
             localSegmentCostMicroUsd: segCost,
             hasActivePeerLeases: activePeerConflictForBucket,
-            ...(unverifiedPeerForBucket ? { soloActiveVerified: false } : {}),
           });
           if (
             seg.eligibleForLocalCalibration &&
             !seg.hasRemoteGap &&
             seg.deltaPpm > 0 &&
-            !activePeerConflictForBucket &&
-            !unverifiedPeerForBucket
+            !activePeerConflictForBucket
           ) {
             calibrationSamples.push({
               bucketId: b.bucketId,
@@ -3852,7 +3895,9 @@ export class FamilyControlRuntime {
       throw new Error("LAN dashboard origin mismatch");
     }
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
-    const initialSession = await this.resolveLiveIdentitySession(this.getLsOptions());
+    const initialSession = await this.resolveStandaloneLsSession(this.getLsOptions(), undefined, {
+      allowAutostartCliDaemon: !input.dryRun,
+    });
     const fp = initialSession.standaloneKind
       ? initialSession.fingerprint
       : readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;

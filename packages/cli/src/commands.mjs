@@ -1,4 +1,14 @@
 import { showViews } from './views.mjs';
+import {
+  cmdEnroll,
+  findForbiddenSecretArgvFlag,
+  promptHiddenTty,
+  readStdinBounded,
+} from './enroll.mjs';
+import {
+  inspectCliAutostartOauthStatusSync,
+  inspectIsolatedHostPluginLinks,
+} from '../../core/src/index.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -40,7 +50,7 @@ function parseFlags(argv) {
       } else {
         const key = token.slice(2);
         const next = argv[i + 1];
-        if (next && !next.startsWith('-') && !['json', 'dry-run', 'force', 'strict', 'print', 'exec', 'from-release', 'uninstall', 'purge-data', 'allow-localhost-http'].includes(key)) {
+        if (next && !next.startsWith('-') && !['json', 'dry-run', 'force', 'strict', 'print', 'exec', 'from-release', 'uninstall', 'purge-data', 'allow-localhost-http', 'enroll', 'stdin', 'stdin-json'].includes(key)) {
           flags[key] = next;
           i++;
         } else {
@@ -382,6 +392,56 @@ export async function cmdDoctor(ctx, argv) {
   const liveDaemons = checksByPort.filter(Boolean).length;
   checks.push({id:'local_ls_discovery',status:liveDaemons ? 'ok':'warn',
     detail:`${liveDaemons} healthy Language Server endpoint(s), ${ports.size} distinct descriptor port(s)`});
+
+  // 6b. T3 Code isolated provider slot plugin links & headless CLI OAuth auto-bridge status
+  const t3LinkReport = inspectIsolatedHostPluginLinks({
+    pluginRootDir: pluginDir,
+    env: ctx.env,
+    platform: ctx.platform,
+    userHomeDir: homeDir,
+  });
+  if (t3LinkReport.scannedSlots > 0) {
+    const unlinkedCount = t3LinkReport.missing.length + t3LinkReport.wrongTarget.length;
+    checks.push({
+      id: 't3_slot_links',
+      status: unlinkedCount === 0 ? 'ok' : 'warn',
+      detail:
+        unlinkedCount === 0
+          ? `All ${t3LinkReport.scannedSlots}/${t3LinkReport.scannedSlots} T3 Code slot(s) linked to ${pluginDir}`
+          : `${unlinkedCount} of ${t3LinkReport.scannedSlots} T3 Code slot(s) missing or mislinked (re-run installer or 'agy-family-control enroll' to auto-link)`,
+    });
+  } else {
+    checks.push({
+      id: 't3_slot_links',
+      status: 'ok',
+      detail: 'No T3 Code isolated provider slots detected',
+    });
+  }
+
+  const cliOauthStatus = inspectCliAutostartOauthStatusSync({
+    env: ctx.env,
+    platform: ctx.platform,
+    userHomeDir: homeDir,
+  });
+  if (!cliOauthStatus.hasSharedCliToken && cliOauthStatus.t3SlotTokenCount > 0) {
+    if (!cliOauthStatus.ambiguousT3Slots && cliOauthStatus.autostartTarget?.kind === 't3_slot') {
+      checks.push({
+        id: 'cli_oauth_shared',
+        status: 'ok',
+        detail:
+          cliOauthStatus.t3SlotTokenCount === 1
+            ? 'Single T3 Code OAuth slot detected (single-slot auto-bridge ready): headless `agy server` auto-start works without separate `~/.gemini/antigravity-cli` login.'
+            : `Explicit T3 Code OAuth slot selected via env (${cliOauthStatus.t3SlotTokenCount} slot(s) present): headless \`agy server\` auto-bridge ready.`,
+      });
+    } else {
+      checks.push({
+        id: 'cli_oauth_shared',
+        status: 'warn',
+        detail: `OAuth tokens found in ${cliOauthStatus.t3SlotTokenCount} isolated T3 Code slots without shared ~/.gemini/antigravity-cli login (ambiguous). Run \`agy login\` once or set GEMINI_HOME to enable headless \`agy server\` auto-start and quota sync.`,
+      });
+    }
+  }
+
   const hudDetails = new Map([
     ['host_not_exposed', 'Host has no available composer endpoint'],
     ['host_unreachable', 'Composer endpoint is not responding'],
@@ -448,8 +508,20 @@ export async function cmdDoctor(ctx, argv) {
   return 0;
 }
 
+export { cmdEnroll };
+
 export function cmdJoin(ctx, argv) {
+  const forbiddenFlag = findForbiddenSecretArgvFlag(argv);
+  if (forbiddenFlag) {
+    ctx.writeErr(
+      `[security] Refusing secret flag '--${forbiddenFlag}' on CLI argv: Family Passkeys and enrollment secrets must NEVER be passed as command-line arguments. Use 'agy-family-control enroll' with interactive hidden prompt or --stdin / --stdin-json.\n`
+    );
+    return 1;
+  }
   const { positionals, flags } = parseFlags(argv);
+  if (flags.enroll) {
+    return cmdEnroll(ctx, argv);
+  }
   const rawUri = positionals[0] || '';
   if (!rawUri) {
     ctx.writeErr('Usage: agy-family-control join <agy-join://v1/...> [--label <name>] [--dry-run] [--json]\n');
@@ -909,5 +981,16 @@ export function createDefaultContext(overrides = {}) {
     writeOut: overrides.writeOut ?? ((s) => process.stdout.write(s)),
     writeErr: overrides.writeErr ?? ((s) => process.stderr.write(s)),
     spawn: overrides.spawn ?? spawnSync,
+    isStdinTty: overrides.isStdinTty ?? Boolean(process.stdin?.isTTY),
+    readStdin: overrides.readStdin ?? (() => readStdinBounded(process.stdin)),
+    promptHidden:
+      overrides.promptHidden ??
+      ((promptText, opts) =>
+        promptHiddenTty(promptText, {
+          ...opts,
+          writePrompt: overrides.writeErr ?? ((s) => process.stderr.write(s)),
+        })),
+    ...(overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
+    ...(overrides.vaultProvider ? { vaultProvider: overrides.vaultProvider } : {}),
   };
 }

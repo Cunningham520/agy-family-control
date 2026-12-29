@@ -359,3 +359,200 @@ test('doctor local_ls_discovery probes antigravity-acp cli-server.json under GEM
   assert.equal(lsCheck?.status, 'ok');
   assert.match(lsCheck?.detail ?? '', /1 healthy Language Server endpoint/);
 });
+
+test('enroll & join --enroll reject secret argv flags, support --stdin-json / 2-line --stdin / TTY hidden prompts, link T3 slots, doctor T3 OAuth single-vs-multi slot, and bundled dist/cli works', async (t) => {
+  const { InMemoryVaultProvider } = await import('../../core/src/index.ts');
+  const DIST_CLI_PATH = resolve(__dirname, '..', '..', '..', 'dist', 'cli', 'agy-family-control.mjs');
+  const dir = makeTempDir('fc-cli-enroll-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const validUri = makeSyntheticJoinUri();
+  const secretPasskey = 'FamilyPasskey2026UltraSafe!';
+
+  // 1. Strictly REJECT --passkey, --family-key, --family-passkey, --code on argv (both enroll and join)
+  for (const badFlag of [
+    ['--passkey', secretPasskey],
+    [`--passkey=${secretPasskey}`],
+    ['--family-key', secretPasskey],
+    ['--family-passkey', secretPasskey],
+    ['--code', 'FAM-JOIN-2026-OK'],
+  ]) {
+    const r1 = await captureCli(['enroll', validUri, ...badFlag, '--data-dir', dir]);
+    assert.equal(r1.code, 1, `enroll must reject ${badFlag[0]}`);
+    assert.match(r1.stderr, /\[security\]/i);
+    assert.equal(r1.stdout.includes(secretPasskey), false);
+
+    const r2 = await captureCli(['join', validUri, '--enroll', ...badFlag, '--data-dir', dir]);
+    assert.equal(r2.code, 1, `join must reject ${badFlag[0]}`);
+    assert.match(r2.stderr, /\[security\]/i);
+  }
+
+  // 2. End-to-end enroll via --stdin-json with mock hub + T3 Code slot auto-linking
+  const homeDir = join(dir, 'home');
+  const pluginDir = join(homeDir, '.gemini', 'config', 'plugins', 'agy-family-control');
+  const stateDir1 = join(dir, 'state-json');
+  const t3Slot = 'c'.repeat(64);
+  const t3SlotDir = join(homeDir, '.t3', 'userdata', 'providers', 'antigravity', t3Slot);
+  mkdirSync(pluginDir, { recursive: true });
+  mkdirSync(t3SlotDir, { recursive: true });
+  mkdirSync(stateDir1, { recursive: true });
+  writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'agy-family-control', version: CLI_VERSION }), 'utf8');
+  writeFileSync(join(stateDir1, 'pending-join.json'), '{"version":1}', 'utf8');
+
+  let enrollRequests = 0;
+  const mockFetch = async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/v1/agent/enroll')) {
+      enrollRequests += 1;
+      return new Response(JSON.stringify({ enrolled: true, familyId: '11111111-2222-4333-8444-555555555555' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: false }), { status: 404 });
+  };
+
+  const vault1 = new InMemoryVaultProvider();
+  const jsonEnroll = await captureCli(
+    ['enroll', '--stdin-json', '--data-dir', stateDir1, '--target', pluginDir, '--json'],
+    {
+      env: { HOME: homeDir, USERPROFILE: homeDir },
+      isStdinTty: false,
+      readStdin: async () =>
+        JSON.stringify({
+          joinPackage: validUri,
+          familyPasskey: secretPasskey,
+          deviceLabel: 'Headless-Linux-Box',
+        }),
+      fetchImpl: mockFetch,
+      vaultProvider: vault1,
+    },
+  );
+  assert.equal(jsonEnroll.code, 0, jsonEnroll.stderr);
+  assert.equal(jsonEnroll.stdout.includes(secretPasskey), false, 'Passkey must never appear in stdout');
+  assert.equal(jsonEnroll.stderr.includes(secretPasskey), false, 'Passkey must never appear in stderr');
+  const jsonOut = JSON.parse(jsonEnroll.stdout);
+  assert.equal(jsonOut.ok, true);
+  assert.equal(jsonOut.enrolled, true);
+  assert.equal(jsonOut.deviceLabel, 'Headless-Linux-Box');
+  assert.equal(jsonOut.t3SlotLinks?.linked, 1);
+  assert.equal(enrollRequests, 1);
+  assert.equal(existsSync(join(stateDir1, 'pending-join.json')), false, 'Staged pending-join.json should be cleared after enroll');
+  assert.equal(existsSync(join(t3SlotDir, 'config', 'plugins', 'agy-family-control', 'plugin.json')), true);
+
+  // 3. End-to-end join <uri> --enroll with plain 2-line bundle via --stdin
+  const stateDir2 = join(dir, 'state-plain');
+  const vault2 = new InMemoryVaultProvider();
+  const plainEnroll = await captureCli(
+    ['join', '--enroll', '--stdin', '--label', 'TwoLineNode', '--data-dir', stateDir2, '--target', pluginDir, '--json'],
+    {
+      env: { HOME: homeDir, USERPROFILE: homeDir },
+      isStdinTty: false,
+      readStdin: async () => `${validUri}\n${secretPasskey}\n`,
+      fetchImpl: mockFetch,
+      vaultProvider: vault2,
+    },
+  );
+  assert.equal(plainEnroll.code, 0, plainEnroll.stderr);
+  const plainOut = JSON.parse(plainEnroll.stdout);
+  assert.equal(plainOut.ok, true);
+  assert.equal(plainOut.enrolled, true);
+  assert.equal(plainOut.deviceLabel, 'TwoLineNode');
+
+  // 4. Interactive TTY hidden prompt: URI-only first paste -> prompts for Family Passkey
+  const stateDir3 = join(dir, 'state-tty');
+  const promptsSeen = [];
+  const ttyEnroll = await captureCli(
+    ['enroll', '--data-dir', stateDir3, '--target', pluginDir, '--json'],
+    {
+      env: { HOME: homeDir, USERPROFILE: homeDir },
+      isStdinTty: true,
+      promptHidden: async (promptText) => {
+        promptsSeen.push(promptText);
+        return promptsSeen.length === 1 ? validUri : secretPasskey;
+      },
+      fetchImpl: mockFetch,
+      vaultProvider: new InMemoryVaultProvider(),
+    },
+  );
+  assert.equal(ttyEnroll.code, 0, ttyEnroll.stderr);
+  assert.equal(promptsSeen.length, 2);
+  assert.match(promptsSeen[1], /Family Passkey:/);
+
+  // 4b. 3-line bundle with `label:` via --stdin and TTY auto-populates deviceLabel without --label flag
+  const stateDir3b = join(dir, 'state-3line');
+  const threeLineRes = await captureCli(
+    ['enroll', '--stdin', '--data-dir', stateDir3b, '--target', pluginDir, '--json'],
+    {
+      env: { HOME: homeDir, USERPROFILE: homeDir },
+      isStdinTty: false,
+      readStdin: async () => `${validUri}\n${secretPasskey}\nlabel: CT310-T3Dev\n`,
+      fetchImpl: mockFetch,
+      vaultProvider: new InMemoryVaultProvider(),
+    },
+  );
+  assert.equal(threeLineRes.code, 0, threeLineRes.stderr);
+  assert.equal(JSON.parse(threeLineRes.stdout).deviceLabel, 'CT310-T3Dev');
+
+  const stateDir3c = join(dir, 'state-3line-tty');
+  const tty3Prompts = [];
+  const tty3Res = await captureCli(
+    ['enroll', '--data-dir', stateDir3c, '--target', pluginDir, '--json'],
+    {
+      env: { HOME: homeDir, USERPROFILE: homeDir },
+      isStdinTty: true,
+      promptHidden: async (promptText) => {
+        tty3Prompts.push(promptText);
+        return `${validUri}\n${secretPasskey}\nlabel: 天选4-WSL\n`;
+      },
+      fetchImpl: mockFetch,
+      vaultProvider: new InMemoryVaultProvider(),
+    },
+  );
+  assert.equal(tty3Res.code, 0, tty3Res.stderr);
+  assert.equal(tty3Prompts.length, 1);
+  assert.equal(JSON.parse(tty3Res.stdout).deviceLabel, '天选4-WSL');
+
+  // 5a. doctor checks t3_slot_links & cli_oauth_shared: uniquely 1 T3 slot reports 'ok' (single-slot auto-bridge ready)
+  const docHome = join(dir, 'doc-home');
+  const docPlugin = join(docHome, '.gemini', 'config', 'plugins', 'agy-family-control');
+  const docSlot1 = join(docHome, '.t3', 'userdata', 'providers', 'antigravity', 'd'.repeat(64));
+  mkdirSync(docPlugin, { recursive: true });
+  mkdirSync(join(docSlot1, 'antigravity-acp'), { recursive: true });
+  writeFileSync(join(docSlot1, 'antigravity-acp', 'antigravity-oauth-token-unified'), 'tok', 'utf8');
+
+  const docRes1 = await captureCli(['doctor', '--target', docPlugin, '--data-dir', join(dir, 'doc-state'), '--json'], {
+    env: { HOME: docHome, USERPROFILE: docHome },
+  });
+  const docReport1 = JSON.parse(docRes1.stdout);
+  assert.equal(docReport1.checks.find((c) => c.id === 't3_slot_links')?.status, 'warn');
+  const oauthSingle = docReport1.checks.find((c) => c.id === 'cli_oauth_shared');
+  assert.equal(oauthSingle?.status, 'ok', 'Uniquely 1 T3 OAuth slot must report ok (single-slot auto-bridge ready)');
+  assert.match(oauthSingle?.detail ?? '', /auto-bridge ready/i);
+
+  // 5b. >=2 T3 slots without shared ~/.gemini/antigravity-cli login reports 'warn' (ambiguous)
+  const docSlot2 = join(docHome, '.t3', 'userdata', 'providers', 'antigravity', 'e'.repeat(64));
+  mkdirSync(join(docSlot2, 'antigravity-acp'), { recursive: true });
+  writeFileSync(join(docSlot2, 'antigravity-acp', 'antigravity-oauth-token-unified'), 'tok2', 'utf8');
+
+  const docRes2 = await captureCli(['doctor', '--target', docPlugin, '--data-dir', join(dir, 'doc-state'), '--json'], {
+    env: { HOME: docHome, USERPROFILE: docHome },
+  });
+  const docReport2 = JSON.parse(docRes2.stdout);
+  const oauthMulti = docReport2.checks.find((c) => c.id === 'cli_oauth_shared');
+  assert.equal(oauthMulti?.status, 'warn', '>=2 T3 OAuth slots without shared CLI login must report warn');
+  assert.match(oauthMulti?.detail ?? '', /agy login/);
+
+  // 6. Bundled standalone dist/cli/agy-family-control.mjs executes cleanly with zero node_modules lookup
+  assert.equal(existsSync(DIST_CLI_PATH), true, 'dist/cli/agy-family-control.mjs must exist after build');
+  const distVer = spawnSync(process.execPath, [DIST_CLI_PATH, '--version'], { encoding: 'utf8', shell: false });
+  assert.equal(distVer.status, 0, distVer.stderr);
+  assert.equal(distVer.stdout.trim(), `agy-family-control v${CLI_VERSION}`);
+
+  const distSec = spawnSync(process.execPath, [DIST_CLI_PATH, 'enroll', validUri, '--passkey', 'nope'], {
+    encoding: 'utf8',
+    shell: false,
+  });
+  assert.equal(distSec.status, 1);
+  assert.match(distSec.stderr, /\[security\]/i);
+});

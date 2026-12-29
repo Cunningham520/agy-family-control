@@ -525,6 +525,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
 
     fs.mkdirSync(path.join(pluginRootDir, "dist", "hooks"), { recursive: true });
     fs.mkdirSync(path.join(pluginRootDir, "dist", "mcp-app"), { recursive: true });
+    fs.mkdirSync(path.join(pluginRootDir, "dist", "cli"), { recursive: true });
     fs.mkdirSync(path.join(pluginRootDir, "sidecars", "monitor"), { recursive: true });
     fs.mkdirSync(pluginDataDir, { recursive: true });
     fs.mkdirSync(homeDir, { recursive: true });
@@ -542,6 +543,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
     fs.writeFileSync(path.join(pluginRootDir, "dist", "hooks", "sync-detached.mjs"), "// detached v0.5.0\n", "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "dist", "mcp-app", "server.mjs"), "// mcp server\n", "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "dist", "mcp-app", "app.html"), "<html></html>\n", "utf8");
+    fs.writeFileSync(path.join(pluginRootDir, "dist", "cli", "agy-family-control.mjs"), "// bundled cli\n", "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "sidecars", "monitor", "main.mjs"), "// sidecar\n", "utf8");
 
     // 1. Run scripts/generate-integrity-manifest.mjs programmatically and verify clean -> tampered
@@ -555,7 +557,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
     };
     const generated = genMod.generateIntegrityManifest({ rootDir: pluginRootDir });
     assert.equal(generated.manifest.version, "0.5.1");
-    assert.equal(Object.keys(generated.manifest.files).length, 13);
+    assert.equal(Object.keys(generated.manifest.files).length, 14);
 
     const cleanCheck = await verifyPluginIntegrity(pluginRootDir);
     assert.equal(cleanCheck.status, "verified");
