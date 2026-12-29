@@ -212,13 +212,15 @@ test("sidecars/monitor honors POSIX HOME/APPDATA hygiene, Windows Insiders patte
   const bridgeMod = await import(pathToFileURL(path.join(REPO_ROOT, "sidecars/monitor/composer-hud-bridge.mjs")).href);
   const mainMod = await import(pathToFileURL(path.join(REPO_ROOT, "sidecars/monitor/main.mjs")).href);
 
+  const toPosixSlash = (p: string) => p.replace(/\\/g, "/");
+
   // APPDATA must be ignored on non-win32 platforms
   const linuxUserData = bridgeMod.resolveAntigravityUserDataDir(
     { APPDATA: "C:\\Fake\\Roaming", XDG_CONFIG_HOME: "/tmp/xdg-cfg" },
     "linux",
     "/home/alice",
   );
-  assert.equal(linuxUserData, "/tmp/xdg-cfg/Antigravity");
+  assert.equal(toPosixSlash(linuxUserData), "/tmp/xdg-cfg/Antigravity");
 
   const macHome = ["", "Users", "example"].join("/");
   const macUserData = bridgeMod.resolveAntigravityUserDataDir(
@@ -226,7 +228,7 @@ test("sidecars/monitor honors POSIX HOME/APPDATA hygiene, Windows Insiders patte
     "darwin",
     macHome,
   );
-  assert.equal(macUserData, `${macHome}/Library/Application Support/Antigravity`);
+  assert.equal(toPosixSlash(macUserData), `${macHome}/Library/Application Support/Antigravity`);
 
   // Windows verifyDesktopWorkbench accepts Antigravity - Insiders.exe & resources\app\bin\language_server*.exe
   const bridgeSrc = fs.readFileSync(path.join(REPO_ROOT, "sidecars/monitor/composer-hud-bridge.mjs"), "utf8");
@@ -239,7 +241,7 @@ test("sidecars/monitor honors POSIX HOME/APPDATA hygiene, Windows Insiders patte
     { HOME: "/home/posix-user", USERPROFILE: "/mnt/c/Users/win-user", XDG_STATE_HOME: "" },
     "linux",
   );
-  assert.equal(posixState, "/home/posix-user/.local/state/agy-family-control");
+  assert.equal(toPosixSlash(posixState), "/home/posix-user/.local/state/agy-family-control");
 
   // persistSettingsPatch never modifies quota-state.json
   const statePath = path.join(dir, "quota-state.json");

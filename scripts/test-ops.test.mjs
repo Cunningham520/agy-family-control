@@ -3374,15 +3374,16 @@ test('node-ops-ci Tasks 6/7/8: CLI POSIX HOME-first precedence, install.sh multi
     false,
     'POSIX/WSL2 must not fall back to leaked Windows USERPROFILE when HOME is unset',
   );
-  assert.equal(resolveCanonicalStateDir(mixedEnv, 'linux'), '/home/wsluser/.state/agy-family-control');
+  const normSlash = (p) => p.replace(/\\/g, '/');
+  assert.equal(normSlash(resolveCanonicalStateDir(mixedEnv, 'linux')), '/home/wsluser/.state/agy-family-control');
   assert.equal(
-    resolveCanonicalStateDir(mixedEnv, 'darwin'),
+    normSlash(resolveCanonicalStateDir(mixedEnv, 'darwin')),
     '/home/wsluser/Library/Application Support/agy-family-control/state',
   );
-  assert.ok(resolveLegacyPluginDataDirs(mixedEnv, 'linux')[0].startsWith('/home/wsluser/.gemini/'));
-  assert.ok(resolvePluginInstallDir({ env: mixedEnv, platform: 'linux' }).startsWith('/home/wsluser/.gemini/'));
+  assert.ok(normSlash(resolveLegacyPluginDataDirs(mixedEnv, 'linux')[0]).startsWith('/home/wsluser/.gemini/'));
+  assert.ok(normSlash(resolvePluginInstallDir({ env: mixedEnv, platform: 'linux' })).startsWith('/home/wsluser/.gemini/'));
   assert.equal(
-    resolveAuditLogPath(mixedEnv, 'linux'),
+    normSlash(resolveAuditLogPath(mixedEnv, 'linux')),
     '/home/wsluser/.state/agy-family-control/audit/outbound-audit.jsonl',
   );
 
