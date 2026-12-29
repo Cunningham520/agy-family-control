@@ -2796,8 +2796,11 @@ test('uninstall.ps1 and scripts/install.sh --uninstall --purge-data isolate cust
 });
 
 test('scripts/install.sh links T3 Code <64-hex> slots on install and --uninstall removes only agy-family-control symlinks', (t) => {
-  const bashBin = IS_WIN ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash';
-  if (IS_WIN && !existsSync(bashBin)) return t.skip('Git Bash unavailable');
+  if (IS_WIN) {
+    t.skip('POSIX install.sh symlink tests run on Linux & macOS');
+    return;
+  }
+  const bashBin = 'bash';
   const rootTmp = makeTempDir('agy-fc-sh-t3-');
   t.after(() => rmSync(rootTmp, { recursive: true, force: true }));
 
@@ -2820,38 +2823,35 @@ test('scripts/install.sh links T3 Code <64-hex> slots on install and --uninstall
   mkdirSync(join(slotOtherLink, 'config', 'plugins'), { recursive: true });
   mkdirSync(unrelatedTarget, { recursive: true });
 
-  const toPosix = (p) => (IS_WIN ? p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`) : p);
   const env = {
     ...process.env,
-    HOME: toPosix(fakeHome),
-    XDG_STATE_HOME: toPosix(join(fakeHome, '.local', 'state')),
-    T3CODE_HOME: toPosix(t3Home),
+    HOME: fakeHome,
+    XDG_STATE_HOME: join(fakeHome, '.local', 'state'),
+    T3CODE_HOME: t3Home,
   };
 
-  if (!IS_WIN) {
-    const otherLinkPath = join(slotOtherLink, 'config', 'plugins', 'agy-family-control');
-    symlinkSync(unrelatedTarget, otherLinkPath, 'dir');
+  const otherLinkPath = join(slotOtherLink, 'config', 'plugins', 'agy-family-control');
+  symlinkSync(unrelatedTarget, otherLinkPath, 'dir');
 
-    const installRes = spawnSync(
-      bashBin,
-      ['--noprofile', '--norc', toPosix(INSTALL_SH), '--source', toPosix(sourceDir), '--target', toPosix(targetDir), '--data-dir', toPosix(dataDir), '--force'],
-      { encoding: 'utf8', env },
-    );
-    assert.equal(installRes.status, 0, `install.sh failed:\n${installRes.stdout}\n${installRes.stderr}`);
-    assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control', 'plugin.json')), true, 'T3 slot must be linked on install');
-    assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must not be overwritten');
-    assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must not be overwritten');
+  const installRes = spawnSync(
+    bashBin,
+    ['--noprofile', '--norc', INSTALL_SH, '--source', sourceDir, '--target', targetDir, '--data-dir', dataDir, '--force'],
+    { encoding: 'utf8', env },
+  );
+  assert.equal(installRes.status, 0, `install.sh failed:\n${installRes.stdout}\n${installRes.stderr}`);
+  assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control', 'plugin.json')), true, 'T3 slot must be linked on install');
+  assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must not be overwritten');
+  assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must not be overwritten');
 
-    const uninstallRes = spawnSync(
-      bashBin,
-      ['--noprofile', '--norc', toPosix(INSTALL_SH), '--uninstall', '--target', toPosix(targetDir), '--data-dir', toPosix(dataDir)],
-      { encoding: 'utf8', env },
-    );
-    assert.equal(uninstallRes.status, 0, `install.sh --uninstall failed:\n${uninstallRes.stdout}\n${uninstallRes.stderr}`);
-    assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control')), false, 'T3 slot symlink must be removed on uninstall');
-    assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must be preserved on uninstall');
-    assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must be preserved on uninstall');
-  }
+  const uninstallRes = spawnSync(
+    bashBin,
+    ['--noprofile', '--norc', INSTALL_SH, '--uninstall', '--target', targetDir, '--data-dir', dataDir],
+    { encoding: 'utf8', env },
+  );
+  assert.equal(uninstallRes.status, 0, `install.sh --uninstall failed:\n${uninstallRes.stdout}\n${uninstallRes.stderr}`);
+  assert.equal(existsSync(join(slotLink, 'config', 'plugins', 'agy-family-control')), false, 'T3 slot symlink must be removed on uninstall');
+  assert.equal(readFileSync(join(slotRealDir, 'config', 'plugins', 'agy-family-control', 'sentinel.txt'), 'utf8'), 'keep', 'Real directory must be preserved on uninstall');
+  assert.equal(lstatSync(otherLinkPath).isSymbolicLink(), true, 'Unrelated symlink must be preserved on uninstall');
 });
 
 test('Bug #3 cross-OS CLI PATH shim parity: install.sh manages both agy-fc & agy-family-control symlinks and install.ps1/uninstall.ps1 implement safe .cmd shims', (t) => {
@@ -3397,120 +3397,121 @@ test('node-ops-ci Tasks 6/7/8: CLI POSIX HOME-first precedence, install.sh multi
   assert.ok(psRelText.includes('AGY_FC_RELEASE_PUBKEY_SPKI_B64'));
   assert.ok(psRelText.includes('attestation verify'));
 
-  // Task 7 & 8: Live bash tests for scripts/install.sh
-  const bash = IS_WIN ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash';
-  if (IS_WIN && !existsSync(bash)) return t.skip('Git Bash unavailable');
+  // Task 7 & 8: Live bash tests for scripts/install.sh (POSIX Linux & macOS; Windows CI tests install.ps1/uninstall.ps1)
+  if (!IS_WIN) {
+    const bash = 'bash';
+    const tmp = makeTempDir('agy-fc-install-sh-ops-');
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
 
-  const tmp = makeTempDir('agy-fc-install-sh-ops-');
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    // 7a) Multi-node probe skips older node 20.11.0 first on PATH and picks real Node >= 22.5.0
+    const fakeOldBin = join(tmp, 'old-bin');
+    mkdirSync(fakeOldBin, { recursive: true });
+    writeFileSync(join(fakeOldBin, 'node'), '#!/usr/bin/env sh\necho 20.11.0\n', { mode: 0o755 });
+    const fixture = join(tmp, 'src-fixture');
+    mkdirSync(fixture, { recursive: true });
+    stageValidPluginFixture(fixture);
+    const targetDir = join(tmp, 'installed-plugin');
+    const dataDir = join(tmp, 'installed-data');
 
-  // 7a) Multi-node probe skips older node 20.11.0 first on PATH and picks real Node >= 22.5.0
-  const fakeOldBin = join(tmp, 'old-bin');
-  mkdirSync(fakeOldBin, { recursive: true });
-  writeFileSync(join(fakeOldBin, 'node'), '#!/usr/bin/env sh\necho 20.11.0\n', { mode: 0o755 });
-  const fixture = join(tmp, 'src-fixture');
-  mkdirSync(fixture, { recursive: true });
-  stageValidPluginFixture(fixture);
-  const targetDir = join(tmp, 'installed-plugin');
-  const dataDir = join(tmp, 'installed-data');
+    const multiNodeRes = spawnSync(
+      bash,
+      ['--noprofile', '--norc', INSTALL_SH, '--source', fixture, '--target', `${targetDir}///`, '--data-dir', `${dataDir}/`, '--force'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${fakeOldBin}:${dirname(process.execPath)}:${process.env.PATH || ''}` },
+        timeout: 30_000,
+      },
+    );
+    assert.equal(multiNodeRes.status, 0, `install.sh failed:\n${multiNodeRes.stdout}\n${multiNodeRes.stderr}`);
+    assert.ok(multiNodeRes.stdout.includes(`"${targetDir}/install.sh" --uninstall`), `Expected clean uninstall hint in:\n${multiNodeRes.stdout}`);
+    assert.equal(existsSync(join(targetDir, 'install.sh')), true, 'install.sh must be copied into TARGET_DIR');
 
-  const multiNodeRes = spawnSync(
-    bash,
-    ['--noprofile', '--norc', INSTALL_SH, '--source', fixture, '--target', `${targetDir}///`, '--data-dir', `${dataDir}/`, '--force'],
-    {
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${fakeOldBin}:${dirname(process.execPath)}:${process.env.PATH || ''}` },
-      timeout: 30_000,
-    },
-  );
-  assert.equal(multiNodeRes.status, 0, `install.sh failed:\n${multiNodeRes.stdout}\n${multiNodeRes.stderr}`);
-  assert.ok(multiNodeRes.stdout.includes(`"${targetDir}/install.sh" --uninstall`), `Expected clean uninstall hint in:\n${multiNodeRes.stdout}`);
-  assert.equal(existsSync(join(targetDir, 'install.sh')), true, 'install.sh must be copied into TARGET_DIR');
+    // 7b) Self-uninstall directly from ${TARGET_DIR}/install.sh removes TARGET_DIR cleanly
+    const uninstRes = spawnSync(
+      bash,
+      ['--noprofile', '--norc', join(targetDir, 'install.sh'), '--uninstall', '--target', `${targetDir}//`, '--data-dir', dataDir, '--purge-data'],
+      { encoding: 'utf8', timeout: 20_000 },
+    );
+    assert.equal(uninstRes.status, 0, `self-uninstall failed:\n${uninstRes.stdout}\n${uninstRes.stderr}`);
+    assert.equal(existsSync(targetDir), false);
 
-  // 7b) Self-uninstall directly from ${TARGET_DIR}/install.sh removes TARGET_DIR cleanly
-  const uninstRes = spawnSync(
-    bash,
-    ['--noprofile', '--norc', join(targetDir, 'install.sh'), '--uninstall', '--target', `${targetDir}//`, '--data-dir', dataDir, '--purge-data'],
-    { encoding: 'utf8', timeout: 20_000 },
-  );
-  assert.equal(uninstRes.status, 0, `self-uninstall failed:\n${uninstRes.stdout}\n${uninstRes.stderr}`);
-  assert.equal(existsSync(targetDir), false);
+    // 7c) Zip-Slip precheck rejects unsafe tar.gz and zip archives before extraction
+    const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8', timeout: 15_000 });
+    if (pyCheck.status === 0) {
+      // Craft genuine traversal members via Python tarfile (GNU tar strips ../ at creation time)
+      for (const badMember of ['../escape.txt', '/etc/escape.txt', 'dir\\\\escape.txt']) {
+        const badTar = join(tmp, `evil-${badMember.replace(/[^a-z0-9]/gi, '_')}.tar.gz`);
+        spawnSync(
+          'python3',
+          [
+            '-c',
+            'import io,sys,tarfile; tf=tarfile.open(sys.argv[1],"w:gz"); ti=tarfile.TarInfo(sys.argv[2]); ti.size=1; tf.addfile(ti,io.BytesIO(b"x")); tf.close()',
+            badTar,
+            badMember,
+          ],
+          { encoding: 'utf8', timeout: 15_000 },
+        );
+        const badTarHash = createHash('sha256').update(readFileSync(badTar)).digest('hex');
+        const tarSums = join(tmp, 'TAR_SHA256SUMS.txt');
+        writeFileSync(tarSums, `${badTarHash}  ${badTar.split(/[\\/]/).pop()}\n`);
+        const badTarRes = spawnSync(
+          bash,
+          ['--noprofile', '--norc', INSTALL_SH, '--archive', badTar, '--checksums', tarSums, '--target', join(tmp, 't1'), '--data-dir', join(tmp, 'd1')],
+          { encoding: 'utf8', timeout: 15_000 },
+        );
+        assert.notEqual(badTarRes.status, 0, `Expected tar member '${badMember}' to be rejected`);
+        assert.match(badTarRes.stderr, /Unsafe archive entry/i);
+      }
 
-  // 7c) Zip-Slip precheck rejects unsafe tar.gz and zip archives before extraction
-  const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
-  if (pyCheck.status === 0) {
-    // Craft genuine traversal members via Python tarfile (GNU tar strips ../ at creation time)
-    for (const badMember of ['../escape.txt', '/etc/escape.txt', 'dir\\\\escape.txt']) {
-      const badTar = join(tmp, `evil-${badMember.replace(/[^a-z0-9]/gi, '_')}.tar.gz`);
-      spawnSync(
-        'python3',
-        [
-          '-c',
-          'import io,sys,tarfile; tf=tarfile.open(sys.argv[1],"w:gz"); ti=tarfile.TarInfo(sys.argv[2]); ti.size=1; tf.addfile(ti,io.BytesIO(b"x")); tf.close()',
-          badTar,
-          badMember,
-        ],
-        { encoding: 'utf8' },
-      );
-      const badTarHash = createHash('sha256').update(readFileSync(badTar)).digest('hex');
-      const tarSums = join(tmp, 'TAR_SHA256SUMS.txt');
-      writeFileSync(tarSums, `${badTarHash}  ${badTar.split(/[\\/]/).pop()}\n`);
-      const badTarRes = spawnSync(
-        bash,
-        ['--noprofile', '--norc', INSTALL_SH, '--archive', badTar, '--checksums', tarSums, '--target', join(tmp, 't1'), '--data-dir', join(tmp, 'd1')],
-        { encoding: 'utf8', timeout: 15_000 },
-      );
-      assert.notEqual(badTarRes.status, 0, `Expected tar member '${badMember}' to be rejected`);
-      assert.match(badTarRes.stderr, /Unsafe archive entry/i);
+      for (const badMember of ['../escape.txt', '/etc/escape.txt', 'dir\\\\escape.txt']) {
+        const badZip = join(tmp, `evil-${badMember.replace(/[^a-z0-9]/gi, '_')}.zip`);
+        spawnSync(
+          'python3',
+          ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr(sys.argv[2],"x"); z.close()', badZip, badMember],
+          { encoding: 'utf8', timeout: 15_000 },
+        );
+        const badZipHash = createHash('sha256').update(readFileSync(badZip)).digest('hex');
+        const zipSums = join(tmp, 'ZIP_SHA256SUMS.txt');
+        writeFileSync(zipSums, `${badZipHash}  ${badZip.split(/[\\/]/).pop()}\n`);
+        const badZipRes = spawnSync(
+          bash,
+          ['--noprofile', '--norc', INSTALL_SH, '--archive', badZip, '--checksums', zipSums, '--target', join(tmp, 't2'), '--data-dir', join(tmp, 'd2')],
+          { encoding: 'utf8', timeout: 15_000 },
+        );
+        assert.notEqual(badZipRes.status, 0, `Expected zip member '${badMember}' to be rejected`);
+        assert.match(badZipRes.stderr + badZipRes.stdout, /Unsafe (archive|zip) entry/i);
+      }
     }
 
-    for (const badMember of ['../escape.txt', '/etc/escape.txt', 'dir\\\\escape.txt']) {
-      const badZip = join(tmp, `evil-${badMember.replace(/[^a-z0-9]/gi, '_')}.zip`);
-      spawnSync(
-        'python3',
-        ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr(sys.argv[2],"x"); z.close()', badZip, badMember],
-      );
-      const badZipHash = createHash('sha256').update(readFileSync(badZip)).digest('hex');
-      const zipSums = join(tmp, 'ZIP_SHA256SUMS.txt');
-      writeFileSync(zipSums, `${badZipHash}  ${badZip.split(/[\\/]/).pop()}\n`);
-      const badZipRes = spawnSync(
-        bash,
-        ['--noprofile', '--norc', INSTALL_SH, '--archive', badZip, '--checksums', zipSums, '--target', join(tmp, 't2'), '--data-dir', join(tmp, 'd2')],
-        { encoding: 'utf8', timeout: 15_000 },
-      );
-      assert.notEqual(badZipRes.status, 0, `Expected zip member '${badMember}' to be rejected`);
-      assert.match(badZipRes.stderr + badZipRes.stdout, /Unsafe (archive|zip) entry/i);
-    }
+    // 8a) Ed25519 signature verification in install.sh accepts valid sig and rejects tampered sig
+    const { generateKeyPairSync, sign } = await import('node:crypto');
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const pubSpkiB64 = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const sigFixtureArchive = join(tmp, 'sigtest.bin');
+    writeFileSync(sigFixtureArchive, 'hello-supply-chain');
+    const sigArchiveHash = createHash('sha256').update('hello-supply-chain').digest('hex');
+    const sumsFile = join(tmp, 'SIG_SHA256SUMS.txt');
+    const sumsBytes = Buffer.from(`${sigArchiveHash}  sigtest.bin\n`, 'utf8');
+    writeFileSync(sumsFile, sumsBytes);
+    const sigFile = `${sumsFile}.sig`;
+    writeFileSync(sigFile, sign(null, sumsBytes, privateKey).toString('base64') + '\n', 'utf8');
+
+    const sigOk = spawnSync(
+      bash,
+      ['--noprofile', '--norc', INSTALL_SH, '--archive', sigFixtureArchive, '--checksums', sumsFile, '--sig', sigFile, '--target', join(tmp, 't3'), '--data-dir', join(tmp, 'd3')],
+      { encoding: 'utf8', env: { ...process.env, AGY_FC_RELEASE_PUBKEY_SPKI_B64: pubSpkiB64 }, timeout: 15_000 },
+    );
+    // Stops at unsupported format AFTER verifying Ed25519 signature and SHA-256
+    assert.match(sigOk.stdout + sigOk.stderr, /Ed25519 signature verified OK/);
+    assert.match(sigOk.stdout + sigOk.stderr, /SHA-256 verified OK/);
+
+    writeFileSync(sigFile, Buffer.alloc(64, 0xaa).toString('base64') + '\n', 'utf8');
+    const sigBad = spawnSync(
+      bash,
+      ['--noprofile', '--norc', INSTALL_SH, '--archive', sigFixtureArchive, '--checksums', sumsFile, '--sig', sigFile, '--target', join(tmp, 't4'), '--data-dir', join(tmp, 'd4')],
+      { encoding: 'utf8', env: { ...process.env, AGY_FC_RELEASE_PUBKEY_SPKI_B64: pubSpkiB64 }, timeout: 15_000 },
+    );
+    assert.notEqual(sigBad.status, 0);
+    assert.match(sigBad.stderr, /Ed25519 signature verification FAILED/);
   }
-
-  // 8a) Ed25519 signature verification in install.sh accepts valid sig and rejects tampered sig
-  const { generateKeyPairSync, sign } = await import('node:crypto');
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const pubSpkiB64 = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
-  const sigFixtureArchive = join(tmp, 'sigtest.bin');
-  writeFileSync(sigFixtureArchive, 'hello-supply-chain');
-  const sigArchiveHash = createHash('sha256').update('hello-supply-chain').digest('hex');
-  const sumsFile = join(tmp, 'SIG_SHA256SUMS.txt');
-  const sumsBytes = Buffer.from(`${sigArchiveHash}  sigtest.bin\n`, 'utf8');
-  writeFileSync(sumsFile, sumsBytes);
-  const sigFile = `${sumsFile}.sig`;
-  writeFileSync(sigFile, sign(null, sumsBytes, privateKey).toString('base64') + '\n', 'utf8');
-
-  const sigOk = spawnSync(
-    bash,
-    ['--noprofile', '--norc', INSTALL_SH, '--archive', sigFixtureArchive, '--checksums', sumsFile, '--sig', sigFile, '--target', join(tmp, 't3'), '--data-dir', join(tmp, 'd3')],
-    { encoding: 'utf8', env: { ...process.env, AGY_FC_RELEASE_PUBKEY_SPKI_B64: pubSpkiB64 }, timeout: 15_000 },
-  );
-  // Stops at unsupported format AFTER verifying Ed25519 signature and SHA-256
-  assert.match(sigOk.stdout + sigOk.stderr, /Ed25519 signature verified OK/);
-  assert.match(sigOk.stdout + sigOk.stderr, /SHA-256 verified OK/);
-
-  writeFileSync(sigFile, Buffer.alloc(64, 0xaa).toString('base64') + '\n', 'utf8');
-  const sigBad = spawnSync(
-    bash,
-    ['--noprofile', '--norc', INSTALL_SH, '--archive', sigFixtureArchive, '--checksums', sumsFile, '--sig', sigFile, '--target', join(tmp, 't4'), '--data-dir', join(tmp, 'd4')],
-    { encoding: 'utf8', env: { ...process.env, AGY_FC_RELEASE_PUBKEY_SPKI_B64: pubSpkiB64 }, timeout: 15_000 },
-  );
-  assert.notEqual(sigBad.status, 0);
-  assert.match(sigBad.stderr, /Ed25519 signature verification FAILED/);
 });

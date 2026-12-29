@@ -11,10 +11,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   windows-verify:
     name: Windows 11 Build, Test & Zero-PII Gate
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +48,7 @@ jobs:
         run: pnpm version:check
 
       - name: Run workspace, canary & operations test suites
-        run: pnpm -r --workspace-concurrency=1 test && node ./scripts/test-ops.test.mjs
+        run: pnpm -r --workspace-concurrency=1 test && node --test --test-timeout=120000 ./scripts/test-ops.test.mjs
 
       - name: Dry-run Cloudflare Worker deployment bundle
         shell: pwsh
@@ -85,6 +90,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -113,7 +119,7 @@ jobs:
         run: pnpm version:check
 
       - name: Run cross-OS workspace & operations tests
-        run: pnpm -r --workspace-concurrency=1 test && node ./scripts/test-ops.test.mjs
+        run: pnpm -r --workspace-concurrency=1 test && node --test --test-timeout=120000 ./scripts/test-ops.test.mjs
 
       - name: Run OSS Zero-PII & domain neutrality gate
         run: node scripts/check-oss-clean.mjs --skip-agy-validate
@@ -139,6 +145,7 @@ jobs:
     needs: [windows-verify, cross-os-verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write

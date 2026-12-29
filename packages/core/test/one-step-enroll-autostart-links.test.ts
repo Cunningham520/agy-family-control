@@ -129,6 +129,7 @@ function createMockLsServer(state: {
       }),
     close: () =>
       new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };
@@ -382,7 +383,7 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     assert.deepEqual(spawns[0].argv, ["server", "start"]);
     assert.equal(spawns[0].hasApiKey, false);
     assert.equal(spawns[0].hasBaseUrl, false);
-    assert.equal(spawns[0].forceFileToken, "1");
+    assert.equal(spawns[0].forceFileToken, process.platform === "linux" ? "1" : null);
     assert.equal(spawns[0].geminiHome, null, "Non-T3 custom GEMINI_HOME must be cleared so shared CLI token is used");
 
     // Guard 3: Cooldown lock suppresses second spawn within 60s even if cli-server.json disappears
@@ -399,6 +400,28 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     );
     const spawnsAfterCooldown = fs.readFileSync(capturePath, "utf8").trim().split("\n");
     assert.equal(spawnsAfterCooldown.length, 1, "60s cooldown must suppress second spawn");
+
+    // Guard 4: Explicit Linux headless platform check verifies AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1" on all host OSes (including macOS)
+    const linuxConn = await tryAutostartCliDaemon({
+      pluginDataDir: path.join(tmpRoot, "state-linux-explicit"),
+      lsOptions: {
+        userHomeDir: homeDir,
+        env: { ...baseEnv, DISPLAY: "", WAYLAND_DISPLAY: "" },
+        platform: "linux",
+        healthTimeoutMs: 500,
+      },
+      pollTimeoutMs: 1_500,
+      pollStepMs: 50,
+    });
+    assert.ok(linuxConn, "Expected explicit Linux headless autostart to connect");
+    assert.equal(linuxConn.source, "cli_daemon");
+    const spawnsAfterLinux = fs
+      .readFileSync(capturePath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(spawnsAfterLinux.length, 2);
+    assert.equal(spawnsAfterLinux[1].forceFileToken, "1");
   });
 
   it("Bug #2: auto-starts pure T3 Code single-slot OAuth via intra-slot seed without writing global ~/.gemini/antigravity-cli", async (t) => {

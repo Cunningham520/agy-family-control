@@ -150,6 +150,7 @@ test("PreToolUse with >256 KiB stdin still enforces restricted_family and zeroCr
     env,
     stdinOverflowed: true,
     input: {},
+    onSpawnDetached: () => {},
   });
   assert.equal(restrictedRes.decision, "deny");
 

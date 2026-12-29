@@ -491,10 +491,14 @@ describe("core-db-acct targeted regression suite (all 9 fixes)", () => {
       enableRealtimeWs: false,
     });
 
-    t.after(() => {
+    t.after(async () => {
       runtime.close();
-      mockLs.close();
-      mockHub.close();
+      mockLs.closeAllConnections?.();
+      mockHub.closeAllConnections?.();
+      await Promise.all([
+        new Promise<void>((r) => mockLs.close(() => r())),
+        new Promise<void>((r) => mockHub.close(() => r())),
+      ]);
       derived.zeroizeMasterKey();
       edKp.zeroizePrivateKey();
       safeRemoveRecursiveSync(sandbox);
@@ -965,6 +969,7 @@ describe("core-db-acct targeted regression suite (all 9 fixes)", () => {
     const bigDb = makeHotDb(convDir, "a-big", 200_000);
     const smallDb = makeHotDb(convDir, "z-small", 0);
     const stateDb = new LocalStateDatabase(dir);
+    let bigDbClosed = false;
     try {
       // Direct calibrateSessionFromSqlite budget cap check
       const calRes = calibrateSessionFromSqlite(path.join(convDir, "a-big.db"), {
@@ -974,11 +979,12 @@ describe("core-db-acct targeted regression suite (all 9 fixes)", () => {
       assert.equal(calRes.calibrated, false);
       assert.equal(calRes.budgetExceeded, true);
 
-      // scanBrainDirectoryIncremental with a tight batch cap via a mocked >64 MiB single file?
-      // Simulate by making `a-big.db` exceed 64 MiB via sparse file? Safer: test single-file cap
-      // using a 65 MiB sparse `-wal` file so we don't allocate real disk pages on tmpfs.
+      // Close bigDb before creating the synthetic 65 MiB sparse `-wal` file so Windows NTFS
+      // never hits an open SQLite handle lock on ftruncateSync.
+      bigDb.close();
+      bigDbClosed = true;
       const bigWalPath = path.join(convDir, "a-big.db-wal");
-      const fd = fs.openSync(bigWalPath, "a");
+      const fd = fs.openSync(bigWalPath, "w");
       fs.ftruncateSync(fd, 65 * 1024 * 1024);
       fs.closeSync(fd);
 
@@ -999,7 +1005,7 @@ describe("core-db-acct targeted regression suite (all 9 fixes)", () => {
       // Small DB (`z-small.db`) MUST still have been scanned cleanly despite `a-big` exceeding cap!
       assert.equal(scanRes.newScannedStepsCount, 1);
     } finally {
-      bigDb.close();
+      if (!bigDbClosed) bigDb.close();
       smallDb.close();
       stateDb.close();
     }
