@@ -8,7 +8,7 @@ import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {zipSync} from "fflate";
 import {APP_VERSION} from "../src/types.ts";
-import {applyRelease, compareStableVersions, newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
+import {applyRelease, compareStableVersions, newer, prepareRelease, PluginUpdater, releaseBuild, safeToSwitch} from "../src/updater.ts";
 
 test("stable releases are compared numerically; no downgrade, prerelease, or invalid-version coercion",()=>{
   assert.ok(newer("0.10.0","0.9.9"));
@@ -454,4 +454,155 @@ test("U30: real applyRelease upgrades an existing installation on Windows (detac
     assert.equal(v2.status, "verified");
     assert.equal(v2.version, APP_VERSION);
   }
+});
+
+test("safeToSwitch treats missing ProtoJSON conversations and non-running states as idle, blocks RUNNING/CANCELLING, and handles 404/405/501", async () => {
+  const conn = { baseUrl: "http://127.0.0.1:41234", csrfToken: "tok", pid: 1234, lsVersion: null, source: "daemon_hub" as const };
+  const idleActivity = {
+    lsReachable: true,
+    activeTopConversationIds: [],
+    activeChildConversationIds: [],
+    activePresenceLockFiles: [],
+    busyConversationIds: [],
+    rootByConversationId: {},
+  } as never;
+  const discover = async () => conn;
+
+  // Missing `conversations` field (ProtoJSON omits empty repeated fields) -> true
+  assert.equal(
+    await safeToSwitch({
+      discover,
+      inspect: async () => idleActivity,
+      rpc: async () => ({}) as never,
+    }),
+    true,
+  );
+
+  // Non-running states (ERROR/CANCELED/UNSPECIFIED/IDLE) must NOT hang updater for 3h
+  assert.equal(
+    await safeToSwitch({
+      discover,
+      inspect: async () => idleActivity,
+      rpc: async () => ({
+        conversations: [
+          { state: { runState: "RUN_STATE_IDLE" } },
+          { state: { runState: "RUN_STATE_ERROR" } },
+          { state: { runState: "RUN_STATE_CANCELED" } },
+          { state: { runState: "RUN_STATE_UNSPECIFIED" } },
+        ],
+      }) as never,
+    }),
+    true,
+  );
+
+  // RUNNING and CANCELLING must block switch
+  for (const rs of ["RUN_STATE_RUNNING", "RUN_STATE_CANCELLING"]) {
+    assert.equal(
+      await safeToSwitch({
+        discover,
+        inspect: async () => idleActivity,
+        rpc: async () => ({ conversations: [{ state: { runState: rs } }] }) as never,
+      }),
+      false,
+    );
+  }
+
+  // HTTP 404/405/501 with empty presence locks -> true (LS v2.39+/CLI/IDE)
+  for (const code of [404, 405, 501]) {
+    assert.equal(
+      await safeToSwitch({
+        discover,
+        inspect: async () => idleActivity,
+        rpc: async () => { throw new Error(`Connect RPC /product.v1.ConversationService/ListConversations returned HTTP ${code}`); },
+      }),
+      true,
+    );
+  }
+
+  // HTTP 404 with active presence lock file -> false
+  assert.equal(
+    await safeToSwitch({
+      discover,
+      inspect: async () => ({
+        lsReachable: true,
+        activeTopConversationIds: [],
+        activeChildConversationIds: [],
+        activePresenceLockFiles: ["conv-1.lock"],
+      } as never),
+      rpc: async () => { throw new Error("Connect RPC returned HTTP 404"); },
+    }),
+    false,
+  );
+
+  // HTTP 500 -> false
+  assert.equal(
+    await safeToSwitch({
+      discover,
+      inspect: async () => idleActivity,
+      rpc: async () => { throw new Error("Connect RPC returned HTTP 500"); },
+    }),
+    false,
+  );
+});
+
+test("PluginUpdater.claim recovers 0-byte, corrupt JSON, and stale-mtime lock files and supports symlinked $HOME", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fc-lock-sym-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const realHome = path.join(tmp, "real-home");
+  const pluginDir = path.join(realHome, ".gemini", "config", "plugins", "agy-family-control");
+  const stateDir = path.join(tmp, "state");
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: "agy-family-control", version: APP_VERSION }));
+
+  // Symlinked $HOME ancestor (plugin dir itself is NOT a symlink)
+  const linkHome = path.join(tmp, "link-home");
+  let symlinkInstallRoot = pluginDir;
+  try {
+    fs.symlinkSync(realHome, linkHome, process.platform === "win32" ? "junction" : "dir");
+    symlinkInstallRoot = path.join(linkHome, ".gemini", "config", "plugins", "agy-family-control");
+  } catch {
+    // Skip symlink sub-check if OS denies symlink creation
+  }
+
+  let checks = 0;
+  const makeUpdater = () =>
+    new PluginUpdater(pluginDir, stateDir, {
+      latestVersion: async () => { checks++; return APP_VERSION; },
+    }, symlinkInstallRoot);
+
+  // 1. 0-byte lock file -> recovered
+  const lockPath = path.join(stateDir, "release-check.json.lock");
+  fs.writeFileSync(lockPath, "");
+  assert.equal((await makeUpdater().check(true)).phase, "current");
+  assert.equal(checks, 1);
+
+  // 2. Corrupt JSON lock file -> recovered
+  fs.writeFileSync(lockPath, "{broken");
+  assert.equal((await makeUpdater().check(true)).phase, "current");
+  assert.equal(checks, 2);
+
+  // 3. Valid JSON without pid, older than 10s -> recovered
+  fs.writeFileSync(lockPath, JSON.stringify({ note: "stale" }));
+  const oldTime = (Date.now() - 15_000) / 1000;
+  fs.utimesSync(lockPath, oldTime, oldTime);
+  assert.equal((await makeUpdater().check(true)).phase, "current");
+  assert.equal(checks, 3);
+
+  // 4. Valid JSON without pid, fresh (<10s, non-empty) -> busy
+  fs.writeFileSync(lockPath, JSON.stringify({ note: "fresh" }));
+  assert.deepEqual(await makeUpdater().check(true), { phase: "failed", reason: "busy" });
+  assert.equal(checks, 3);
+  fs.unlinkSync(lockPath);
+
+  // 5. server.ts registers SIGINT and SIGTERM handlers calling cleanupAll and process.exit(0)
+  const serverSrc = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/server.ts"),
+    "utf8",
+  );
+  assert.match(serverSrc, /process\.once\("exit",\s*cleanupAll\)/);
+  assert.match(serverSrc, /process\.once\("SIGINT",\s*exitOnSignal\)/);
+  assert.match(serverSrc, /process\.once\("SIGTERM",\s*exitOnSignal\)/);
+  assert.match(serverSrc, /cleanupAll\(\);\s*\n\s*process\.exit\(0\);/);
 });

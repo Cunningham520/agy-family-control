@@ -191,6 +191,7 @@ import {
   findForbiddenWireKey,
   getNowMs,
   hmacSha256Hex,
+  timingSafeEqualStrings,
 } from "./types.ts";
 import { motionModule } from "./tide/tide-motion.generated.ts";
 import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from "./web-assets.ts";
@@ -217,8 +218,21 @@ function checkFallbackRateLimit(
     buckets = new Map();
     fallbackRateLimitBuckets.set(scopeKey, buckets);
   }
+  if (buckets.size > 1024) {
+    for (const [k, v] of buckets) {
+      if (v.resetAtMs <= nowMs) {
+        buckets.delete(k);
+      }
+    }
+  }
   const entry = buckets.get(key);
   if (!entry || entry.resetAtMs <= nowMs) {
+    if (!entry && buckets.size >= 10_000) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey !== undefined) {
+        buckets.delete(oldestKey);
+      }
+    }
     buckets.set(key, { count: 1, resetAtMs: nowMs + windowMs });
     return true;
   }
@@ -252,7 +266,21 @@ async function checkEphemeralIpRateLimit(
   fallbackLimit: number,
   nowMs: number,
 ): Promise<boolean> {
-  const transientIp = request.headers.get("CF-Connecting-IP") ?? "";
+  const internalRlToken = env.__AGY_NODE_INTERNAL_RL_TOKEN?.trim() ?? "";
+  let transientIp = "";
+  if (internalRlToken) {
+    const providedToken =
+      request.headers.get("X-Agy-Internal-Rl-Token")?.trim() ?? "";
+    if (
+      providedToken &&
+      timingSafeEqualStrings(providedToken, internalRlToken)
+    ) {
+      transientIp =
+        request.headers.get("X-Agy-Internal-Client-Ip")?.trim() ?? "";
+    }
+  } else {
+    transientIp = request.headers.get("CF-Connecting-IP") ?? "";
+  }
   const rlSecret =
     env.EPHEMERAL_RL_SECRET || env.SERVER_ACCESS_PEPPER || "ephemeral-rl";
   const key = transientIp
@@ -459,6 +487,25 @@ async function notifyDoPolicyUpdated(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+async function notifyAllFamiliesPolicyUpdated(
+  env: Env,
+  reason: InternalPolicyNotifyRequest["reason"],
+): Promise<void> {
+  const res = await env.DB.prepare(
+    `SELECT family_id, policy_revision FROM families`,
+  ).all<{ family_id: string; policy_revision: number }>();
+  const rows = res.results ?? [];
+  await Promise.all(
+    rows.map((f) =>
+      notifyDoPolicyUpdated(env, {
+        familyId: f.family_id,
+        policyRevision: Number(f.policy_revision ?? 1),
+        reason,
+      }),
+    ),
+  );
 }
 
 async function broadcastDoEvent(
@@ -707,6 +754,7 @@ async function checkDevicePrincipalBinding(
       matchedFamilyAccount: boolean;
       role: "admin" | "member" | null;
       accessPolicy: "authorized" | "restricted" | null;
+      isActive?: boolean;
       boundAccounts: string[];
     }
   | { ok: false; status: 403; errorCode: string }
@@ -795,6 +843,7 @@ async function checkDevicePrincipalBinding(
     matchedFamilyAccount: true,
     role: memberRow.role,
     accessPolicy: effectiveAccessPolicy,
+    isActive,
     boundAccounts,
   };
 }
@@ -1793,6 +1842,12 @@ async function handleAgentApiHost(
         binding.status,
       );
     }
+    if (binding.isActive === false) {
+      return agentJson({ error: "member_inactive", serverTimeMs: nowMs }, 403);
+    }
+    if (binding.role !== "admin" && binding.accessPolicy !== "authorized") {
+      return agentJson({ error: "member_restricted", serverTimeMs: nowMs }, 403);
+    }
     const payload = await listChatRoomsForAccount(env.DB, {
       familyId: auth.device.family_id,
       accountBlindId,
@@ -1864,6 +1919,12 @@ async function handleAgentApiHost(
         binding.status,
       );
     }
+    if (binding.isActive === false) {
+      return agentJson({ error: "member_inactive", serverTimeMs: nowMs }, 403);
+    }
+    if (binding.role !== "admin" && binding.accessPolicy !== "authorized") {
+      return agentJson({ error: "member_restricted", serverTimeMs: nowMs }, 403);
+    }
 
     const res = await createChatRoomInD1(env.DB, {
       familyId: auth.device.family_id,
@@ -1924,6 +1985,12 @@ async function handleAgentApiHost(
         { error: binding.errorCode, serverTimeMs: nowMs },
         binding.status,
       );
+    }
+    if (binding.isActive === false) {
+      return agentJson({ error: "member_inactive", serverTimeMs: nowMs }, 403);
+    }
+    if (binding.role !== "admin" && binding.accessPolicy !== "authorized") {
+      return agentJson({ error: "member_restricted", serverTimeMs: nowMs }, 403);
     }
     const res = await listChatMessagesInD1(env.DB, {
       familyId: auth.device.family_id,
@@ -2015,6 +2082,12 @@ async function handleAgentApiHost(
         { error: binding.errorCode, serverTimeMs: nowMs },
         binding.status,
       );
+    }
+    if (binding.isActive === false) {
+      return agentJson({ error: "member_inactive", serverTimeMs: nowMs }, 403);
+    }
+    if (binding.role !== "admin" && binding.accessPolicy !== "authorized") {
+      return agentJson({ error: "member_restricted", serverTimeMs: nowMs }, 403);
     }
 
     const effectiveSentAtMs = validated.data.sentAtMs ?? nowMs;
@@ -2124,6 +2197,12 @@ async function handleAgentApiHost(
         { error: binding.errorCode, serverTimeMs: nowMs },
         binding.status,
       );
+    }
+    if (binding.isActive === false) {
+      return agentJson({ error: "member_inactive", serverTimeMs: nowMs }, 403);
+    }
+    if (binding.role !== "admin" && binding.accessPolicy !== "authorized") {
+      return agentJson({ error: "member_restricted", serverTimeMs: nowMs }, 403);
     }
 
     const issued = await issueWebHandoffToken(env.DB, env.SERVER_ACCESS_PEPPER, {
@@ -4041,6 +4120,7 @@ async function handleDashboardHost(
       nextLoginHash = await computeAccessLoginHashHex(
         env.SERVER_ACCESS_PEPPER,
         d.webLoginEmailForHmacOnly,
+        member.familyId,
       );
     }
 
@@ -4286,6 +4366,7 @@ async function handleDashboardHost(
       ok: true,
       removed: true,
       revokedDeviceIds: removeRes.revokedDeviceIds,
+      requiresEpochRotation: removeRes.requiresEpochRotation,
       policyRevision: removeRes.policyRevision,
       serverTimeMs: nowMs,
     });
@@ -6353,7 +6434,7 @@ async function handleDashboardHost(
     }
     const claimRes = await claimWebMemberSessionWithPin(
       env.DB,
-      env.SERVER_ACCESS_PEPPER,
+      env,
       {
         familyId: member.familyId,
         accountBlindId: parsed.data.accountBlindId,
@@ -6408,6 +6489,12 @@ async function handleDashboardHost(
 
   // 17. Standalone <=6-member E2EE Family Group Chat (Dashboard API, B-02/B-03/B-06)
   if (method === "GET" && path === "/api/v1/dashboard/chat/rooms") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     const data = await listChatRoomsForAccount(env.DB, {
       familyId: member.familyId,
       accountBlindId: member.accountBlindId || null,
@@ -6417,6 +6504,12 @@ async function handleDashboardHost(
   }
 
   if (method === "POST" && path === "/api/v1/dashboard/chat/rooms") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     if (!member.accountBlindId) {
       return dashboardJson(
         { error: "seat_claim_required", serverTimeMs: nowMs },
@@ -6457,6 +6550,12 @@ async function handleDashboardHost(
   }
 
   if (method === "POST" && path === "/api/v1/dashboard/chat/rooms/members") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     if (!member.accountBlindId) {
       return dashboardJson(
         { error: "seat_claim_required", serverTimeMs: nowMs },
@@ -6496,6 +6595,12 @@ async function handleDashboardHost(
     /^\/api\/v1\/dashboard\/chat\/rooms\/([0-9a-f-]{36})\/rekey$/i,
   );
   if (chatRoomRekeyMatch && method === "POST") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     if (!member.accountBlindId) {
       return dashboardJson(
         { error: "seat_claim_required", serverTimeMs: nowMs },
@@ -6543,6 +6648,12 @@ async function handleDashboardHost(
   }
 
   if (method === "GET" && path === "/api/v1/dashboard/chat/messages") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     const roomId = (url.searchParams.get("roomId") ?? "").trim().toLowerCase();
     const limit = Number(url.searchParams.get("limit") ?? "50");
     if (!roomId) {
@@ -6566,6 +6677,12 @@ async function handleDashboardHost(
   }
 
   if (method === "POST" && path === "/api/v1/dashboard/chat/messages") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "member_restricted", serverTimeMs: nowMs },
+        403,
+      );
+    }
     if (!member.accountBlindId) {
       return dashboardJson(
         { error: "seat_claim_required", serverTimeMs: nowMs },
@@ -6686,6 +6803,21 @@ async function handleDashboardHost(
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
+    const famCountRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM families`,
+    ).first<{ cnt: number }>();
+    if (
+      Number(famCountRow?.cnt ?? 0) > 1 &&
+      accessAuth.authMode !== "admin_token"
+    ) {
+      return dashboardJson(
+        {
+          error: "site_admin_required_on_multi_family_hub",
+          serverTimeMs: nowMs,
+        },
+        403,
+      );
+    }
     const parsed = DashboardPriceCatalogUpdateSchema.safeParse(parsedMutationData);
     if (!parsed.success) {
       return dashboardJson(
@@ -6706,11 +6838,7 @@ async function handleDashboardHost(
       policyRevision: updated.policyRevision,
       occurredAtMs: nowMs,
     });
-    await notifyDoPolicyUpdated(env, {
-      familyId: member.familyId,
-      policyRevision: updated.policyRevision,
-      reason: "price_catalog_updated",
-    });
+    await notifyAllFamiliesPolicyUpdated(env, "price_catalog_updated");
     return dashboardJson({
       ok: true,
       priceCatalogVersion: updated.priceCatalogVersion,
@@ -6723,6 +6851,21 @@ async function handleDashboardHost(
   if (method === "POST" && path === "/api/v1/dashboard/pricing-sync") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const famCountRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM families`,
+    ).first<{ cnt: number }>();
+    if (
+      Number(famCountRow?.cnt ?? 0) > 1 &&
+      accessAuth.authMode !== "admin_token"
+    ) {
+      return dashboardJson(
+        {
+          error: "site_admin_required_on_multi_family_hub",
+          serverTimeMs: nowMs,
+        },
+        403,
+      );
     }
     const parsed = DashboardPricingSyncSchema.safeParse(parsedMutationData ?? {});
     if (!parsed.success) {
@@ -6751,11 +6894,7 @@ async function handleDashboardHost(
         policyRevision: revRow?.policy_revision ?? 1,
         occurredAtMs: nowMs,
       });
-      await notifyDoPolicyUpdated(env, {
-        familyId: member.familyId,
-        policyRevision: revRow?.policy_revision ?? 1,
-        reason: "price_catalog_updated",
-      });
+      await notifyAllFamiliesPolicyUpdated(env, "price_catalog_updated");
     }
     return dashboardJson({
       ...syncRes,

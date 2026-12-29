@@ -220,18 +220,55 @@ export async function applyRelease(dir: string, root: string, state: string) {
   });
 }
 
-export async function safeToSwitch() {
-  const conn = await discoverLocalLanguageServer();
+export interface SafeToSwitchDeps {
+  discover?: typeof discoverLocalLanguageServer;
+  inspect?: typeof inspectActiveConversationsAndSwarmTree;
+  rpc?: typeof callConnectJsonRpc;
+}
+
+export async function safeToSwitch(deps: SafeToSwitchDeps = {}) {
+  const discover = deps.discover ?? discoverLocalLanguageServer;
+  const inspect = deps.inspect ?? inspectActiveConversationsAndSwarmTree;
+  const rpc = deps.rpc ?? callConnectJsonRpc;
+  const conn = await discover();
   if (!conn || !isLoopbackHost(new URL(conn.baseUrl).hostname)) return false;
-  const activity = await inspectActiveConversationsAndSwarmTree({ conn, lsOptions: { rpcTimeoutMs: 1500 } });
+  const activity = await inspect({ conn, lsOptions: { rpcTimeoutMs: 1500 } });
   if (!activity.lsReachable || activity.activeTopConversationIds.length || activity.activeChildConversationIds.length)
     return false;
-  // Discovery's health fallback alone cannot prove that the conversation list was readable.
-  const live = await callConnectJsonRpc<{conversations?: {state?: {runState?:string}}[]}>({
-    conn, servicePath:"/product.v1.ConversationService/ListConversations",
-    csrfHeaderName:"x-antigravity-csrf-token", body:{}, timeoutMs:2000,
-  });
-  return Array.isArray(live.conversations) && live.conversations.every(c => c.state?.runState === "RUN_STATE_IDLE");
+  try {
+    // Discovery's health fallback alone cannot prove that the conversation list was readable.
+    const live = await rpc<{conversations?: {state?: {runState?:string}}[]}>({
+      conn, servicePath:"/product.v1.ConversationService/ListConversations",
+      csrfHeaderName:"x-antigravity-csrf-token", body:{}, timeoutMs:2000,
+    });
+    const rawConvs = live?.conversations;
+    // ProtoJSON omits empty repeated fields.
+    if (rawConvs !== undefined && rawConvs !== null && !Array.isArray(rawConvs)) return false;
+    const list = rawConvs ?? [];
+    return list.every(c => {
+      const rs = c?.state?.runState;
+      return rs !== "RUN_STATE_RUNNING" && rs !== "RUN_STATE_CANCELLING";
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const errObj = err as { status?: unknown; statusCode?: unknown } | null;
+    const status = errObj?.status ?? errObj?.statusCode;
+    const isUnsupportedRpc =
+      status === 404 ||
+      status === 405 ||
+      status === 501 ||
+      /\b(?:HTTP\s*|status(?:Code)?\s*[:=]?\s*)(?:404|405|501)\b/i.test(msg);
+    if (
+      activity.lsReachable &&
+      activity.activeTopConversationIds.length === 0 &&
+      activity.activeChildConversationIds.length === 0 &&
+      activity.activePresenceLockFiles.length === 0 &&
+      isUnsupportedRpc
+    ) {
+      return true;
+    }
+    return false;
+  }
 }
 
 async function reloadPlugin() {
@@ -308,7 +345,16 @@ export class PluginUpdater {
     this.ops = { ...defaults, ...overrides };
     this.cacheFile = path.join(state,"release-check.json");
     this.lock = this.cacheFile + ".lock";
-    this.supported = path.relative(installRoot, root) === "" && fs.existsSync(root) && !fs.lstatSync(root).isSymbolicLink();
+    const rootExists = fs.existsSync(root);
+    const bothExist = rootExists && fs.existsSync(installRoot);
+    const resolveRealOrAbs = (p: string) => {
+      if (!bothExist) return path.resolve(p);
+      try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+    };
+    this.supported =
+      path.relative(resolveRealOrAbs(installRoot), resolveRealOrAbs(root)) === "" &&
+      rootExists &&
+      !fs.lstatSync(root).isSymbolicLink();
   }
   private proxyUrl(): string | undefined {
     const value = readJson(path.join(this.state, "config.json")).proxyUrl;
@@ -321,10 +367,41 @@ export class PluginUpdater {
   }
   private claim() {
     fs.mkdirSync(this.state, {recursive:true});
-    const pid = readJson(this.lock).pid;
-    if (Number.isSafeInteger(pid) && pid > 0) {
-      try { process.kill(pid, 0); return false; }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") fs.unlinkSync(this.lock); }
+    let lockStat: fs.Stats | null = null;
+    let raw = "";
+    try {
+      lockStat = fs.statSync(this.lock);
+      raw = fs.readFileSync(this.lock, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    }
+    if (lockStat !== null) {
+      let pid: unknown;
+      let unparseable = false;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          pid = (parsed as { pid?: unknown }).pid;
+        } else {
+          unparseable = true;
+        }
+      } catch {
+        unparseable = true;
+      }
+      if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); return false; }
+        catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ESRCH") {
+            try { fs.unlinkSync(this.lock); } catch {}
+          } else {
+            return false;
+          }
+        }
+      } else if (lockStat.size === 0 || Date.now() - lockStat.mtimeMs > 10_000 || unparseable) {
+        try { fs.unlinkSync(this.lock); } catch {}
+      } else {
+        return false;
+      }
     }
     try { fs.writeFileSync(this.lock,JSON.stringify({pid:process.pid}),{flag:"wx"}); return true; }
     catch { return false; }

@@ -6,6 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createD1SqliteAdapter, DEFAULT_MIGRATIONS_DIR } from "./db-sqlite.mjs";
@@ -19,12 +20,36 @@ const PROXY_HEADERS_ALL = new Set([
   "x-forwarded-host",
   "x-forwarded-proto",
 ]);
+const INTERNAL_RL_HEADERS = new Set([
+  "x-agy-internal-client-ip",
+  "x-agy-internal-rl-token",
+]);
 const SAFE_HOST_RE = /^[A-Za-z0-9.\-:\[\]]{1,255}$/;
 const ERROR_HEADERS = Object.freeze({"Content-Type":"application/json; charset=utf-8", "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"});
 const MAX_HTTP_BODY_BYTES = 256 * 1024;
+const SHUTDOWN_FORCE_CLOSE_MS = 3_000;
+const WAL_CHECKPOINT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 function randomHexSecret(bytes = 24) {
   return randomBytes(bytes).toString("hex");
+}
+
+function normalizeClientIp(raw) {
+  let val = String(raw || "").split(",")[0].trim();
+  if (!val) return "";
+  if (val.toLowerCase().startsWith("::ffff:")) {
+    const v4 = val.slice(7);
+    if (isIP(v4) === 4) val = v4;
+  }
+  return isIP(val) !== 0 ? val : "";
+}
+
+function extractFirstValidIp(raw) {
+  for (const part of String(raw || "").split(",")) {
+    const ip = normalizeClientIp(part);
+    if (ip) return ip;
+  }
+  return "";
 }
 
 /**
@@ -69,13 +94,14 @@ export async function startNodeServer({
   const generatedAdminToken = !dashboardAdminToken;
   const effectivePepper = serverAccessPepper || randomHexSecret(32);
   const effectiveRlSecret = ephemeralRlSecret || randomHexSecret(32);
+  const internalRlToken = randomHexSecret(32);
 
   const trustProxyMode = String(trustProxy === true ? "true" : trustProxy || "")
     .trim()
     .toLowerCase();
-  const trustProxyEnabled = ["1", "true", "yes", "cloudflare"].includes(
-    trustProxyMode,
-  );
+  const isCloudflareProxy = trustProxyMode === "cloudflare";
+  const isStandardProxy = ["1", "true", "yes"].includes(trustProxyMode);
+  const trustProxyEnabled = isCloudflareProxy || isStandardProxy;
   let acceptLanRequest;
   let lanDashboard;
   if (lanHttpOrigin || lanHttpClients) {
@@ -143,6 +169,7 @@ export async function startNodeServer({
       ? { LEGACY_SERVER_ACCESS_PEPPERS: legacyServerAccessPeppers }
       : {}),
     EPHEMERAL_RL_SECRET: effectiveRlSecret,
+    __AGY_NODE_INTERNAL_RL_TOKEN: internalRlToken,
     DASHBOARD_ADMIN_TOKEN: effectiveAdminToken,
     ...(cfAccessTeamDomain
       ? { CF_ACCESS_TEAM_DOMAIN: cfAccessTeamDomain }
@@ -232,15 +259,49 @@ export async function startNodeServer({
       for (const [k, v] of Object.entries(req.headers)) {
         if (v === undefined) continue;
         const lk = k.toLowerCase();
+        if (INTERNAL_RL_HEADERS.has(lk)) continue;
         if (!trustProxyEnabled && PROXY_HEADERS_ALL.has(lk)) continue;
+        if (isStandardProxy && lk === "cf-connecting-ip") continue;
         headers.set(k, Array.isArray(v) ? v.join(", ") : v);
       }
+      if (isStandardProxy) {
+        headers.delete("cf-connecting-ip");
+      } else if (!trustProxyEnabled) {
+        headers.delete("cf-connecting-ip");
+        headers.delete("x-forwarded-for");
+        headers.delete("x-real-ip");
+      }
+      const socketIp = normalizeClientIp(req.socket?.remoteAddress);
+      const clientIp = isCloudflareProxy
+        ? normalizeClientIp(req.headers["cf-connecting-ip"]) || socketIp
+        : isStandardProxy
+          ? normalizeClientIp(req.headers["x-real-ip"]) ||
+            extractFirstValidIp(req.headers["x-forwarded-for"]) ||
+            socketIp
+          : socketIp;
+      if (clientIp) {
+        headers.set("X-Agy-Internal-Client-Ip", clientIp);
+      }
+      headers.set("X-Agy-Internal-Rl-Token", internalRlToken);
       if (candidateHost) {
         headers.set("host", candidateHost);
       }
 
-      let body = undefined;
       const method = String(req.method || "GET").toUpperCase();
+      if (method === "GET" && (url.pathname === "/health" || url.pathname === "/healthz")) {
+        try {
+          const probe = d1.sqlite.prepare("SELECT 1 AS ok").get();
+          if (!probe || probe.ok !== 1) {
+            throw new Error("db_probe_failed");
+          }
+        } catch {
+          res.writeHead(503, ERROR_HEADERS);
+          res.end(JSON.stringify({ ok: false, status: "db_error" }));
+          return;
+        }
+      }
+
+      let body = undefined;
       if (method !== "GET" && method !== "HEAD") {
         const chunks = [];
         let total = 0;
@@ -302,13 +363,20 @@ export async function startNodeServer({
 
   let alarmTimer = null;
   let pricingTimer = null;
+  let walCheckpointTimer = null;
   if (!disableBackgroundJobs) {
-    // Periodic DO alarm loop (flushes buffered usage to SQLite every 30s if due)
+    // Periodic DO alarm loop (flushes buffered usage & evicts idle quiescent handles every 30s)
     alarmTimer = setInterval(async () => {
+      const nowMs = Date.now();
       try {
-        await doNs.runDueAlarms(Date.now(), false);
+        await doNs.runDueAlarms(nowMs, false);
       } catch {
         // Ignore transient alarm errors
+      }
+      try {
+        doNs.evictIdleEntries({ nowMs });
+      } catch {
+        // Ignore transient eviction errors
       }
     }, 30_000);
     alarmTimer.unref?.();
@@ -324,9 +392,86 @@ export async function startNodeServer({
       } catch {
         // Ignore transient pricing refresh errors
       }
-    }, 6 * 60 * 60 * 1000);
+    }, WAL_CHECKPOINT_INTERVAL_MS);
     pricingTimer.unref?.();
+
+    // 6-hour non-blocking PASSIVE WAL checkpoint for main DB and open DO handles
+    walCheckpointTimer = setInterval(() => {
+      try {
+        d1.sqlite.exec("PRAGMA wal_checkpoint(PASSIVE);");
+      } catch {
+        // Ignore transient checkpoint errors
+      }
+      try {
+        doNs.checkpointAll("PASSIVE");
+      } catch {
+        // Ignore transient DO checkpoint errors
+      }
+    }, WAL_CHECKPOINT_INTERVAL_MS);
+    walCheckpointTimer.unref?.();
   }
+
+  let closingPromise = null;
+  const close = () => {
+    if (closingPromise) return closingPromise;
+    closingPromise = new Promise((done) => {
+      if (alarmTimer) {
+        clearInterval(alarmTimer);
+        alarmTimer = null;
+      }
+      if (pricingTimer) {
+        clearInterval(pricingTimer);
+        pricingTimer = null;
+      }
+      if (walCheckpointTimer) {
+        clearInterval(walCheckpointTimer);
+        walCheckpointTimer = null;
+      }
+      let forceCloseTimer = setTimeout(() => {
+        try {
+          server.closeAllConnections?.();
+        } catch {
+          // Ignore closeAllConnections error
+        }
+      }, SHUTDOWN_FORCE_CLOSE_MS);
+      forceCloseTimer.unref?.();
+      try {
+        server.closeIdleConnections?.();
+      } catch {
+        // Ignore closeIdleConnections error
+      }
+      const finalize = async () => {
+        if (forceCloseTimer) {
+          clearTimeout(forceCloseTimer);
+          forceCloseTimer = null;
+        }
+        try {
+          await doNs.runDueAlarms(Date.now(), true);
+        } catch {
+          // Best-effort final flush on shutdown
+        }
+        try {
+          doNs.close();
+        } catch {
+          // Ignore close error
+        }
+        try {
+          d1.close();
+        } catch {
+          // Ignore close error
+        }
+        done();
+      };
+      try {
+        server.close(() => {
+          void finalize();
+        });
+      } catch {
+        void finalize();
+      }
+    });
+    return closingPromise;
+  };
 
   return await new Promise((resolveStart, rejectStart) => {
     server.once("error", rejectStart);
@@ -343,35 +488,7 @@ export async function startNodeServer({
         dashboardAdminToken: effectiveAdminToken,
         generatedAdminToken,
         runAlarmsNow: (force = true) => doNs.runDueAlarms(Date.now(), force),
-        close: () =>
-          new Promise((done) => {
-            if (alarmTimer) {
-              clearInterval(alarmTimer);
-              alarmTimer = null;
-            }
-            if (pricingTimer) {
-              clearInterval(pricingTimer);
-              pricingTimer = null;
-            }
-            server.close(async () => {
-              try {
-                await doNs.runDueAlarms(Date.now(), true);
-              } catch {
-                // Best-effort final flush on shutdown
-              }
-              try {
-                doNs.close();
-              } catch {
-                // Ignore close error
-              }
-              try {
-                d1.close();
-              } catch {
-                // Ignore close error
-              }
-              done();
-            });
-          }),
+        close,
       });
     });
   });

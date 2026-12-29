@@ -560,10 +560,60 @@ export async function authenticateDashboardAccessRequest(
       normalizedEmail = jwtCheck.normalizedEmail;
     }
 
-    const loginHashBytes = await hmacSha256Bytes(pepper, normalizedEmail);
-    const loginHashHex = bytesToHex(loginHashBytes);
+    const allPeppers = getAllServerAccessPeppers(env);
+    const rawHintedFamilyId =
+      request.headers.get("X-Agy-Family-Id")?.trim().toLowerCase() ?? "";
+    const hintedFamilyId =
+      rawHintedFamilyId && UuidLikeSchema.safeParse(rawHintedFamilyId).success
+        ? rawHintedFamilyId
+        : "";
 
-    let accountRow: {
+    const candidateList: Array<{
+      hex: string;
+      bytes: Uint8Array;
+      scoped: boolean;
+      priority: number;
+    }> = [];
+    const seenHashes = new Set<string>();
+    if (hintedFamilyId) {
+      for (const p of allPeppers) {
+        const bytes = await hmacSha256Bytes(
+          p,
+          `${hintedFamilyId}:${normalizedEmail}`,
+        );
+        const hex = bytesToHex(bytes);
+        if (!seenHashes.has(hex)) {
+          seenHashes.add(hex);
+          candidateList.push({
+            hex,
+            bytes,
+            scoped: true,
+            priority: candidateList.length,
+          });
+        }
+      }
+    }
+    for (const p of allPeppers) {
+      const bytes = await hmacSha256Bytes(p, normalizedEmail);
+      const hex = bytesToHex(bytes);
+      if (!seenHashes.has(hex)) {
+        seenHashes.add(hex);
+        candidateList.push({
+          hex,
+          bytes,
+          scoped: false,
+          priority: candidateList.length,
+        });
+      }
+    }
+
+    const legacyPrimaryHex =
+      candidateList.find((c) => !c.scoped)?.hex ?? candidateList[0]!.hex;
+    const candidateByHex = new Map(candidateList.map((c) => [c.hex, c]));
+    const placeholders = candidateList.map(() => "?").join(", ");
+    const candidateHexes = candidateList.map((c) => c.hex);
+
+    type AccessAccountRow = {
       account_blind_id: string;
       family_id: string;
       role: "admin" | "member";
@@ -571,29 +621,63 @@ export async function authenticateDashboardAccessRequest(
       access_login_hash: string | null;
       status?: "active" | "paused" | "expired";
       expires_at_ms?: number | null;
-    } | null = null;
+    };
 
+    let candidateRows: AccessAccountRow[] = [];
     try {
-      accountRow = await env.DB.prepare(
+      const res = await env.DB.prepare(
         `SELECT account_blind_id, family_id, role, access_policy, access_login_hash, status, expires_at_ms
          FROM family_accounts
-         WHERE access_login_hash = ?
-         LIMIT 1`,
+         WHERE access_login_hash IN (${placeholders})`,
       )
-        .bind(loginHashHex)
-        .first();
+        .bind(...candidateHexes)
+        .all<AccessAccountRow>();
+      candidateRows = res.results ?? [];
     } catch {
-      accountRow = await env.DB.prepare(
+      const res = await env.DB.prepare(
         `SELECT account_blind_id, family_id, role, access_policy, access_login_hash
          FROM family_accounts
-         WHERE access_login_hash = ?
-         LIMIT 1`,
+         WHERE access_login_hash IN (${placeholders})`,
       )
-        .bind(loginHashHex)
-        .first();
+        .bind(...candidateHexes)
+        .all<AccessAccountRow>();
+      candidateRows = res.results ?? [];
     }
 
-    if (accountRow && accountRow.access_login_hash) {
+    // Prefer family-matched scoped hash, then family-matched legacy hash, then legacy unscoped.
+    let accountRow: AccessAccountRow | null = null;
+    let matchedCandidate: (typeof candidateList)[number] | null = null;
+    let bestScore = Infinity;
+    for (const row of candidateRows) {
+      if (!row.access_login_hash) continue;
+      const cand = candidateByHex.get(row.access_login_hash.toLowerCase());
+      if (!cand) continue;
+      const familyMatches =
+        hintedFamilyId !== "" &&
+        row.family_id.toLowerCase() === hintedFamilyId;
+      let score: number;
+      if (cand.scoped && familyMatches) {
+        score = cand.priority;
+      } else if (!cand.scoped && familyMatches) {
+        score = 100 + cand.priority;
+      } else if (!cand.scoped && !hintedFamilyId) {
+        score = 200 + cand.priority;
+      } else if (!cand.scoped) {
+        score = 300 + cand.priority;
+      } else {
+        continue;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        accountRow = row;
+        matchedCandidate = cand;
+      }
+    }
+
+    const loginHashHex = matchedCandidate?.hex ?? legacyPrimaryHex;
+    const loginHashBytes = matchedCandidate?.bytes ?? candidateList[0]!.bytes;
+
+    if (accountRow && accountRow.access_login_hash && matchedCandidate) {
       const storedHashBytes = hexToBytes(accountRow.access_login_hash);
       const isActive =
         (accountRow.status ?? "active") === "active" &&
@@ -1037,8 +1121,13 @@ export async function authenticateDashboardAccessRequest(
 export async function computeAccessLoginHashHex(
   pepper: string,
   rawEmail: string,
+  familyId?: string,
 ): Promise<string> {
-  const bytes = await hmacSha256Bytes(pepper, rawEmail.trim().toLowerCase());
+  const normalizedEmail = rawEmail.trim().toLowerCase();
+  const input = familyId
+    ? `${familyId.trim().toLowerCase()}:${normalizedEmail}`
+    : normalizedEmail;
+  const bytes = await hmacSha256Bytes(pepper, input);
   return bytesToHex(bytes);
 }
 
@@ -1106,12 +1195,16 @@ export async function hashMemberPinPbkdf2(
 }
 
 export async function verifyMemberPinHash(
-  pepper: string,
+  pepperOrPeppers: string | readonly string[],
   familyId: string,
   accountBlindId: string,
   pin: string,
   storedHash: string,
 ): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  const peppers = Array.isArray(pepperOrPeppers)
+    ? pepperOrPeppers
+    : [pepperOrPeppers];
+
   if (storedHash.startsWith("pbkdf2$")) {
     const parts = storedHash.split("$");
     if (parts.length !== 4) {
@@ -1129,38 +1222,47 @@ export async function verifyMemberPinHash(
     ) {
       return { valid: false, needsUpgrade: false };
     }
-    const passwordMaterial = `${pepper}:v4-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`;
-    const baseKey = await crypto.subtle.importKey(
-      "raw",
-      toArrayBuffer(utf8Bytes(passwordMaterial)),
-      "PBKDF2",
-      false,
-      ["deriveBits"],
-    );
-    const derivedBits = await crypto.subtle.deriveBits(
-      {
-        name: "PBKDF2",
-        hash: "SHA-256",
-        salt: toArrayBuffer(saltBytes),
-        iterations,
-      },
-      baseKey,
-      256,
-    );
-    const actualHex = bytesToHex(new Uint8Array(derivedBits));
-    const valid = timingSafeEqualStrings(actualHex, expectedHex);
-    return { valid, needsUpgrade: false };
+    for (let i = 0; i < peppers.length; i++) {
+      const candidatePepper = peppers[i]!;
+      const passwordMaterial = `${candidatePepper}:v4-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`;
+      const baseKey = await crypto.subtle.importKey(
+        "raw",
+        toArrayBuffer(utf8Bytes(passwordMaterial)),
+        "PBKDF2",
+        false,
+        ["deriveBits"],
+      );
+      const derivedBits = await crypto.subtle.deriveBits(
+        {
+          name: "PBKDF2",
+          hash: "SHA-256",
+          salt: toArrayBuffer(saltBytes),
+          iterations,
+        },
+        baseKey,
+        256,
+      );
+      const actualHex = bytesToHex(new Uint8Array(derivedBits));
+      if (timingSafeEqualStrings(actualHex, expectedHex)) {
+        return { valid: true, needsUpgrade: i > 0 };
+      }
+    }
+    return { valid: false, needsUpgrade: false };
   }
 
-  // Legacy HMAC-SHA256 fallback (auto-upgraded to PBKDF2 on successful login)
-  const legacyHex = await computeMemberPinHashHex(
-    pepper,
-    familyId,
-    accountBlindId,
-    pin,
-  );
-  const valid = timingSafeEqualStrings(legacyHex, storedHash);
-  return { valid, needsUpgrade: valid };
+  // Legacy HMAC-SHA256 fallback (auto-upgraded to PBKDF2 with primary pepper on successful login)
+  for (const candidatePepper of peppers) {
+    const legacyHex = await computeMemberPinHashHex(
+      candidatePepper,
+      familyId,
+      accountBlindId,
+      pin,
+    );
+    if (timingSafeEqualStrings(legacyHex, storedHash)) {
+      return { valid: true, needsUpgrade: true };
+    }
+  }
+  return { valid: false, needsUpgrade: false };
 }
 
 export async function computeWebSessionHashHex(

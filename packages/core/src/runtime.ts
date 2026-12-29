@@ -1441,6 +1441,26 @@ export class FamilyControlRuntime {
     return this.saveSnapshot(initial);
   }
 
+  /**
+   * Explicitly clears a latched `promptCreditsUnexpectedDrop` hard-lock after operator acknowledgment,
+   * recomputing `zeroCreditBurnLocked` from current bucket remaining quotas.
+   */
+  public async acknowledgePromptCreditsDrop(): Promise<QuotaStateSnapshot> {
+    const snap = await this.getSnapshot();
+    const config = this.loadOrCreateConfig();
+    const zeroCreditBurnLocked =
+      config.zeroCreditBurnEnabled &&
+      snap.buckets.some(
+        (b) => !isFlowBucket(b.bucketId) && b.remainingPpm <= 10_000,
+      );
+    return this.saveSnapshot({
+      ...snap,
+      promptCreditsUnexpectedDrop: false,
+      zeroCreditBurnLocked,
+      updatedAtMs: Date.now(),
+    });
+  }
+
   private saveSnapshot(
     snapshot: QuotaStateSnapshot,
     sealKey = this.getCachedOrDiskSealKey(),
@@ -2132,17 +2152,16 @@ export class FamilyControlRuntime {
       }
     }
 
-    // Periodic WAL checkpoint (every 30m) + daily SQLite retention pruning (`B-43` / `P2-1`)
+    // Periodic WAL checkpoint (every 30m) + persistent 24h local SQLite maintenance (`B-43` / `P2-1`)
     if (nowMs - this.lastWalCheckpointAtMs > 30 * 60_000) {
       this.lastWalCheckpointAtMs = nowMs;
       stateDb.checkpointWal("PASSIVE");
     }
-    if (nowMs - this.lastLocalPruneAtMs > 24 * 3_600_000) {
-      this.lastLocalPruneAtMs = nowMs;
+    if (this.lastLocalPruneAtMs === 0 || nowMs - this.lastLocalPruneAtMs > 24 * 3_600_000) {
       try {
-        stateDb.pruneOldLocalRollups(nowMs);
-        stateDb.pruneSyncedOutboundQueue(nowMs);
-        stateDb.checkpointWal("PASSIVE");
+        const maint = stateDb.runDailyMaintenance(nowMs);
+        const persisted = stateDb.getMaintenanceMeta("last_daily_prune_ms");
+        this.lastLocalPruneAtMs = maint.ran ? nowMs : persisted > 0 ? persisted : nowMs;
       } catch {
         // Non-fatal maintenance
       }
@@ -2485,20 +2504,42 @@ export class FamilyControlRuntime {
       return this.getSnapshot();
     }
 
-    // Track unexpected drop in Paid Prompt Credits (`B-22`) — Flow Credits remain strictly excluded/null
-    const prevCreditsAvailable =
-      prevSnapshot.activeAccountBlindId === activeAccountBlindId
-        ? (prevSnapshot.credits?.availablePromptCredits ??
+    // Track unexpected drop in Paid Prompt Credits (`B-22`) — Flow Credits remain strictly excluded/null.
+    // Latch `promptCreditsUnexpectedDrop` across polls until credits increase (top-up/reset),
+    // zero-credit burn protection is disabled, account changes / signs out / personal_bypass,
+    // or `acknowledgePromptCreditsDrop()` is called explicitly.
+    const prevSameAccount =
+      mode !== "personal_bypass" &&
+      activeAccountBlindId !== null &&
+      prevSnapshot.activeAccountBlindId === activeAccountBlindId;
+    const prevCreditsAvailable = prevSameAccount
+      ? (prevSnapshot.credits?.availablePromptCredits ??
           prevSnapshot.previousAvailablePromptCredits ??
           null)
-        : null;
+      : null;
     const currCreditsAvailable = credits?.availablePromptCredits ?? null;
-    const promptCreditsUnexpectedDrop =
+    const creditsDropped =
       typeof prevCreditsAvailable === "number" &&
       typeof currCreditsAvailable === "number" &&
       Number.isFinite(prevCreditsAvailable) &&
       Number.isFinite(currCreditsAvailable) &&
       currCreditsAvailable < prevCreditsAvailable;
+    const creditsIncreased =
+      typeof prevCreditsAvailable === "number" &&
+      typeof currCreditsAvailable === "number" &&
+      Number.isFinite(prevCreditsAvailable) &&
+      Number.isFinite(currCreditsAvailable) &&
+      currCreditsAvailable > prevCreditsAvailable;
+    const prevLatched =
+      prevSameAccount &&
+      config.zeroCreditBurnEnabled &&
+      prevSnapshot.promptCreditsUnexpectedDrop === true &&
+      !creditsIncreased;
+    const promptCreditsUnexpectedDrop =
+      mode !== "personal_bypass" &&
+      activeAccountBlindId !== null &&
+      config.zeroCreditBurnEnabled &&
+      (creditsDropped || prevLatched);
 
     const windowResetByBucketId = new Map<string, number>();
     const activeBucketIds = new Set<string>();
@@ -2595,6 +2636,7 @@ export class FamilyControlRuntime {
         activeBucketIds,
         priceCatalog: effectiveCatalog.entries,
         nowMs,
+        clockOffsetMs: config.clockOffsetMs,
       });
       // Single-transcript scan is partial and MUST NOT mark full-device coverage complete
       // unless full directory scan also runs right after (detached hook syncs).
@@ -2618,6 +2660,7 @@ export class FamilyControlRuntime {
           activeBucketIds,
           priceCatalog: effectiveCatalog.entries,
           nowMs,
+          clockOffsetMs: config.clockOffsetMs,
         });
         const dirMeta = dirRes as {
           scanCompleted?: boolean;
@@ -2657,6 +2700,7 @@ export class FamilyControlRuntime {
         activeBucketIds,
         priceCatalog: effectiveCatalog.entries,
         nowMs,
+        clockOffsetMs: config.clockOffsetMs,
       });
       const dirMeta = dirRes as {
         scanCompleted?: boolean;

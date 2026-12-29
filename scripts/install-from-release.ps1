@@ -42,6 +42,12 @@ param(
     [string]$ChecksumsPath = '',
 
     [Parameter()]
+    [string]$SignaturePath = '',
+
+    [Parameter()]
+    [switch]$VerifyAttestation,
+
+    [Parameter()]
     [switch]$DryRun,
 
     [Parameter()]
@@ -363,6 +369,11 @@ try {
         if (-not (Test-Path -LiteralPath $localSha -PathType Leaf)) {
             throw "SHA256SUMS.txt not found / 未找到 SHA256SUMS.txt 校验文件: '$localSha'"
         }
+        $localSig = if (-not [string]::IsNullOrWhiteSpace($SignaturePath)) {
+            [System.IO.Path]::GetFullPath($SignaturePath)
+        } else {
+            "$localSha.sig"
+        }
         Write-Host "[Release] Using local archive / 使用本地离线发行包: $localZip"
     } else {
         try {
@@ -372,12 +383,45 @@ try {
         }
         $localZip = Join-Path -Path $stageRoot -ChildPath $assetName
         $localSha = Join-Path -Path $stageRoot -ChildPath $checksumFileName
+        $localSig = "$localSha.sig"
 
         Write-Host "[Release] Downloading $checksumFileName from GitHub Releases... / 正在下载校验清单..."
         Invoke-WebRequest -Uri $checksumsUrl -OutFile $localSha -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
 
+        if (-not [string]::IsNullOrWhiteSpace($env:AGY_FC_RELEASE_PUBKEY_SPKI_B64)) {
+            Write-Host "[Release] Downloading $checksumFileName.sig from GitHub Releases... / 正在下载 Ed25519 签名..."
+            Invoke-WebRequest -Uri "$checksumsUrl.sig" -OutFile $localSig -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
+        }
+
         Write-Host "[Release] Downloading $assetName from GitHub Releases... / 正在下载 Windows 插件包..."
         Invoke-WebRequest -Uri $zipUrl -OutFile $localZip -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 120
+    }
+
+    # 1b. Optional Ed25519 signature verification when AGY_FC_RELEASE_PUBKEY_SPKI_B64 is set
+    if (-not [string]::IsNullOrWhiteSpace($env:AGY_FC_RELEASE_PUBKEY_SPKI_B64)) {
+        if (-not (Test-Path -LiteralPath $localSig -PathType Leaf)) {
+            throw "AGY_FC_RELEASE_PUBKEY_SPKI_B64 is set but signature file was not found: '$localSig'."
+        }
+        $verifySigJs = 'const fs=require("node:fs"),c=require("node:crypto");const [sf,gf,pk]=process.argv.slice(1);const pub=c.createPublicKey({key:Buffer.from(pk.trim(),"base64"),format:"der",type:"spki"});if(!c.verify(null,fs.readFileSync(sf),pub,Buffer.from(fs.readFileSync(gf,"utf8").trim(),"base64")))process.exit(1);'
+        & $nodeInfo.Path -e $verifySigJs $localSha $localSig $env:AGY_FC_RELEASE_PUBKEY_SPKI_B64
+        if ($LASTEXITCODE -ne 0) {
+            throw "Ed25519 signature verification FAILED for '$localSha'! Aborting installation."
+        }
+        Write-Host "[Release] Ed25519 signature verified OK / Ed25519 签名校验通过" -ForegroundColor Green
+    }
+
+    # 1c. Optional GitHub Actions SLSA build provenance attestation check
+    if ($VerifyAttestation) {
+        $ghCmd = Get-Command -Name 'gh' -CommandType Application -ErrorAction SilentlyContinue
+        if ($null -eq $ghCmd) {
+            throw "'gh' CLI is required when -VerifyAttestation is enabled."
+        }
+        Write-Host "[Release] Verifying SLSA build attestation via gh attestation verify..."
+        & $ghCmd.Source attestation verify $localZip --repo $Repo
+        if ($LASTEXITCODE -ne 0) {
+            throw "SLSA attestation verification FAILED for '$localZip'! Aborting installation."
+        }
+        Write-Host "[Release] SLSA attestation verified OK / SLSA 构建证明校验通过" -ForegroundColor Green
     }
 
     # 2. Strict SHA-256 verification

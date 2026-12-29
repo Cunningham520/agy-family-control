@@ -200,13 +200,21 @@ jobs:
           $zipPath = Join-Path $PWD 'agy-family-control-win-x64.zip'
           Compress-Archive -Path (Join-Path $bundleDir '*') -DestinationPath $zipPath -Force
 
-          # Stage standalone zero-Git installer assets alongside the zip
+          $tarPath = Join-Path $PWD 'agy-family-control-portable.tar.gz'
+          $bundleEntries = @(Get-ChildItem -LiteralPath $bundleDir -Force | ForEach-Object { $_.Name })
+          & tar -czf $tarPath -C $bundleDir -- @bundleEntries
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to build agy-family-control-portable.tar.gz (exit $LASTEXITCODE)"
+          }
+
+          # Stage standalone zero-Git installer assets alongside the archives
           $winInstallerOut = Join-Path $PWD 'install-from-release.ps1'
           $unixInstallerOut = Join-Path $PWD 'install.sh'
           Copy-Item -LiteralPath './scripts/install-from-release.ps1' -Destination $winInstallerOut -Force
           Copy-Item -LiteralPath './scripts/install.sh' -Destination $unixInstallerOut -Force
 
           $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $tarHash = (Get-FileHash -LiteralPath $tarPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $winInstHash = (Get-FileHash -LiteralPath $winInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
           $unixInstHash = (Get-FileHash -LiteralPath $unixInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
 
@@ -214,18 +222,34 @@ jobs:
           $checksumLines = @(
             "# agy-build $($releaseBuild.generatedAtMs) $($releaseBuild.clientBuildHash)",
             "$zipHash  agy-family-control-win-x64.zip",
+            "$tarHash  agy-family-control-portable.tar.gz",
             "$winInstHash  install-from-release.ps1",
             "$unixInstHash  install.sh"
           ) -join "`n"
           Set-Content -LiteralPath (Join-Path $PWD 'SHA256SUMS.txt') -Value $checksumLines -Encoding utf8NoBOM
+
+      - name: Sign SHA256SUMS.txt with Ed25519 (optional)
+        shell: pwsh
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_SIGNING_PRIVATE_KEY_PEM)) {
+            Write-Host 'RELEASE_SIGNING_PRIVATE_KEY_PEM not configured; skipping optional Ed25519 signature.'
+            exit 0
+          }
+          $signJs = 'const fs=require("node:fs"),c=require("node:crypto");const pem=process.env.RELEASE_SIGNING_PRIVATE_KEY_PEM;const sig=c.sign(null,fs.readFileSync("SHA256SUMS.txt"),pem);fs.writeFileSync("SHA256SUMS.txt.sig",sig.toString("base64")+"\n","utf8");'
+          node -e $signJs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             agy-family-control-win-x64.zip
+            agy-family-control-portable.tar.gz
             install-from-release.ps1
             install.sh
+            SHA256SUMS.txt
 
       - name: Upload workflow release artifacts
         uses: actions/upload-artifact@v4
@@ -233,9 +257,10 @@ jobs:
           name: agy-family-control-release-assets
           path: |
             agy-family-control-win-x64.zip
+            agy-family-control-portable.tar.gz
             install-from-release.ps1
             install.sh
-            SHA256SUMS.txt
+            SHA256SUMS.txt*
           if-no-files-found: error
 
       - name: Publish assets to GitHub Release
@@ -244,11 +269,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $assets = @('agy-family-control-win-x64.zip', 'agy-family-control-portable.tar.gz', 'install-from-release.ps1', 'install.sh', 'SHA256SUMS.txt')
+          if (Test-Path -LiteralPath 'SHA256SUMS.txt.sig' -PathType Leaf) {
+            $assets += 'SHA256SUMS.txt.sig'
+          }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag 'agy-family-control-win-x64.zip' 'install-from-release.ps1' 'install.sh' 'SHA256SUMS.txt' --clobber
+            gh release upload $tag @assets --clobber
           } else {
-            gh release create $tag 'agy-family-control-win-x64.zip' 'install-from-release.ps1' 'install.sh' 'SHA256SUMS.txt' `
+            gh release create $tag @assets `
               --title "agy-family-control $tag" `
               --generate-notes
           }

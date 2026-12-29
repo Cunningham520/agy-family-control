@@ -3,6 +3,7 @@ import {
   computeV2KeyAuthHashHex,
   computeWebHandoffHashHex,
   computeWebSessionHashHex,
+  getAllServerAccessPeppers,
   hashMemberPinPbkdf2,
   verifyMemberPinHash,
 } from "./access-jwt.ts";
@@ -955,6 +956,15 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
     ? codeRow.bound_account_blind_id.toLowerCase()
     : null;
 
+  // Prevent cross-family `device_id` takeover BEFORE consuming the enrollment code
+  const existingDevice = await db
+    .prepare(`SELECT family_id, status FROM devices WHERE device_id = ?`)
+    .bind(normalizedDeviceId)
+    .first<{ family_id: string; status: string }>();
+  if (existingDevice && existingDevice.family_id !== codeRow.family_id) {
+    return { ok: false, status: 409, errorCode: "device_id_conflict" };
+  }
+
   const claimRes = await db
     .prepare(
       hasV3Cols
@@ -995,7 +1005,7 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
            e2ee_device_label = excluded.e2ee_device_label,
            status = 'active',
            last_flushed_at_ms = excluded.last_flushed_at_ms,
-           bound_account_blind_id = COALESCE(excluded.bound_account_blind_id, devices.bound_account_blind_id)`,
+           bound_account_blind_id = excluded.bound_account_blind_id`,
       )
       .bind(
         normalizedDeviceId,
@@ -1009,12 +1019,29 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
       .run();
 
     if (boundAccountBlindId) {
+      await db
+        .prepare(
+          `DELETE FROM device_bound_accounts
+           WHERE family_id = ? AND device_id = ? AND account_blind_id != ?`,
+        )
+        .bind(codeRow.family_id, normalizedDeviceId, boundAccountBlindId)
+        .run()
+        .catch(() => {});
       await bindDeviceToAccount(db, {
         familyId: codeRow.family_id,
         deviceId: normalizedDeviceId,
         accountBlindId: boundAccountBlindId,
         nowMs,
       });
+    } else {
+      await db
+        .prepare(
+          `DELETE FROM device_bound_accounts
+           WHERE family_id = ? AND device_id = ?`,
+        )
+        .bind(codeRow.family_id, normalizedDeviceId)
+        .run()
+        .catch(() => {});
     }
   } else {
     await db
@@ -1420,55 +1447,99 @@ export async function pruneExpiredD1Records(
 ): Promise<void> {
   const sessionCutoff = nowMs - 3_600_000;
   const codeCutoff = nowMs - 7 * 86_400_000;
+  const refreshJobCutoff = nowMs - 7 * 86_400_000;
+  const dropSnapshotCutoff = nowMs - 14 * 86_400_000;
+  const hourlyCutoff = nowMs - 30 * 86_400_000;
+  const soloSampleCutoff = nowMs - 30 * 86_400_000;
   const retentionCutoff = nowMs - INGESTED_RETENTION_MS;
 
-  await db
-    .prepare(
+  const pruneStatements: Array<[string, unknown[]]> = [
+    [
       `DELETE FROM usage_events WHERE family_id = ? AND occurred_minute_ms < ?`,
-    )
-    .bind(familyId, retentionCutoff)
-    .run()
-    .catch(() => {});
-
-  await db
-    .prepare(
+      [familyId, retentionCutoff],
+    ],
+    [
       `DELETE FROM enrollment_codes WHERE family_id = ? AND expires_at_ms < ?`,
-    )
-    .bind(familyId, codeCutoff)
-    .run()
-    .catch(() => {});
-
-  await db
-    .prepare(
+      [familyId, codeCutoff],
+    ],
+    [
       `DELETE FROM web_member_sessions WHERE family_id = ? AND expires_at_ms < ?`,
-    )
-    .bind(familyId, sessionCutoff)
-    .run()
-    .catch(() => {});
-
-  await db
-    .prepare(
+      [familyId, sessionCutoff],
+    ],
+    [
       `DELETE FROM web_handoff_tokens WHERE family_id = ? AND expires_at_ms < ?`,
-    )
-    .bind(familyId, sessionCutoff)
-    .run()
-    .catch(() => {});
-
-  await db
-    .prepare(
+      [familyId, sessionCutoff],
+    ],
+    [
       `DELETE FROM admin_audit_events WHERE family_id = ? AND occurred_at_ms < ?`,
-    )
-    .bind(familyId, retentionCutoff)
-    .run()
-    .catch(() => {});
-
-  await db
-    .prepare(
+      [familyId, retentionCutoff],
+    ],
+    [
       `DELETE FROM policy_violation_alerts WHERE family_id = ? AND occurred_at_ms < ?`,
-    )
-    .bind(familyId, retentionCutoff)
-    .run()
-    .catch(() => {});
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM usage_rollups_hourly WHERE family_id = ? AND hour_ms < ?`,
+      [familyId, hourlyCutoff],
+    ],
+    [
+      `DELETE FROM forensics_drop_snapshots WHERE family_id = ? AND detected_at_ms < ?`,
+      [familyId, dropSnapshotCutoff],
+    ],
+    [
+      `DELETE FROM forensics_solo_samples WHERE family_id = ? AND detected_at_ms < ?`,
+      [familyId, soloSampleCutoff],
+    ],
+    [
+      `DELETE FROM forensics_events WHERE family_id = ? AND occurred_at_ms < ?`,
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM device_refresh_jobs WHERE family_id = ? AND updated_at_ms < ?`,
+      [familyId, refreshJobCutoff],
+    ],
+    [
+      `DELETE FROM owner_sealed_model_usage WHERE family_id = ? AND updated_at_ms < ?`,
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM owner_sealed_model_usage_v2 WHERE family_id = ? AND updated_at_ms < ?`,
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM usage_bucket_high_water WHERE family_id = ? AND updated_at_ms < ?`,
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM session_watermarks WHERE family_id = ? AND last_seen_at_ms < ?`,
+      [familyId, retentionCutoff],
+    ],
+    [
+      `DELETE FROM quota_override_grants
+       WHERE family_id = ?
+         AND (
+           (status IN ('approved', 'rejected') AND COALESCE(decided_at_ms, created_at_ms) < ?)
+           OR window_reset_at_ms < ?
+         )`,
+      [familyId, retentionCutoff, retentionCutoff],
+    ],
+    [
+      `DELETE FROM quota_grant_votes
+       WHERE family_id = ?
+         AND grant_id NOT IN (
+           SELECT grant_id FROM quota_override_grants WHERE family_id = ?
+         )`,
+      [familyId, familyId],
+    ],
+  ];
+
+  for (const [sql, binds] of pruneStatements) {
+    await db
+      .prepare(sql)
+      .bind(...binds)
+      .run()
+      .catch(() => {});
+  }
 }
 
 // ============================================================================
@@ -1631,6 +1702,7 @@ export async function patchFamilyMember(
     nextLoginHash = await computeAccessLoginHashHex(
       pepper,
       params.patch.webLoginEmailForHmacOnly,
+      params.familyId,
     );
   }
 
@@ -1746,9 +1818,12 @@ export async function patchFamilyMember(
     );
   }
 
-  // Revoke active Web sessions/handoffs if paused, expired, or non-admin restricted
+  // Revoke active Web sessions/handoffs and evict chat room memberships/key wraps
+  // if paused, expired, or non-admin restricted.
+  const isExpired = nextExpiresAtMs !== null && nextExpiresAtMs <= params.nowMs;
   if (
     nextStatus !== "active" ||
+    isExpired ||
     (nextAccessPolicy === "restricted" && nextRole !== "admin")
   ) {
     await db
@@ -1765,6 +1840,42 @@ export async function patchFamilyMember(
       .bind(params.familyId, params.accountBlindId)
       .run()
       .catch(() => {});
+
+    let affectedRooms: string[] = [];
+    try {
+      const roomsRes = await db
+        .prepare(
+          `SELECT room_id FROM chat_room_members WHERE family_id = ? AND account_blind_id = ?`,
+        )
+        .bind(params.familyId, params.accountBlindId)
+        .all<{ room_id: string }>();
+      affectedRooms = (roomsRes.results ?? []).map((r) => r.room_id);
+    } catch {
+      affectedRooms = [];
+    }
+    await db
+      .prepare(
+        `DELETE FROM chat_room_members WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `DELETE FROM chat_room_key_wraps WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
+    for (const roomId of affectedRooms) {
+      await db
+        .prepare(
+          `UPDATE chat_rooms SET key_version = key_version + 1 WHERE family_id = ? AND room_id = ?`,
+        )
+        .bind(params.familyId, roomId)
+        .run()
+        .catch(() => {});
+    }
   }
 
   if (params.patch.memberEcdhPublicJwk !== undefined) {
@@ -1792,7 +1903,12 @@ export async function removeFamilyMember(
     nowMs: number;
   },
 ): Promise<
-  | { ok: true; policyRevision: number; revokedDeviceIds: string[] }
+  | {
+      ok: true;
+      policyRevision: number;
+      revokedDeviceIds: string[];
+      requiresEpochRotation: boolean;
+    }
   | { ok: false; status: 404 | 409; errorCode: string }
 > {
   const memberRow = await db
@@ -1905,16 +2021,27 @@ export async function removeFamilyMember(
 
   // Find chat rooms member belonged to so we bump their key_version (`B-03`)
   let affectedRooms: string[] = [];
+  let requiresEpochRotation = false;
   try {
     const roomsRes = await db
       .prepare(
-        `SELECT room_id FROM chat_room_members WHERE family_id = ? AND account_blind_id = ?`,
+        `SELECT m.room_id, r.is_default_family_room
+         FROM chat_room_members m
+         JOIN chat_rooms r ON r.family_id = m.family_id AND r.room_id = m.room_id
+         WHERE m.family_id = ? AND m.account_blind_id = ?`,
       )
       .bind(params.familyId, params.accountBlindId)
-      .all<{ room_id: string }>();
-    affectedRooms = (roomsRes.results ?? []).map((r) => r.room_id);
+      .all<{ room_id: string; is_default_family_room: number }>();
+    const rows = roomsRes.results ?? [];
+    affectedRooms = rows.map((r) => r.room_id);
+    if (rows.some((r) => r.is_default_family_room === 1)) {
+      requiresEpochRotation = true;
+    }
   } catch {
     affectedRooms = [];
+  }
+  if (!requiresEpochRotation && revokedDeviceIds.length > 0) {
+    requiresEpochRotation = true;
   }
 
   // Core atomic removal freeing the 6-seat cap
@@ -2028,6 +2155,7 @@ export async function removeFamilyMember(
     ok: true,
     policyRevision: revRow?.policy_revision ?? 1,
     revokedDeviceIds,
+    requiresEpochRotation,
   };
 }
 
@@ -3735,7 +3863,7 @@ export async function setMemberPinHash(
 
 export async function claimWebMemberSessionWithPin(
   db: D1Database,
-  pepper: string,
+  pepperOrEnv: string | Pick<Env, "SERVER_ACCESS_PEPPER" | "LEGACY_SERVER_ACCESS_PEPPERS">,
   params: {
     familyId: string;
     accountBlindId: string;
@@ -3757,6 +3885,14 @@ export async function claimWebMemberSessionWithPin(
       retryAfterSec?: number;
     }
 > {
+  const allPeppers =
+    typeof pepperOrEnv === "string"
+      ? [pepperOrEnv]
+      : getAllServerAccessPeppers(pepperOrEnv);
+  const pepper =
+    typeof pepperOrEnv === "string"
+      ? pepperOrEnv
+      : pepperOrEnv.SERVER_ACCESS_PEPPER.trim();
   // Check PIN brute-force lockout first (`B-04`)
   let lockoutRow: {
     failed_attempts: number;
@@ -3846,7 +3982,7 @@ export async function claimWebMemberSessionWithPin(
   }
 
   const verify = await verifyMemberPinHash(
-    pepper,
+    allPeppers.length > 0 ? allPeppers : pepper,
     params.familyId,
     params.accountBlindId,
     params.memberPin,
@@ -4058,6 +4194,7 @@ export async function redeemWebHandoffToken(
   }
 
   let acct: {
+    role?: "admin" | "member";
     access_policy: "authorized" | "restricted";
     status?: MemberStatus;
     expires_at_ms?: number | null;
@@ -4065,7 +4202,7 @@ export async function redeemWebHandoffToken(
   try {
     acct = await db
       .prepare(
-        `SELECT access_policy, status, expires_at_ms
+        `SELECT role, access_policy, status, expires_at_ms
          FROM family_accounts
          WHERE family_id = ? AND account_blind_id = ?`,
       )
@@ -4074,7 +4211,7 @@ export async function redeemWebHandoffToken(
   } catch {
     acct = await db
       .prepare(
-        `SELECT access_policy
+        `SELECT role, access_policy
          FROM family_accounts
          WHERE family_id = ? AND account_blind_id = ?`,
       )
@@ -4088,6 +4225,9 @@ export async function redeemWebHandoffToken(
     (acct!.expires_at_ms == null || acct!.expires_at_ms > params.nowMs);
   if (!isActive) {
     return { ok: false, status: 403, errorCode: "member_inactive" };
+  }
+  if (acct!.role !== "admin" && acct!.access_policy !== "authorized") {
+    return { ok: false, status: 403, errorCode: "member_restricted" };
   }
 
   const claimRes = await db
@@ -6298,21 +6438,17 @@ export async function upsertPriceCatalogEntries(
   );
 
   try {
+    // Global `price_catalog` changed: bump ALL hosted families so no DO serves stale calibration buffers.
     await db
       .prepare(
         `UPDATE families
          SET price_catalog_version = price_catalog_version + 1,
-             policy_revision = policy_revision + 1
-         WHERE family_id = ?`,
+             policy_revision = policy_revision + 1`,
       )
-      .bind(familyId)
       .run();
   } catch {
     await db
-      .prepare(
-        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-      )
-      .bind(familyId)
+      .prepare(`UPDATE families SET policy_revision = policy_revision + 1`)
       .run();
   }
 

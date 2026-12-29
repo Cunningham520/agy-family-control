@@ -85,6 +85,8 @@ import {
 const WORKER_MAX_LIFETIME_MS = 25_000;
 const LS_RPC_TIMEOUT_MS = 2000;
 export const SYNC_DETACHED_LOCK_STALE_MS = 60_000;
+export const SYNC_LOCK_LEASE_WAIT_MS = 2_500;
+export const SYNC_LOCK_LEASE_RETRY_MS = 50;
 export const T3_SLOT_LINKS_HEAL_STAMP_FILENAME = ".t3-slot-links.stamp";
 export const T3_SLOT_LINKS_HEAL_MIN_INTERVAL_MS = 5 * 60_000;
 
@@ -367,6 +369,27 @@ function tryAcquireSyncLock(
       }
     },
   };
+}
+
+async function acquireSyncLockWithRetry(
+  lockPath: string,
+  mode: string,
+  nowMs: number,
+  maxWaitMs: number,
+  retryIntervalMs: number = SYNC_LOCK_LEASE_RETRY_MS,
+): Promise<LockGuard> {
+  const startedAt = Date.now();
+  let guard = tryAcquireSyncLock(lockPath, mode, nowMs);
+  while (!guard.acquired) {
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs >= maxWaitMs) {
+      break;
+    }
+    const waitMs = Math.min(retryIntervalMs, Math.max(1, maxWaitMs - elapsedMs));
+    await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    guard = tryAcquireSyncLock(lockPath, mode, nowMs + (Date.now() - startedAt));
+  }
+  return guard;
 }
 
 function mapWorkloadArg(arg: DetachedWorkloadArg | WorkloadKind | undefined): WorkloadKind {
@@ -785,6 +808,7 @@ export interface DetachedWorkerOptions {
   readonly hookTriggeredAtMs?: number;
   readonly hookTriggeredAtMac?: string;
   readonly hookDesktopFpVerified?: boolean;
+  readonly syncLockWaitMs?: number;
   readonly coreRuntimeLoader?: () => Promise<{
     runDetachedSync?: (opts: {
       env?: NodeJS.ProcessEnv;
@@ -1051,57 +1075,77 @@ export async function executeDetachedSyncWorker(
       }
     }
 
-    // Mode 3: Full delta sync + explicit `leaseAction` (default `{ op: "none" }`, `B-09`)
+    // Mode 3: Full delta sync + explicit `leaseAction` (default `{ op: "none" }`, `B-09`).
+    // Coordinate ALL full `runDetachedSync` calls through the primary `sync-detached.lock`;
+    // explicit `--lease-op` callers retry briefly so they run sequentially right after any
+    // in-flight sync instead of racing `quota-state.json`.
+    const primarySyncLock =
+      leaseOp !== "none"
+        ? await acquireSyncLockWithRetry(
+            resolveSyncLockFilePath(pluginDataDir, "sync", "none"),
+            "sync-lease",
+            nowMs,
+            options.syncLockWaitMs ?? SYNC_LOCK_LEASE_WAIT_MS,
+          )
+        : null;
+    if (primarySyncLock && !primarySyncLock.acquired) {
+      return { delegatedToCore: false, status: "skipped_locked" };
+    }
+
     try {
-      maybeHealIsolatedHostPluginLinks({
-        pluginDataDir,
-        pluginRootDir,
-        env,
-        userHomeDir,
-        nowMs,
+      try {
+        maybeHealIsolatedHostPluginLinks({
+          pluginDataDir,
+          pluginRootDir,
+          env,
+          userHomeDir,
+          nowMs,
+        });
+      } catch {
+        // Non-fatal auto-heal
+      }
+
+      const leaseAction = buildRuntimeLeaseAction({
+        leaseOp,
+        workload: options.workload,
+        leaseId: options.leaseId,
+        bucketId: options.bucketId,
       });
-    } catch {
-      // Non-fatal auto-heal
+
+      const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
+      const coreMod = await loader();
+      if (coreMod && typeof coreMod.runDetachedSync === "function") {
+        await coreMod.runDetachedSync({
+          ...(options.env ? { env } : {}),
+          pluginDataDir,
+          ...(pluginRootDir ? { pluginRootDir } : {}),
+          ...(localAppDataDir ? { localAppDataDir } : {}),
+          ...(userHomeDir !== os.homedir() ? { userHomeDir } : {}),
+          ...(appDataDir ? { appDataDir } : {}),
+          ...(options.transcriptPath ? { transcriptPath: options.transcriptPath } : {}),
+          ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+          ...(options.vaultProvider ? { vaultProvider: options.vaultProvider } : {}),
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.allowLocalhostHttp !== undefined
+            ? { allowLocalhostHttp: options.allowLocalhostHttp }
+            : {}),
+          ...(typeof options.hookTriggeredAtMs === "number"
+            ? { hookTriggeredAtMs: options.hookTriggeredAtMs }
+            : {}),
+          ...(typeof options.hookTriggeredAtMac === "string"
+            ? { hookTriggeredAtMac: options.hookTriggeredAtMac }
+            : {}),
+          ...(options.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
+          leaseAction,
+        });
+        return { delegatedToCore: true, status: "core_sync_completed" };
+      }
+
+      const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, userHomeDir, options.conversationId);
+      return { delegatedToCore: false, status: fb.mode };
+    } finally {
+      primarySyncLock?.release();
     }
-
-    const leaseAction = buildRuntimeLeaseAction({
-      leaseOp,
-      workload: options.workload,
-      leaseId: options.leaseId,
-      bucketId: options.bucketId,
-    });
-
-    const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
-    const coreMod = await loader();
-    if (coreMod && typeof coreMod.runDetachedSync === "function") {
-      await coreMod.runDetachedSync({
-        ...(options.env ? { env } : {}),
-        pluginDataDir,
-        ...(pluginRootDir ? { pluginRootDir } : {}),
-        ...(localAppDataDir ? { localAppDataDir } : {}),
-        ...(userHomeDir !== os.homedir() ? { userHomeDir } : {}),
-        ...(appDataDir ? { appDataDir } : {}),
-        ...(options.transcriptPath ? { transcriptPath: options.transcriptPath } : {}),
-        ...(options.conversationId ? { conversationId: options.conversationId } : {}),
-        ...(options.vaultProvider ? { vaultProvider: options.vaultProvider } : {}),
-        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-        ...(options.allowLocalhostHttp !== undefined
-          ? { allowLocalhostHttp: options.allowLocalhostHttp }
-          : {}),
-        ...(typeof options.hookTriggeredAtMs === "number"
-          ? { hookTriggeredAtMs: options.hookTriggeredAtMs }
-          : {}),
-        ...(typeof options.hookTriggeredAtMac === "string"
-          ? { hookTriggeredAtMac: options.hookTriggeredAtMac }
-          : {}),
-        ...(options.hookDesktopFpVerified ? { hookDesktopFpVerified: true } : {}),
-        leaseAction,
-      });
-      return { delegatedToCore: true, status: "core_sync_completed" };
-    }
-
-    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, userHomeDir, options.conversationId);
-    return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };
   } finally {

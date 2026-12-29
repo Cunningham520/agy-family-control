@@ -153,9 +153,22 @@ function normalizeModelPattern(raw: string): string {
     .slice(0, 64);
 }
 
+function canonicalizePricingVersionSeparator(norm: string): string {
+  if (norm.startsWith("claude-")) {
+    return norm.replace(/(\d)\.(\d)/g, "$1-$2");
+  }
+  if (norm.startsWith("gemini-")) {
+    return norm.replace(/^gemini-(\d+)-(\d+)(?=-|$)/, "gemini-$1.$2");
+  }
+  return norm;
+}
+
 export function resolveCanonicalPricingPattern(raw: string): string {
   const norm = normalizeModelPattern(raw);
-  return PRICING_MODEL_ALIASES[norm] ?? norm;
+  const aliased = PRICING_MODEL_ALIASES[norm];
+  if (aliased) return aliased;
+  const canonical = canonicalizePricingVersionSeparator(norm);
+  return PRICING_MODEL_ALIASES[canonical] ?? canonical;
 }
 
 function inferBucketGroup(modelPattern: string): "gemini" | "3p" | "argon" {
@@ -225,7 +238,7 @@ export function extractModelsDevMicroRates(
         cost.cache_write != null ? Number(cost.cache_write) : input;
       if (!isValidUsdRate(input, output, cacheRead, cacheWrite)) continue;
 
-      const modelPattern = normalizeModelPattern(cleanId);
+      const modelPattern = resolveCanonicalPricingPattern(cleanId);
       if (
         !modelPattern ||
         !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(modelPattern) ||
@@ -282,7 +295,7 @@ export function extractLiteLlmMicroRates(
       Number.isFinite(rawCw) && rawCw >= 0 ? rawCw * 1_000_000 : input;
     if (!isValidUsdRate(input, output, cacheRead, cacheWrite)) continue;
 
-    const modelPattern = normalizeModelPattern(cleanId);
+    const modelPattern = resolveCanonicalPricingPattern(cleanId);
     if (
       !modelPattern ||
       !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(modelPattern) ||
@@ -556,10 +569,11 @@ export async function syncPricingCatalogWithD1(
 
       // Filter out admin manual override patterns so manual edits are NEVER clobbered!
       const toUpsert = extracted.filter((r) => !manualSet.has(r.modelPattern));
-      const effectiveFromMs = 1735689600000;
+      const effectiveFromMs = Math.max(1_735_689_600_000, nowMs);
 
-      // Diff against existing rows so an upstream ETag change on unrelated models does NOT
-      // spuriously bump `price_catalog_version` and wipe `calibration_samples_buffer` every 24h.
+      // Diff against latest effective existing rows per pattern so an upstream ETag change on
+      // unrelated models does NOT spuriously bump `price_catalog_version` and wipe
+      // `calibration_samples_buffer` every 24h, while preserving historical rates for past events.
       const existingByPattern = new Map<
         string,
         {
@@ -573,14 +587,16 @@ export async function syncPricingCatalogWithD1(
       >();
       try {
         const existingRows = await env.DB.prepare(
-          `SELECT model_pattern, bucket_group, is_flagship_fallback,
+          `SELECT model_pattern, effective_from_ms, bucket_group, is_flagship_fallback,
                   in_micro_per_1m, out_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m
            FROM price_catalog
-           WHERE effective_from_ms = ?`,
+           WHERE effective_from_ms <= ?
+           ORDER BY effective_from_ms ASC`,
         )
           .bind(effectiveFromMs)
           .all<{
             model_pattern: string;
+            effective_from_ms: number;
             bucket_group: string;
             is_flagship_fallback: number;
             in_micro_per_1m: number;
@@ -646,22 +662,12 @@ export async function syncPricingCatalogWithD1(
 
       if (changedToUpsert.length > 0) {
         try {
-          if (opts?.familyId) {
-            await env.DB.prepare(
-              `UPDATE families
-               SET price_catalog_version = price_catalog_version + 1,
-                   policy_revision = policy_revision + 1
-               WHERE family_id = ?`,
-            )
-              .bind(opts.familyId)
-              .run();
-          } else {
-            await env.DB.prepare(
-              `UPDATE families
-               SET price_catalog_version = price_catalog_version + 1,
-                   policy_revision = policy_revision + 1`,
-            ).run();
-          }
+          // Global `price_catalog` changed: bump ALL hosted families so no DO serves stale calibration buffers.
+          await env.DB.prepare(
+            `UPDATE families
+             SET price_catalog_version = price_catalog_version + 1,
+                 policy_revision = policy_revision + 1`,
+          ).run();
         } catch (err) {
           if (!isMissingSchemaError(err)) throw err;
         }

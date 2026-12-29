@@ -88,6 +88,7 @@ import {
   type SlotQueueAction,
   type SlotQueueItemView,
   type SyncPulseRequest,
+  WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS,
   type SyncPulseResponse,
   type UnmonitoredUsageAnalysis,
   type ViolationKind,
@@ -113,6 +114,7 @@ export {
 // legacy 5-minute reset rounding (<=300s), and provider jitter, while still
 // rejecting multi-hour/multi-day corrupted 5h resets (Q44).
 const MAX_5H_SPAN_MS = 5 * 3_600_000 + 15 * 60_000;
+const MAX_WEEKLY_SPAN_MS = 7 * 86_400_000 + WEEKLY_RESET_ROLLOVER_HYSTERESIS_MS;
 const REFILL_PEER_SKEW_MS = 5 * 60_000;
 const HEAVY_COOLDOWN_MS = 2 * 60_000;
 const CALIBRATION_SAMPLE_MAX_AGE_MS = 30 * 86_400_000;
@@ -583,9 +585,13 @@ export class FamilyHubDO implements DurableObject {
         delta_total_tokens    INTEGER NOT NULL DEFAULT 0,
         delta_cost_micro_usd  INTEGER NOT NULL DEFAULT 0,
         delta_provisional     INTEGER NOT NULL DEFAULT 0,
+        is_amendment          INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (device_id, event_id)
       )
     `);
+    this.execAlterSafe(
+      `ALTER TABLE pending_d1_flush ADD COLUMN is_amendment INTEGER NOT NULL DEFAULT 1`,
+    );
 
     // 5. 120-second sliding anti-replay Nonce table
     sql.exec(`
@@ -4647,8 +4653,8 @@ export class FamilyHubDO implements DurableObject {
                occurred_minute_ms, window_reset_at_ms, latest_total_tokens,
                latest_cost_micro_usd, latest_pricing_status, e2ee_detail_blob,
                payload_hash, delta_steps_count, delta_total_tokens,
-               delta_cost_micro_usd, delta_provisional
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+               delta_cost_micro_usd, delta_provisional, is_amendment
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0)
              ON CONFLICT(device_id, event_id) DO UPDATE SET
                account_blind_id = excluded.account_blind_id,
                bucket_id = excluded.bucket_id,
@@ -4663,7 +4669,8 @@ export class FamilyHubDO implements DurableObject {
                delta_steps_count = pending_d1_flush.delta_steps_count + 1,
                delta_total_tokens = pending_d1_flush.delta_total_tokens + excluded.delta_total_tokens,
                delta_cost_micro_usd = pending_d1_flush.delta_cost_micro_usd + excluded.delta_cost_micro_usd,
-               delta_provisional = pending_d1_flush.delta_provisional + excluded.delta_provisional`,
+               delta_provisional = pending_d1_flush.delta_provisional + excluded.delta_provisional,
+               is_amendment = 1`,
             envelope.deviceId,
             ev.eventId,
             ev.accountBlindId,
@@ -4812,8 +4819,8 @@ export class FamilyHubDO implements DurableObject {
                  occurred_minute_ms, window_reset_at_ms, latest_total_tokens,
                  latest_cost_micro_usd, latest_pricing_status, e2ee_detail_blob,
                  payload_hash, delta_steps_count, delta_total_tokens,
-                 delta_cost_micro_usd, delta_provisional
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                 delta_cost_micro_usd, delta_provisional, is_amendment
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1)
                ON CONFLICT(device_id, event_id) DO UPDATE SET
                  account_blind_id = excluded.account_blind_id,
                  bucket_id = excluded.bucket_id,
@@ -4828,7 +4835,8 @@ export class FamilyHubDO implements DurableObject {
                  delta_steps_count = 1,
                  delta_total_tokens = excluded.delta_total_tokens,
                  delta_cost_micro_usd = excluded.delta_cost_micro_usd,
-                 delta_provisional = excluded.delta_provisional`,
+                 delta_provisional = excluded.delta_provisional,
+                 is_amendment = 1`,
               envelope.deviceId,
               ev.eventId,
               ev.accountBlindId,
@@ -4870,8 +4878,8 @@ export class FamilyHubDO implements DurableObject {
                  occurred_minute_ms, window_reset_at_ms, latest_total_tokens,
                  latest_cost_micro_usd, latest_pricing_status, e2ee_detail_blob,
                  payload_hash, delta_steps_count, delta_total_tokens,
-                 delta_cost_micro_usd, delta_provisional
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                 delta_cost_micro_usd, delta_provisional, is_amendment
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1)
                ON CONFLICT(device_id, event_id) DO UPDATE SET
                  account_blind_id = excluded.account_blind_id,
                  bucket_id = excluded.bucket_id,
@@ -4886,7 +4894,8 @@ export class FamilyHubDO implements DurableObject {
                  delta_steps_count = pending_d1_flush.delta_steps_count + 0,
                  delta_total_tokens = pending_d1_flush.delta_total_tokens + excluded.delta_total_tokens,
                  delta_cost_micro_usd = pending_d1_flush.delta_cost_micro_usd + excluded.delta_cost_micro_usd,
-                 delta_provisional = pending_d1_flush.delta_provisional + excluded.delta_provisional`,
+                 delta_provisional = pending_d1_flush.delta_provisional + excluded.delta_provisional,
+                 is_amendment = 1`,
               envelope.deviceId,
               ev.eventId,
               ev.accountBlindId,
@@ -5547,13 +5556,34 @@ export class FamilyHubDO implements DurableObject {
         !normalizedManifest &&
         stateTamperCount === 0;
 
+      const manifestInExpectedAllowlist = Boolean(
+        normalizedManifest &&
+          !ci.integrityUnavailable &&
+          policySnap.expectedClientHashes.includes(normalizedManifest),
+      );
+      const isVersionRollback = Boolean(
+        prevDevInt?.client_version &&
+          ci.clientVersion &&
+          (compareSemver(ci.clientVersion, prevDevInt.client_version) ?? 0) < 0,
+      );
+      const isSameVersionManifestMutation = Boolean(
+        prevDevInt?.client_version &&
+          ci.clientVersion &&
+          prevDevInt.client_version === ci.clientVersion &&
+          prevDevInt.last_manifest_hash &&
+          normalizedManifest &&
+          prevDevInt.last_manifest_hash !== normalizedManifest,
+      );
+
       const manifestMatchesTrustedPrev = Boolean(
         normalizedManifest &&
           !ci.integrityUnavailable &&
           prevDevInt?.last_manifest_hash === normalizedManifest &&
           (policySnap.expectedClientHashes.length === 0 ||
             policySnap.expectedClientHashes.includes(normalizedManifest) ||
-            isOlderReleaseVersion),
+            (isOlderReleaseVersion &&
+              !isVersionRollback &&
+              !isSameVersionManifestMutation)),
       );
       const hooksMatchesTrustedPrev = Boolean(
         policySnap.expectedHooksHashes.length === 0 ||
@@ -5656,6 +5686,30 @@ export class FamilyHubDO implements DurableObject {
           integrityViolationsToRecord.push({
             kind: "integrity_mismatch",
             detailCode: "local_manifest_mismatch",
+          });
+        }
+      } else if (manifestInExpectedAllowlist) {
+        // Explicit allowlisted hash stays "verified" even on older release versions.
+      } else if (
+        (isVersionRollback || isSameVersionManifestMutation) &&
+        (policySnap.expectedClientHashes.length === 0 ||
+          !normalizedManifest ||
+          !policySnap.expectedClientHashes.includes(normalizedManifest))
+      ) {
+        if (nextStatus === "verified") {
+          nextStatus = "mismatch";
+        }
+        const detailCode = isVersionRollback
+          ? "version_downgrade_untrusted_hash"
+          : "manifest_hash_mismatch";
+        if (
+          prevDevInt?.integrity_status !== "mismatch" ||
+          prevDevInt?.last_manifest_hash !== normalizedManifest ||
+          prevDevInt?.client_version !== ci.clientVersion
+        ) {
+          integrityViolationsToRecord.push({
+            kind: "integrity_mismatch",
+            detailCode,
           });
         }
       } else if (isOlderReleaseVersion || isPre080CrlfUnavailable) {
@@ -6664,9 +6718,27 @@ export class FamilyHubDO implements DurableObject {
     policySnap: CachedFamilyPolicySnapshot,
   ): void {
     const sql = this.ctx.storage.sql;
-    const normResetMs = normalizeWindowResetAtMs(windowResetAtMs);
+    let normResetMs = normalizeWindowResetAtMs(windowResetAtMs);
     const exceeds5hSpan = bucketId.endsWith("-5h") && normResetMs > nowMs + MAX_5H_SPAN_MS;
     if (exceeds5hSpan && deltaCostMicroUsd > 0) return;
+    const exceedsWeeklySpan =
+      isWeeklyOr7dBucket(bucketId) && normResetMs > nowMs + MAX_WEEKLY_SPAN_MS;
+    if (exceedsWeeklySpan && deltaCostMicroUsd > 0) {
+      const activeRow = sql
+        .exec<{ window_reset_at_ms: number }>(
+          `SELECT window_reset_at_ms FROM window_ledger_live
+           WHERE bucket_id = ? AND window_reset_at_ms > ? AND window_reset_at_ms <= ?
+           ORDER BY CASE WHEN account_blind_id = ? THEN 0 ELSE 1 END, updated_at_ms DESC
+           LIMIT 1`,
+          bucketId,
+          nowMs,
+          nowMs + MAX_WEEKLY_SPAN_MS,
+          accountBlindId,
+        )
+        .toArray()[0];
+      if (!activeRow) return;
+      normResetMs = activeRow.window_reset_at_ms;
+    }
     if (occurredMinuteMs < this.refillCutoff(bucketId, normResetMs)) return;
     const live = sql
       .exec<{
@@ -7304,7 +7376,8 @@ export class FamilyHubDO implements DurableObject {
           delta_total_tokens: number;
           delta_cost_micro_usd: number;
           delta_provisional: number;
-        }>(`SELECT * FROM pending_d1_flush`)
+          is_amendment: number;
+        }>(`SELECT * FROM pending_d1_flush LIMIT 128`)
         .toArray();
 
       const pendingBreakdowns = sql
@@ -7350,19 +7423,21 @@ export class FamilyHubDO implements DurableObject {
 
         for (const row of chunk) {
           touchedDevices.add(row.device_id);
-          // Debit the stored revision first. Replaying a committed batch (lost ACK) nets zero,
-          // even when an amendment moved the event to a different account, hour or pool.
-          for (const hourly of hourlyEnabled ? [false, true] : [false]) {
-            const table = hourly ? "usage_rollups_hourly" : "usage_rollups_daily";
-            const timeKey = hourly ? "r.hour_ms=(e.occurred_minute_ms/3600000)*3600000"
-              : "r.day_key=date(e.occurred_minute_ms/1000,'unixepoch')";
-            statements.push(this.env.DB.prepare(`UPDATE ${table} AS r SET
-              steps_count=MAX(0,r.steps_count-1), total_tokens=MAX(0,r.total_tokens-e.total_tokens),
-              cost_micro_usd=MAX(0,r.cost_micro_usd-e.cost_micro_usd), updated_at_ms=?
-              ${hourly ? '' : ", provisional_count=MAX(0,r.provisional_count-(e.pricing_status='provisional_priced'))"}
-              FROM usage_events AS e WHERE e.device_id=? AND e.event_id=? AND e.family_id=?
-              AND r.family_id=e.family_id AND r.account_blind_id=e.account_blind_id
-              AND r.bucket_id=e.bucket_id AND ${timeKey}`).bind(nowMs, row.device_id, row.event_id, familyId));
+          // Debit the stored revision first on amendments/replays. Fresh inserts (`is_amendment === 0`)
+          // skip these 2 UPDATE ... FROM usage_events statements to minimize D1 write amplification.
+          if (row.is_amendment !== 0) {
+            for (const hourly of hourlyEnabled ? [false, true] : [false]) {
+              const table = hourly ? "usage_rollups_hourly" : "usage_rollups_daily";
+              const timeKey = hourly ? "r.hour_ms=(e.occurred_minute_ms/3600000)*3600000"
+                : "r.day_key=date(e.occurred_minute_ms/1000,'unixepoch')";
+              statements.push(this.env.DB.prepare(`UPDATE ${table} AS r SET
+                steps_count=MAX(0,r.steps_count-1), total_tokens=MAX(0,r.total_tokens-e.total_tokens),
+                cost_micro_usd=MAX(0,r.cost_micro_usd-e.cost_micro_usd), updated_at_ms=?
+                ${hourly ? '' : ", provisional_count=MAX(0,r.provisional_count-(e.pricing_status='provisional_priced'))"}
+                FROM usage_events AS e WHERE e.device_id=? AND e.event_id=? AND e.family_id=?
+                AND r.family_id=e.family_id AND r.account_blind_id=e.account_blind_id
+                AND r.bucket_id=e.bucket_id AND ${timeKey}`).bind(nowMs, row.device_id, row.event_id, familyId));
+            }
           }
           statements.push(
             this.env.DB.prepare(
@@ -7662,8 +7737,15 @@ export class FamilyHubDO implements DurableObject {
       }
     }
 
-    // 5. Re-register alarm ONLY when pending rows or active leases/slots remain
-    await this.scheduleNextAlarmIfNeeded(nowMs);
+    // 5. Re-arm immediately if backlog remains beyond the 128-row flush cap;
+    //    otherwise re-register alarm ONLY when pending rows or active leases/slots remain.
+    const hasMorePending =
+      sql.exec(`SELECT 1 FROM pending_d1_flush LIMIT 1`).toArray().length > 0;
+    if (hasMorePending) {
+      await this.ctx.storage.setAlarm(nowMs + 500);
+    } else {
+      await this.scheduleNextAlarmIfNeeded(nowMs);
+    }
   }
 
 

@@ -41,7 +41,15 @@ import {
 import { ensureDirSync } from "./win32-fs-safe.ts";
 
 export const LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days (`docs/03` §3.2)
-export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days for already-synced outbound queue rows
+export const SYNCED_QUEUE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for already-synced outbound queue rows
+export const DEAD_LETTER_OR_STALE_QUEUE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days for dead-letter or stale unsynced rows
+export const STEP_FINGERPRINT_OWNER_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+export const LOCAL_QUOTA_CHECKPOINT_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+export const SCANNER_CHECKPOINT_ORPHAN_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days when transcript path no longer exists
+export const QUOTA_SAMPLES_PRUNE_INTERVAL_MS = 30 * 60_000; // 30m throttle for `local_quota_samples` pruning
+export const DAILY_MAINTENANCE_INTERVAL_MS = 24 * 3_600_000; // 24h persistent gate across short-lived workers
+export const VACUUM_MIN_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days between full `VACUUM`
+export const VACUUM_FREELIST_THRESHOLD_BYTES = 16 * 1024 * 1024; // 16 MiB freelist threshold for full `VACUUM`
 export const FIVE_HOUR_WINDOW_MS = 5 * 3_600_000;
 export const WEEKLY_WINDOW_MS = 7 * 86_400_000;
 export const PRE_TIMELINE_GRACE_MS = 0;
@@ -230,6 +238,7 @@ export interface SingleFileScanSummary {
   readonly newScannedCostMicroUsd: number;
   readonly deduplicatedStepsCount: number;
   readonly oversizedLinesSkipped?: number;
+  readonly budgetExceeded?: boolean;
   readonly newScannedStepsByBucket?: Readonly<
     Record<string, { readonly stepsCount: number; readonly costMicroUsd: number }>
   >;
@@ -1112,6 +1121,7 @@ export interface ResolveAccountTimestampOptions {
 export class LocalStateDatabase {
   public readonly dbPath: string;
   public readonly db: DatabaseSync;
+  private lastQuotaSamplesPruneAtMs = 0;
 
   constructor(pluginDataDir: string) {
     ensureDirSync(pluginDataDir);
@@ -1122,6 +1132,22 @@ export class LocalStateDatabase {
   }
 
   private initSchema(): void {
+    this.db.exec(`PRAGMA busy_timeout = 5000;`);
+    // Enable `auto_vacuum = INCREMENTAL` ONLY on fresh DBs before any pages/tables exist.
+    try {
+      const pageCountRow = this.db.prepare("PRAGMA page_count").get() as
+        | { page_count?: number }
+        | undefined;
+      const tableCountRow = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table'")
+        .get() as { cnt?: number } | undefined;
+      if (Number(pageCountRow?.page_count ?? 0) === 0 && Number(tableCountRow?.cnt ?? 0) === 0) {
+        this.db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      }
+    } catch {
+      // Non-fatal auto_vacuum setup check
+    }
+
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
@@ -1214,6 +1240,13 @@ export class LocalStateDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_local_quota_samples_bucket_time
         ON local_quota_samples (bucket_id, sampled_at_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_local_quota_samples_time
+        ON local_quota_samples (sampled_at_ms);
+
+      CREATE TABLE IF NOT EXISTS local_maintenance_meta (
+        key                      TEXT PRIMARY KEY,
+        value_ms                 INTEGER NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS step_fingerprint_owners (
         fingerprint              TEXT PRIMARY KEY,
@@ -1986,6 +2019,28 @@ export class LocalStateDatabase {
     return Number(row?.cnt ?? 0);
   }
 
+  public getMaintenanceMeta(key: string): number {
+    try {
+      const row = this.db
+        .prepare("SELECT value_ms FROM local_maintenance_meta WHERE key = ?")
+        .get(key) as { value_ms?: number } | undefined;
+      const val = Number(row?.value_ms ?? 0);
+      return Number.isFinite(val) && val > 0 ? Math.trunc(val) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  public setMaintenanceMeta(key: string, valueMs: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO local_maintenance_meta (key, value_ms)
+         VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_ms = excluded.value_ms`,
+      )
+      .run(key, Math.trunc(valueMs));
+  }
+
   public pruneSyncedOutboundQueue(
     nowMs: number = Date.now(),
     retentionMs: number = SYNCED_QUEUE_RETENTION_MS,
@@ -1999,6 +2054,113 @@ export class LocalStateDatabase {
            AND occurred_minute_ms < ?`,
       )
       .run(cutoff);
+  }
+
+  public runDailyMaintenance(
+    nowMs: number = Date.now(),
+    opts?: { force?: boolean },
+  ): { ran: boolean; vacuumed: boolean; incrementalVacuumed: boolean } {
+    const safeNowMs = Math.trunc(nowMs);
+    const lastDaily = this.getMaintenanceMeta("last_daily_prune_ms");
+    if (
+      !opts?.force &&
+      lastDaily > 0 &&
+      safeNowMs >= lastDaily &&
+      safeNowMs - lastDaily < DAILY_MAINTENANCE_INTERVAL_MS
+    ) {
+      return { ran: false, vacuumed: false, incrementalVacuumed: false };
+    }
+
+    this.setMaintenanceMeta("last_daily_prune_ms", safeNowMs);
+    this.pruneOldLocalRollups(safeNowMs);
+    this.pruneSyncedOutboundQueue(safeNowMs, SYNCED_QUEUE_RETENTION_MS);
+
+    const staleQueueCutoff = Math.trunc(
+      safeNowMs - DEAD_LETTER_OR_STALE_QUEUE_RETENTION_MS,
+    );
+    this.db
+      .prepare(
+        `DELETE FROM outbound_events_queue
+         WHERE (dead_letter = 1 OR synced_hash IS NULL OR synced_hash != payload_hash)
+           AND occurred_minute_ms < ?`,
+      )
+      .run(staleQueueCutoff);
+
+    const ownerCutoff = Math.trunc(
+      safeNowMs - STEP_FINGERPRINT_OWNER_RETENTION_MS,
+    );
+    this.db
+      .prepare("DELETE FROM step_fingerprint_owners WHERE created_at_ms < ?")
+      .run(ownerCutoff);
+
+    const quotaCpCutoff = Math.trunc(
+      safeNowMs - LOCAL_QUOTA_CHECKPOINT_RETENTION_MS,
+    );
+    this.db
+      .prepare("DELETE FROM local_quota_checkpoints WHERE sampled_at_ms < ?")
+      .run(quotaCpCutoff);
+
+    const orphanCpCutoff = Math.trunc(
+      safeNowMs - SCANNER_CHECKPOINT_ORPHAN_RETENTION_MS,
+    );
+    const staleCps = this.db
+      .prepare(
+        `SELECT path_hash, transcript_path
+         FROM scanner_checkpoints
+         WHERE mtime_ms < ?`,
+      )
+      .all(orphanCpCutoff) as Array<{
+      path_hash: string;
+      transcript_path: string;
+    }>;
+    const deleteCpStmt = this.db.prepare(
+      "DELETE FROM scanner_checkpoints WHERE path_hash = ?",
+    );
+    for (const row of staleCps) {
+      if (!row.transcript_path || !fs.existsSync(row.transcript_path)) {
+        deleteCpStmt.run(row.path_hash);
+      }
+    }
+
+    let vacuumed = false;
+    let incrementalVacuumed = false;
+    try {
+      const autoVacuumRow = this.db.prepare("PRAGMA auto_vacuum").get() as
+        | { auto_vacuum?: number }
+        | undefined;
+      const autoVacuum = Number(autoVacuumRow?.auto_vacuum ?? 0);
+      if (autoVacuum === 2) {
+        this.db.exec("PRAGMA incremental_vacuum(256);");
+        incrementalVacuumed = true;
+      } else if (autoVacuum === 0) {
+        const freelistRow = this.db.prepare("PRAGMA freelist_count").get() as
+          | { freelist_count?: number }
+          | undefined;
+        const pageSizeRow = this.db.prepare("PRAGMA page_size").get() as
+          | { page_size?: number }
+          | undefined;
+        const freelistBytes =
+          Number(freelistRow?.freelist_count ?? 0) *
+          Number(pageSizeRow?.page_size ?? 0);
+        if (freelistBytes > VACUUM_FREELIST_THRESHOLD_BYTES) {
+          const lastVacuum = this.getMaintenanceMeta("last_vacuum_ms");
+          if (
+            lastVacuum === 0 ||
+            safeNowMs < lastVacuum ||
+            safeNowMs - lastVacuum > VACUUM_MIN_INTERVAL_MS
+          ) {
+            this.db.exec("VACUUM;");
+            this.setMaintenanceMeta("last_vacuum_ms", safeNowMs);
+            vacuumed = true;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal space reclamation
+    }
+
+    this.checkpointWal("TRUNCATE");
+    return { ran: true, vacuumed, incrementalVacuumed };
   }
 
   public getQuotaCheckpoint(bucketId: string): LocalQuotaCheckpointRecord | null {
@@ -2063,11 +2225,26 @@ export class LocalStateDatabase {
         Math.trunc(point.remainingPpm),
         point.resetAtMs === null ? null : Math.trunc(point.resetAtMs),
       );
-    // Keep at most 48h of sample points per bucket to bound local-state.db size
-    const pruneCutoff = Math.trunc(point.sampledAtMs - 48 * 3_600_000);
-    this.db
-      .prepare("DELETE FROM local_quota_samples WHERE sampled_at_ms < ?")
-      .run(pruneCutoff);
+    // Keep at most 48h of sample points, throttling pruning to at most once per 30m
+    // (tracked both in-memory and in `local_maintenance_meta` across short-lived workers).
+    const lastPruned =
+      this.lastQuotaSamplesPruneAtMs > 0
+        ? this.lastQuotaSamplesPruneAtMs
+        : this.getMaintenanceMeta("last_quota_samples_prune_ms");
+    if (
+      lastPruned === 0 ||
+      point.sampledAtMs - lastPruned >= QUOTA_SAMPLES_PRUNE_INTERVAL_MS
+    ) {
+      const pruneCutoff = Math.trunc(point.sampledAtMs - 48 * 3_600_000);
+      this.db
+        .prepare("DELETE FROM local_quota_samples WHERE sampled_at_ms < ?")
+        .run(pruneCutoff);
+      this.lastQuotaSamplesPruneAtMs = Math.trunc(point.sampledAtMs);
+      this.setMaintenanceMeta(
+        "last_quota_samples_prune_ms",
+        this.lastQuotaSamplesPruneAtMs,
+      );
+    }
   }
 
   public queryRecentQuotaSamples(
@@ -3426,6 +3603,8 @@ export interface ScanTranscriptParams {
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  readonly clockOffsetMs?: number;
   readonly surface?: ScannedSurface;
   readonly rootId?: string;
   readonly maxLineBytes?: number;
@@ -4385,17 +4564,22 @@ async function scanTranscriptIncrementalAttempt(
       rawCompletedAtMs - step.createdAtMs <= 30 * 60_000
         ? rawCompletedAtMs
         : step.createdAtMs;
+    const clockOffsetMs =
+      typeof params.clockOffsetMs === "number" && Number.isFinite(params.clockOffsetMs)
+        ? Math.trunc(params.clockOffsetMs)
+        : 0;
+    const adjustedBillingInstantMs = billingInstantMs + clockOffsetMs;
     const billingMinuteMs = Math.floor(billingInstantMs / 60_000) * 60_000;
     const windowResetAtMs = resolveStepWindowResetAtMs(
       billingMinuteMs,
-      billingInstantMs,
+      adjustedBillingInstantMs,
       params.windowResetByBucketId?.get(bucketId),
       FIVE_HOUR_WINDOW_MS,
     );
     const weeklyWindowResetAtMs = weeklyBucketId
       ? resolveStepWindowResetAtMs(
           billingMinuteMs,
-          billingInstantMs,
+          adjustedBillingInstantMs,
           params.windowResetByBucketId?.get(weeklyBucketId),
           WEEKLY_WINDOW_MS,
         )
@@ -4983,7 +5167,8 @@ async function scanTranscriptIncrementalAttempt(
     throw err;
   }
 
-  const scanCompleted = !tailCapped;
+  const sqliteBudgetExceeded = Boolean(sqliteCal?.budgetExceeded);
+  const scanCompleted = !tailCapped && !sqliteBudgetExceeded;
   return {
     skippedO1: false,
     fullRescanned,
@@ -5000,6 +5185,7 @@ async function scanTranscriptIncrementalAttempt(
     newScannedCostMicroUsd,
     deduplicatedStepsCount,
     oversizedLinesSkipped,
+    ...(sqliteBudgetExceeded ? { budgetExceeded: true } : {}),
     newScannedStepsByBucket,
   };
 }
@@ -5022,6 +5208,8 @@ export interface ScanConversationDbParams {
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  readonly clockOffsetMs?: number;
   readonly surface?: ScannedSurface;
   readonly rootId?: string;
   /** Internal pre-extracted SQLite result passed from `scanBrainDirectoryIncremental` to avoid reading a DB twice. */
@@ -5198,6 +5386,7 @@ async function scanConversationDbIncrementalAttempt(
       newScannedStepsCount: 0,
       newScannedCostMicroUsd: 0,
       deduplicatedStepsCount: 0,
+      ...(extracted.budgetExceeded ? { budgetExceeded: true } : {}),
       newScannedStepsByBucket: {},
     };
   }
@@ -5316,6 +5505,27 @@ async function scanConversationDbIncrementalAttempt(
       stepFingerprint,
     );
 
+    // Find latest existing slot for this `step.stepIndex` (base `N` or `#rK`)
+    let latestSlotKey = String(step.stepIndex);
+    let latestRevision = 0;
+    let latestOldDig: StepDigestSnapshot | undefined = oldStepDigests[latestSlotKey];
+    for (const [k, d] of Object.entries(oldStepDigests)) {
+      const parsed = parseStepSlotKey(k);
+      if (
+        !parsed ||
+        parsed.stepIndex !== step.stepIndex ||
+        parsed.isCompaction ||
+        parsed.isCanceled
+      ) {
+        continue;
+      }
+      if (!latestOldDig || parsed.revision >= latestRevision) {
+        latestSlotKey = k;
+        latestRevision = parsed.revision;
+        latestOldDig = d;
+      }
+    }
+
     const existingOwner = selectOwnerStmt.get(storageKey) as
       | {
           owner_path_hash: string;
@@ -5325,22 +5535,44 @@ async function scanConversationDbIncrementalAttempt(
       | undefined;
     if (existingOwner && existingOwner.owner_path_hash !== pHash) {
       deduplicatedStepsCount++;
-      delete nextStepDigests[String(step.stepIndex)];
+      delete nextStepDigests[latestSlotKey];
       continue;
     }
 
-    const oldDig = oldStepDigests[String(step.stepIndex)];
+    const standaloneThinking = step.thinkingAlreadyInOutput
+      ? 0
+      : step.thinkingTokens;
     const rawModel =
       step.model !== "unknown"
         ? step.model
         : inheritedModel !== "unknown"
           ? inheritedModel
-          : oldDig && oldDig.model !== "unknown"
-            ? oldDig.model
+          : latestOldDig && latestOldDig.model !== "unknown"
+            ? latestOldDig.model
             : "unknown";
-    const standaloneThinking = step.thinkingAlreadyInOutput
-      ? 0
-      : step.thinkingTokens;
+
+    // Rewind/cancel isolation: when the latest slot already exists with a different blob digest
+    // and either tokens shrunk or this is a non-streaming replacement (timestamp/model change),
+    // allocate a fresh `${stepIndex}#rN` slot and `#rN`-salted eventId instead of overwriting in place.
+    const isRewindOrReplacement =
+      Boolean(latestOldDig) &&
+      Boolean(latestOldDig!.stepBlobDigest) &&
+      latestOldDig!.stepBlobDigest !== stepBlobDigest &&
+      (step.inputTokens < latestOldDig!.inTokens ||
+        step.outputTokens < latestOldDig!.outTokens ||
+        step.cacheReadTokens < latestOldDig!.crTokens ||
+        standaloneThinking < latestOldDig!.thinkingTokens ||
+        (typeof latestOldDig!.createdAtMs === "number" &&
+          Number.isFinite(latestOldDig!.createdAtMs) &&
+          Math.abs(step.createdAtMs - latestOldDig!.createdAtMs) > 1_000) ||
+        (latestOldDig!.model !== "unknown" &&
+          rawModel !== "unknown" &&
+          rawModel !== latestOldDig!.model));
+    const slotRevision = isRewindOrReplacement ? latestRevision + 1 : latestRevision;
+    const slotKey = isRewindOrReplacement
+      ? formatStepSlotKey(step.stepIndex, slotRevision, false, false)
+      : latestSlotKey;
+    const oldDig = isRewindOrReplacement ? undefined : latestOldDig;
 
     const priced = priceTokenUsage({
       model: rawModel,
@@ -5372,17 +5604,22 @@ async function scanConversationDbIncrementalAttempt(
       rawDbCompletedAtMs - step.createdAtMs <= 30 * 60_000
         ? rawDbCompletedAtMs
         : step.createdAtMs;
+    const dbClockOffsetMs =
+      typeof params.clockOffsetMs === "number" && Number.isFinite(params.clockOffsetMs)
+        ? Math.trunc(params.clockOffsetMs)
+        : 0;
+    const dbAdjustedBillingInstantMs = dbBillingInstantMs + dbClockOffsetMs;
     const dbBillingMinuteMs = Math.floor(dbBillingInstantMs / 60_000) * 60_000;
     const windowResetAtMs = resolveStepWindowResetAtMs(
       dbBillingMinuteMs,
-      dbBillingInstantMs,
+      dbAdjustedBillingInstantMs,
       params.windowResetByBucketId?.get(bucketId),
       FIVE_HOUR_WINDOW_MS,
     );
     const weeklyWindowResetAtMs = weeklyBucketId
       ? resolveStepWindowResetAtMs(
           dbBillingMinuteMs,
-          dbBillingInstantMs,
+          dbAdjustedBillingInstantMs,
           params.windowResetByBucketId?.get(weeklyBucketId),
           WEEKLY_WINDOW_MS,
         )
@@ -5396,18 +5633,24 @@ async function scanConversationDbIncrementalAttempt(
       ? oldDig!.hourKeyMs
       : Math.floor(dbBillingInstantMs / 3_600_000) * 3_600_000;
 
+    const slotEventSeed = formatStepRevisionSeed(
+      eventIdSessionSeed,
+      slotRevision,
+      false,
+      false,
+    );
     const eventId =
       oldDig?.eventId ??
       (await computeIdempotentEventId(
         params.devicePseudonymKey,
-        eventIdSessionSeed,
+        slotEventSeed,
         step.stepIndex,
       ));
     const weeklyEventId = weeklyBucketId
       ? (oldDig?.weeklyEventId ??
         (await computeIdempotentEventId(
           params.devicePseudonymKey,
-          `${eventIdSessionSeed}#bucket:${weeklyBucketId}`,
+          `${slotEventSeed}#bucket:${weeklyBucketId}`,
           step.stepIndex,
         )))
       : null;
@@ -5444,6 +5687,7 @@ async function scanConversationDbIncrementalAttempt(
       costMicroUsd: priced.costMicroUsd,
       isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
       ...(step.stepType === 23 ? { isCompaction: 1 as const } : {}),
+      createdAtMs: step.createdAtMs,
       occurredMinuteMs,
       hourKeyMs,
       windowResetAtMs,
@@ -5455,7 +5699,7 @@ async function scanConversationDbIncrementalAttempt(
       stepFingerprintKind,
       stepFingerprintStorageKey: storageKey,
     };
-    nextStepDigests[String(step.stepIndex)] = newDig;
+    nextStepDigests[slotKey] = newDig;
 
     if (
       oldDig?.stepFingerprintStorageKey &&
@@ -5857,6 +6101,7 @@ export interface BrainDirectoryScanSummary {
   readonly newScannedCostMicroUsd: number;
   readonly deduplicatedStepsCount: number;
   readonly oversizedLinesSkipped?: number;
+  readonly budgetExceeded?: boolean;
   readonly newScannedStepsByBucket?: Readonly<
     Record<string, { readonly stepsCount: number; readonly costMicroUsd: number }>
   >;
@@ -5871,6 +6116,7 @@ interface DiscoveredSessionCandidate {
   readonly pathHash: string;
   readonly pairedDbPath: string | null;
   readonly fileLen: number;
+  readonly walSize?: number;
   readonly mtimeMs: number;
   readonly birthtimeMs: number;
   readonly alreadyKnownOwner: boolean;
@@ -5909,6 +6155,8 @@ export async function scanBrainDirectoryIncremental(params: {
   emitWeeklyBucket?: boolean;
   priceCatalog?: readonly PriceCatalogEntry[];
   nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  clockOffsetMs?: number;
   maxLineBytes?: number;
   maxTailBytes?: number;
   /** Test hook simulating Linux filesystems where `stat.birthtimeMs === 0`. */
@@ -5921,6 +6169,7 @@ export async function scanBrainDirectoryIncremental(params: {
   const scannedSurfacesSet = new Set<ScannedSurface>();
 
   let scanCompleted = true;
+  let budgetExceeded = false;
   let totalSessionsChecked = 0;
   let skippedO1Count = 0;
   let scannedCount = 0;
@@ -6217,6 +6466,7 @@ export async function scanBrainDirectoryIncremental(params: {
           pathHash: pHash,
           pairedDbPath: null,
           fileLen,
+          walSize,
           mtimeMs,
           birthtimeMs,
           alreadyKnownOwner: Boolean(fastCp),
@@ -6247,23 +6497,36 @@ export async function scanBrainDirectoryIncremental(params: {
        FROM scanner_checkpoints WHERE path_hash = ?`,
     );
 
+    // Extract SQLite candidates in ascending `(fileLen + walSize)` order so smaller active DBs
+    // are never starved by a giant WAL hitting the 128 MiB batch snapshot budget.
+    const sqliteBySize = dirtyCandidates
+      .filter((c) => c.kind === "sqlite")
+      .sort((a, b) => a.fileLen + (a.walSize ?? 0) - (b.fileLen + (b.walSize ?? 0)));
+    for (const cand of sqliteBySize) {
+      const extracted = extractStepsFromConversationSqlite(
+        cand.filePath,
+        sqliteBatchBudget,
+      );
+      cand.preExtractedDb = extracted;
+      if (extracted.budgetExceeded) {
+        budgetExceeded = true;
+        scanCompleted = false;
+      }
+      if (extracted.ok) {
+        cand.stepCount = extracted.steps.length;
+        let minTs = Number.POSITIVE_INFINITY;
+        for (const st of extracted.steps) {
+          if (Number.isFinite(st.createdAtMs) && st.createdAtMs > 0 && st.createdAtMs < minTs) {
+            minTs = st.createdAtMs;
+          }
+        }
+        cand.earliestStepTsMs = minTs;
+      }
+    }
+
     for (const cand of dirtyCandidates) {
       if (cand.kind === "sqlite") {
-        const extracted = extractStepsFromConversationSqlite(
-          cand.filePath,
-          sqliteBatchBudget,
-        );
-        cand.preExtractedDb = extracted;
-        if (extracted.ok) {
-          cand.stepCount = extracted.steps.length;
-          let minTs = Number.POSITIVE_INFINITY;
-          for (const st of extracted.steps) {
-            if (Number.isFinite(st.createdAtMs) && st.createdAtMs > 0 && st.createdAtMs < minTs) {
-              minTs = st.createdAtMs;
-            }
-          }
-          cand.earliestStepTsMs = minTs;
-        }
+        continue;
       } else {
         try {
           const cpRow = readCpMetaStmt.get(cand.pathHash) as
@@ -6455,6 +6718,7 @@ export async function scanBrainDirectoryIncremental(params: {
             priceCatalog: params.priceCatalog,
             fastCheckpointIndex,
             nowMs,
+            clockOffsetMs: params.clockOffsetMs,
             surface: cand.surface,
             rootId: cand.rootId,
             maxLineBytes: params.maxLineBytes,
@@ -6478,11 +6742,15 @@ export async function scanBrainDirectoryIncremental(params: {
             priceCatalog: params.priceCatalog,
             fastCheckpointIndex,
             nowMs,
+            clockOffsetMs: params.clockOffsetMs,
             surface: cand.surface,
             rootId: cand.rootId,
             preExtractedDb: cand.preExtractedDb,
           });
 
+    if (res.budgetExceeded) {
+      budgetExceeded = true;
+    }
     if (!res.scanCompleted) {
       scanCompleted = false;
     }
@@ -6545,6 +6813,7 @@ export async function scanBrainDirectoryIncremental(params: {
     newScannedCostMicroUsd,
     deduplicatedStepsCount,
     oversizedLinesSkipped,
+    ...(budgetExceeded ? { budgetExceeded: true } : {}),
     newScannedStepsByBucket,
   };
 }

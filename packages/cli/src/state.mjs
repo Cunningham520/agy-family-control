@@ -9,19 +9,22 @@ export const JOIN_PACKAGE_PREFIX = 'agy-join://v1/';
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ENROLL_CODE_RE = /^[A-Za-z0-9._-]{6,64}$/;
 
-export function getUserHome(env = process.env) {
-  return (
-    (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
-    (typeof env.HOME === 'string' && env.HOME.trim()) ||
-    homedir()
-  );
+export function getUserHome(env = process.env, platform = process.platform) {
+  if (platform === 'win32') {
+    return (
+      (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
+      (typeof env.HOME === 'string' && env.HOME.trim()) ||
+      homedir()
+    );
+  }
+  return (typeof env.HOME === 'string' && env.HOME.trim()) || homedir();
 }
 
 /**
  * Resolves the canonical surface-agnostic state directory shared across Antigravity Desktop, IDE, and CLI.
  */
 export function resolveCanonicalStateDir(env = process.env, platform = process.platform) {
-  const home = (platform !== 'win32' && env.HOME?.trim()) || getUserHome(env);
+  const home = getUserHome(env, platform);
   if (platform === 'win32') {
     const localAppData =
       (typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim()) ||
@@ -37,8 +40,8 @@ export function resolveCanonicalStateDir(env = process.env, platform = process.p
   return join(xdgState, 'agy-family-control');
 }
 
-export function resolveLegacyPluginDataDirs(env = process.env) {
-  const home = getUserHome(env);
+export function resolveLegacyPluginDataDirs(env = process.env, platform = process.platform) {
+  const home = getUserHome(env, platform);
   return [
     join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control'),
     join(home, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control'),
@@ -90,7 +93,7 @@ export function resolveStateDir({ dataDir = '', env = process.env, platform = pr
   if (hasSafeStateFiles(canonical)) {
     return canonical;
   }
-  const legacyDefault = resolveLegacyPluginDataDirs(env)[0];
+  const legacyDefault = resolveLegacyPluginDataDirs(env, platform)[0];
   if (hasSafeStateFiles(legacyDefault)) {
     return legacyDefault;
   }
@@ -100,13 +103,13 @@ export function resolveStateDir({ dataDir = '', env = process.env, platform = pr
   return canonical;
 }
 
-export function resolvePluginInstallDir({ targetDir = '', env = process.env } = {}) {
+export function resolvePluginInstallDir({ targetDir = '', env = process.env, platform = process.platform } = {}) {
   if (typeof targetDir === 'string' && targetDir.trim()) return resolve(targetDir.trim());
-  return join(getUserHome(env), '.gemini', 'config', 'plugins', 'agy-family-control');
+  return join(getUserHome(env, platform), '.gemini', 'config', 'plugins', 'agy-family-control');
 }
 
 export function resolveAuditLogPath(env = process.env, platform = process.platform) {
-  const home = getUserHome(env);
+  const home = getUserHome(env, platform);
   if (platform === 'win32') {
     const localAppData =
       (typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim()) ||

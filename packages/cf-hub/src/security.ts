@@ -335,12 +335,33 @@ async function deriveServerSecretAesKey(secretMaterial: string): Promise<CryptoK
   return promise;
 }
 
+function getWebhookSecretCandidates(env?: Partial<Env>): string[] {
+  const explicit = env?.WEBHOOK_ENCRYPTION_KEY?.trim() ?? "";
+  if (explicit) {
+    return [explicit];
+  }
+  const primary = env?.SERVER_ACCESS_PEPPER?.trim() ?? "";
+  if (primary.length < 16) {
+    return primary ? [primary] : [];
+  }
+  const seen = new Set<string>([primary]);
+  const out = [primary];
+  const rawLegacy = env?.LEGACY_SERVER_ACCESS_PEPPERS?.trim() ?? "";
+  if (rawLegacy) {
+    for (const part of rawLegacy.split(",")) {
+      const p = part.trim();
+      if (p.length >= 16 && !seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+        if (out.length >= 9) break;
+      }
+    }
+  }
+  return out;
+}
+
 function getWebhookSecretMaterial(env?: Partial<Env>): string {
-  return (
-    env?.WEBHOOK_ENCRYPTION_KEY?.trim() ||
-    env?.SERVER_ACCESS_PEPPER?.trim() ||
-    ""
-  );
+  return getWebhookSecretCandidates(env)[0] ?? "";
 }
 
 export async function encryptServerSecret(
@@ -385,8 +406,8 @@ export async function decryptServerSecret(
     // Backward compatibility with legacy plaintext rows created before v0.7.0
     return stored;
   }
-  const secretMat = getWebhookSecretMaterial(env);
-  if (!secretMat) {
+  const candidates = getWebhookSecretCandidates(env);
+  if (candidates.length === 0) {
     return null;
   }
   const parts = stored.slice(SEALED_SECRET_PREFIX.length).split(".");
@@ -394,19 +415,22 @@ export async function decryptServerSecret(
   const iv = base64OrUrlToBytes(parts[0]!);
   const ct = base64OrUrlToBytes(parts[1]!);
   if (!iv || iv.byteLength !== 12 || !ct || ct.byteLength < 17) return null;
-  try {
-    const key = await deriveServerSecretAesKey(secretMat);
-    const pt = await crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: toArrayBuffer(iv),
-        additionalData: toArrayBuffer(utf8Bytes(aadContext)),
-      },
-      key,
-      toArrayBuffer(ct),
-    );
-    return new TextDecoder("utf-8", { fatal: true }).decode(pt);
-  } catch {
-    return null;
+  for (const secretMat of candidates) {
+    try {
+      const key = await deriveServerSecretAesKey(secretMat);
+      const pt = await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: toArrayBuffer(iv),
+          additionalData: toArrayBuffer(utf8Bytes(aadContext)),
+        },
+        key,
+        toArrayBuffer(ct),
+      );
+      return new TextDecoder("utf-8", { fatal: true }).decode(pt);
+    } catch {
+      // Try next candidate pepper (if WEBHOOK_ENCRYPTION_KEY is unset and legacy peppers are configured)
+    }
   }
+  return null;
 }

@@ -846,6 +846,21 @@ export async function sendStatelessSyncPulse(params: {
           // A gateway can reject the whole request. Keep the rows and try a smaller batch.
           batchLimit = Math.ceil(packedBatch.length / 2);
           continue;
+        } else if (
+          err instanceof SyncHttpError &&
+          err.statusCode === 400 &&
+          packedBatch.length === 1 &&
+          err.errorCode !== "invalid_timestamp" &&
+          err.errorCode !== "clock_skew" &&
+          err.errorCode !== "replay_detected"
+        ) {
+          // Quarantine single poisoned HTTP 400 event after bisect so healthy queued events keep draining.
+          params.stateDb.markEventIdsDeadLetter(
+            [packedBatch[0]!.eventId],
+            err.errorCode || "hub_400_rejected",
+          );
+          totalDeadLettered += 1;
+          continue;
         } else {
           // Transient error or HTTP 426 upgrade required: single backoff write (zero duplicate backoff!)
           params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);

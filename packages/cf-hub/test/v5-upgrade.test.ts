@@ -1248,7 +1248,8 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     assert.equal(devRow1.integrity_status, "verified");
     assert.equal(devRow1.client_version, HUB_VERSION);
 
-    // 2) Old unmodified version (0.4.0 < HUB_VERSION) with non-whitelisted hash -> "unknown" (NOT "mismatch" and ZERO integrity_mismatch violation alert!)
+    // 2) Downgrading the same device from HUB_VERSION to 0.4.0 with an untrusted hash
+    //    MUST be flagged as "mismatch" with detailCode "version_downgrade_untrusted_hash".
     h.advanceTimeMs(60_000);
     const p2 = await dev.signedFetch({
       method: "POST",
@@ -1275,7 +1276,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     const devRow2 = h.d1.sqlite
       .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string };
-    assert.equal(devRow2.integrity_status, "unknown");
+    assert.equal(devRow2.integrity_status, "mismatch");
 
     // 3) Current version (HUB_VERSION) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
     h.advanceTimeMs(60_000);

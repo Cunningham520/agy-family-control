@@ -2,9 +2,13 @@
 // Zero external dependencies: wraps `node:sqlite` (`DatabaseSync`) with atomic
 // `transactionSync` savepoints, persistent KV metadata, WebSocket tracking, and alarm runner.
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadNodeSqlite } from "./db-sqlite.mjs";
+
+const DEFAULT_IDLE_EVICT_MS = 30 * 60 * 1000;
+const ALLOWED_WAL_MODES = new Set(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]);
 
 function normalizeDoParam(v) {
   if (v === undefined) return null;
@@ -12,21 +16,38 @@ function normalizeDoParam(v) {
   return v;
 }
 
-function sanitizeFamilyFilename(name) {
-  return String(name || "default")
+export function canonicalizeDoName(name) {
+  return String(name ?? "").trim() || "default";
+}
+
+export function sanitizeFamilyFilename(name) {
+  const canonical = canonicalizeDoName(name);
+  const sanitized = canonical
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "_")
     .slice(0, 80);
+  if (sanitized !== canonical) {
+    const hash = createHash("sha256")
+      .update(canonical, "utf8")
+      .digest("hex")
+      .slice(0, 12);
+    return `${sanitized.slice(0, 67)}-${hash}`;
+  }
+  return sanitized;
 }
 
 class NodeDurableObjectEntry {
-  constructor({ name, sqlite, env, FamilyHubDOClass }) {
+  constructor({ name, sqlite, env, FamilyHubDOClass, isMemory = false }) {
     this.name = name;
     this.sqlite = sqlite;
+    this.isMemory = isMemory;
     this.scheduledAlarmMs = null;
     this.sockets = new Map();
     this.waitUntils = new Set();
     this._gate = Promise.resolve();
+    this.pendingOps = 0;
+    this.lastAccessedAtMs = Date.now();
+    this.closed = false;
 
     // Persistent KV table for `ctx.storage.get/put/delete`
     this.sqlite.exec(`
@@ -38,9 +59,15 @@ class NodeDurableObjectEntry {
     this.scheduledAlarmMs = this.sqlite.prepare("SELECT CAST(v AS INTEGER) AS due FROM _agy_do_kv WHERE k='alarm:due'").get()?.due ?? null;
     this.runningAlarm = false;
     // An older installation may have pending writes but no persisted alarm.
-    if (this.scheduledAlarmMs === null && this.sqlite.prepare(
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_d1_flush'"
-    ).get()) this.scheduledAlarmMs = 0;
+    if (
+      this.scheduledAlarmMs === null &&
+      this.sqlite.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_d1_flush'"
+      ).get() &&
+      this.sqlite.prepare("SELECT 1 AS has_row FROM pending_d1_flush LIMIT 1").get()
+    ) {
+      this.scheduledAlarmMs = 0;
+    }
 
     this.id = {
       name,
@@ -165,8 +192,23 @@ class NodeDurableObjectEntry {
     this.instance = new FamilyHubDOClass(state, env);
   }
 
+  getActiveSocketCount() {
+    let active = 0;
+    for (const ws of this.sockets.keys()) {
+      if (ws.closed || ws.readyState === 3) {
+        this.sockets.delete(ws);
+        continue;
+      }
+      active += 1;
+    }
+    return active;
+  }
+
   runExclusive(fn) {
-    const next = this._gate.then(fn, fn);
+    this.pendingOps += 1;
+    const next = this._gate.then(fn, fn).finally(() => {
+      this.pendingOps -= 1;
+    });
     this._gate = next.then(
       () => undefined,
       () => undefined,
@@ -213,7 +255,19 @@ class NodeDurableObjectEntry {
     return ran;
   }
 
+  checkpoint(mode = "PASSIVE") {
+    if (this.closed || this.isMemory) return;
+    const safeMode = ALLOWED_WAL_MODES.has(mode) ? mode : "PASSIVE";
+    try {
+      this.sqlite.exec(`PRAGMA wal_checkpoint(${safeMode});`);
+    } catch {
+      // Best-effort checkpoint
+    }
+  }
+
   close() {
+    if (this.closed) return;
+    this.closed = true;
     for (const ws of this.sockets.keys()) {
       try {
         ws.close(1001, "server_shutdown");
@@ -222,10 +276,12 @@ class NodeDurableObjectEntry {
       }
     }
     this.sockets.clear();
-    try {
-      this.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    } catch {
-      // Ignore checkpoint error for in-memory DBs
+    if (!this.isMemory) {
+      try {
+        this.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      } catch {
+        // Ignore checkpoint error
+      }
     }
     this.sqlite.close();
   }
@@ -234,6 +290,7 @@ class NodeDurableObjectEntry {
 export async function createNodeFamilyHubNamespace({
   dataDir = ":memory:",
   FamilyHubDOClass,
+  idleEvictMs = DEFAULT_IDLE_EVICT_MS,
 }) {
   const { DatabaseSync } = await loadNodeSqlite();
   if (dataDir !== ":memory:") {
@@ -243,7 +300,8 @@ export async function createNodeFamilyHubNamespace({
   const entries = new Map();
   let boundEnv = null;
 
-  function getOrCreateEntry(name) {
+  function getOrCreateEntry(rawName, nowMs = Date.now()) {
+    const name = canonicalizeDoName(rawName);
     let entry = entries.get(name);
     if (!entry) {
       const dbPath =
@@ -261,9 +319,11 @@ export async function createNodeFamilyHubNamespace({
         sqlite,
         env: boundEnv,
         FamilyHubDOClass,
+        isMemory: dbPath === ":memory:",
       });
       entries.set(name, entry);
     }
+    entry.lastAccessedAtMs = nowMs;
     return entry;
   }
 
@@ -272,20 +332,44 @@ export async function createNodeFamilyHubNamespace({
     bindEnv(env) {
       boundEnv = env;
       if (dataDir !== ":memory:") {
-        for (const file of readdirSync(dataDir, {withFileTypes:true})) {
+        for (const file of readdirSync(dataDir, { withFileTypes: true })) {
           if (!file.isFile() || !/^do-[a-z0-9_-]+\.db$/.test(file.name)) continue;
-          const saved = new DatabaseSync(join(dataDir, file.name), {readOnly:true});
+          const filePath = join(dataDir, file.name);
+          let candidateName = null;
+          let needsWake = false;
+          const saved = new DatabaseSync(filePath, { readOnly: true });
           try {
-            if (!saved.prepare("SELECT 1 FROM sqlite_master WHERE name='_agy_do_kv'").get()) continue;
+            if (!saved.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_agy_do_kv'").get()) continue;
             const value = saved.prepare("SELECT v FROM _agy_do_kv WHERE k='meta:family_id'").get()?.v;
             if (!value) continue;
-            const name = JSON.parse(value);
-            if (typeof name === 'string' && `do-${sanitizeFamilyFilename(name)}.db` === file.name) getOrCreateEntry(name);
-          } finally { saved.close(); }
+            const parsed = JSON.parse(value);
+            if (typeof parsed !== "string") continue;
+            const canonical = canonicalizeDoName(parsed);
+            if (`do-${sanitizeFamilyFilename(canonical)}.db` !== file.name) continue;
+            candidateName = canonical;
+            const alarmRow = saved.prepare("SELECT CAST(v AS INTEGER) AS due FROM _agy_do_kv WHERE k='alarm:due'").get();
+            if (alarmRow && alarmRow.due !== null && alarmRow.due !== undefined && Number.isFinite(Number(alarmRow.due))) {
+              needsWake = true;
+            }
+            if (!needsWake) {
+              const hasPendingTable = saved
+                .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_d1_flush'")
+                .get();
+              if (hasPendingTable && saved.prepare("SELECT 1 AS has_row FROM pending_d1_flush LIMIT 1").get()) {
+                needsWake = true;
+              }
+            }
+          } finally {
+            saved.close();
+          }
+          if (candidateName && needsWake) {
+            getOrCreateEntry(candidateName);
+          }
         }
       }
     },
-    idFromName(name) {
+    idFromName(rawName) {
+      const name = canonicalizeDoName(rawName);
       return {
         name,
         toString: () => `node-do:${name}`,
@@ -293,15 +377,17 @@ export async function createNodeFamilyHubNamespace({
       };
     },
     get(id) {
-      const name = id?.name ?? String(id).replace(/^node-do:/, "");
+      const rawName = id?.name ?? String(id).replace(/^node-do:/, "");
+      const name = canonicalizeDoName(rawName);
       const entry = getOrCreateEntry(name);
       return {
         id: entry.id,
         name,
         fetch: async (input, init) => {
+          const activeEntry = getOrCreateEntry(name);
           const req =
             input instanceof Request ? input : new Request(String(input), init);
-          return await entry.runExclusive(() => entry.instance.fetch(req));
+          return await activeEntry.runExclusive(() => activeEntry.instance.fetch(req));
         },
       };
     },
@@ -315,6 +401,25 @@ export async function createNodeFamilyHubNamespace({
       }
       if (firstError) throw firstError;
       return ran;
+    },
+    evictIdleEntries({ nowMs = Date.now(), idleMs = idleEvictMs } = {}) {
+      if (dataDir === ":memory:") return 0;
+      let evicted = 0;
+      for (const [name, entry] of entries.entries()) {
+        if (nowMs - entry.lastAccessedAtMs < idleMs) continue;
+        if (entry.pendingOps > 0 || entry.runningAlarm || entry.waitUntils.size > 0) continue;
+        if (entry.scheduledAlarmMs !== null) continue;
+        if (entry.getActiveSocketCount() > 0) continue;
+        entry.close();
+        entries.delete(name);
+        evicted += 1;
+      }
+      return evicted;
+    },
+    checkpointAll(mode = "PASSIVE") {
+      for (const entry of entries.values()) {
+        entry.checkpoint(mode);
+      }
     },
     async drainAllWaitUntils() {
       for (const entry of entries.values()) {

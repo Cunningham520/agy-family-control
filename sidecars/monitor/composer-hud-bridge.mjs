@@ -523,9 +523,18 @@ export async function verifyDesktopWorkbench(origin, debugPort) {
     }
     $hostApp = OwnerOf ${debugPort}
     $ls = OwnerOf ${uiPort}
-    if ($hostApp.ExecutablePath -and (Split-Path $hostApp.ExecutablePath -Leaf) -eq 'Antigravity.exe' -and
+    $hostDir = if ($hostApp.ExecutablePath) { Split-Path $hostApp.ExecutablePath } else { '' }
+    $hostLeaf = if ($hostApp.ExecutablePath) { Split-Path $hostApp.ExecutablePath -Leaf } else { '' }
+    $lsDir = if ($ls.ExecutablePath) { Split-Path $ls.ExecutablePath } else { '' }
+    $lsLeaf = if ($ls.ExecutablePath) { Split-Path $ls.ExecutablePath -Leaf } else { '' }
+    $validLsDirs = @(
+      (Join-Path $hostDir 'resources\bin'),
+      (Join-Path $hostDir 'resources\app\bin')
+    )
+    if ($hostApp.ExecutablePath -and ($hostLeaf -match '^Antigravity(?: - Insiders)?\.exe$') -and
         $ls.ParentProcessId -eq $hostApp.ProcessId -and
-        $ls.ExecutablePath -eq (Join-Path (Split-Path $hostApp.ExecutablePath) 'resources\bin\language_server.exe')) { 'verified' }`;
+        $ls.ExecutablePath -and ($lsLeaf -match '^language_server(?:_[a-z0-9._-]+)?\.exe$') -and
+        ($validLsDirs | Where-Object { $lsDir -eq $_ })) { 'verified' }`;
   return new Promise(resolveCheck => {
     execFile(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', check],
@@ -1062,7 +1071,7 @@ export function resolveAntigravityUserDataDir(
   if (typeof env.ANTIGRAVITY_USER_DATA_DIR === 'string' && env.ANTIGRAVITY_USER_DATA_DIR.trim()) {
     return env.ANTIGRAVITY_USER_DATA_DIR.trim();
   }
-  if (platform === 'win32' || (typeof env.APPDATA === 'string' && env.APPDATA.trim())) {
+  if (platform === 'win32') {
     const appData =
       (typeof env.APPDATA === 'string' && env.APPDATA.trim()) ||
       join(userHome, 'AppData', 'Roaming');

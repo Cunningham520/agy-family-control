@@ -3356,9 +3356,13 @@ export async function startStdioMcpServer(
     runtime.close?.();
   };
 
+  const exitOnSignal = (): void => {
+    cleanupAll();
+    process.exit(0);
+  };
   process.once("exit", cleanupAll);
-  process.once("SIGINT", cleanupAll);
-  process.once("SIGTERM", cleanupAll);
+  process.once("SIGINT", exitOnSignal);
+  process.once("SIGTERM", exitOnSignal);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

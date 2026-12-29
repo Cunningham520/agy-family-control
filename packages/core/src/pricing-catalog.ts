@@ -870,11 +870,25 @@ function matchesPrefixWithBoundary(candidate: string, pattern: string): boolean 
   return next === "-" || next === "." || next === "_";
 }
 
+function getPricingSourcePriority(entry: PriceCatalogEntry): number {
+  if ((entry.pricingSource as string | undefined) === "manual_override") {
+    return 3;
+  }
+  const source = inferEntryPricingSource(entry, false);
+  if (source === "hub_catalog") {
+    return 2;
+  }
+  if (source === "official_table") {
+    return 1;
+  }
+  return 0;
+}
+
 /**
  * Selects the best matching price entry at `occurredAtMs`:
- * 1) Exact match on `normalizedModel`, `canonicalModel`, `dottedToHyphen`, or `rawLower`
- *    with highest `effectiveFromMs <= occurredAtMs` (preferring Hub/custom overrides over built-in defaults at equal timestamps);
- * 2) Longest boundary-respecting prefix match with highest `effectiveFromMs <= occurredAtMs`;
+ * 1) Exact match on `normalizedModel`, `canonicalModel`, `dottedToHyphen`, `hyphenToDotted`, or `rawLower`
+ *    preferring `manual_override` > `hub_catalog` > `official_table` before highest `effectiveFromMs <= occurredAtMs`;
+ * 2) Longest boundary-respecting prefix match with same source precedence and highest `effectiveFromMs <= occurredAtMs`;
  * 3) Conservative Flagship Fallback entry (`isFlagshipFallback: true`) for the model's `bucketGroup` -> `provisional_priced` + `provisional_fallback`!
  */
 export function resolvePriceCatalogEntry(
@@ -898,15 +912,25 @@ export function resolvePriceCatalogEntry(
   if (normalizedModel !== "unknown") {
     const dottedToHyphen = normalizedModel.replace(/\./g, "-");
     const canonicalDottedToHyphen = canonicalModel.replace(/\./g, "-");
+    const hyphenToDotted = normalizedModel.replace(
+      /-(\d+)-(\d+)(?=-|$)/g,
+      "-$1.$2",
+    );
+    const canonicalHyphenToDotted = canonicalModel.replace(
+      /-(\d+)-(\d+)(?=-|$)/g,
+      "-$1.$2",
+    );
     const exactCandidates = new Set([
       rawLower,
       normalizedModel,
       canonicalModel,
       dottedToHyphen,
       canonicalDottedToHyphen,
+      hyphenToDotted,
+      canonicalHyphenToDotted,
     ]);
 
-    // 1. Exact match (with Hub/override priority at equal `effectiveFromMs`)
+    // 1. Exact match (`manual_override` > `hub_catalog` > `official_table`, then highest `effectiveFromMs`)
     const exactMatches = eligible
       .filter(
         (c) =>
@@ -914,13 +938,13 @@ export function resolvePriceCatalogEntry(
           exactCandidates.has(c.modelPattern),
       )
       .sort((a, b) => {
+        const aPri = getPricingSourcePriority(a);
+        const bPri = getPricingSourcePriority(b);
+        if (bPri !== aPri) {
+          return bPri - aPri;
+        }
         if (b.effectiveFromMs !== a.effectiveFromMs) {
           return b.effectiveFromMs - a.effectiveFromMs;
-        }
-        const aIsHub = inferEntryPricingSource(a, false) === "hub_catalog" ? 1 : 0;
-        const bIsHub = inferEntryPricingSource(b, false) === "hub_catalog" ? 1 : 0;
-        if (bIsHub !== aIsHub) {
-          return bIsHub - aIsHub;
         }
         const aDirect =
           a.modelPattern === normalizedModel || a.modelPattern === rawLower ? 1 : 0;
@@ -948,18 +972,20 @@ export function resolvePriceCatalogEntry(
             matchesPrefixWithBoundary(canonicalModel, c.modelPattern) ||
             matchesPrefixWithBoundary(dottedToHyphen, c.modelPattern) ||
             matchesPrefixWithBoundary(canonicalDottedToHyphen, c.modelPattern) ||
+            matchesPrefixWithBoundary(hyphenToDotted, c.modelPattern) ||
+            matchesPrefixWithBoundary(canonicalHyphenToDotted, c.modelPattern) ||
             matchesPrefixWithBoundary(rawLower, c.modelPattern)),
       )
       .sort((a, b) => {
         if (b.modelPattern.length !== a.modelPattern.length) {
           return b.modelPattern.length - a.modelPattern.length;
         }
-        if (b.effectiveFromMs !== a.effectiveFromMs) {
-          return b.effectiveFromMs - a.effectiveFromMs;
+        const aPri = getPricingSourcePriority(a);
+        const bPri = getPricingSourcePriority(b);
+        if (bPri !== aPri) {
+          return bPri - aPri;
         }
-        const aIsHub = inferEntryPricingSource(a, false) === "hub_catalog" ? 1 : 0;
-        const bIsHub = inferEntryPricingSource(b, false) === "hub_catalog" ? 1 : 0;
-        return bIsHub - aIsHub;
+        return b.effectiveFromMs - a.effectiveFromMs;
       });
 
     if (prefixMatches.length > 0) {

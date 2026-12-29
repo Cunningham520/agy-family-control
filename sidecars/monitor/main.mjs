@@ -80,13 +80,11 @@ const CONFIG_SETTING_KEYS = [
   'privacyBlurEnabled',
 ];
 
-const SNAPSHOT_SETTING_KEYS = [
-  'composerHudEnabled',
-  'composerLocalStatsEnabled',
-  'composerCoexistCompact',
-  'sidebarAccountSwitcherEnabled',
-  'votePopupEnabled',
-];
+function resolveSidecarUserHome(env = process.env, platform = process.platform) {
+  const home = typeof env.HOME === 'string' ? env.HOME.trim() : '';
+  const userProfile = typeof env.USERPROFILE === 'string' ? env.USERPROFILE.trim() : '';
+  return (platform === 'win32' ? (userProfile || home) : (home || userProfile)) || homedir();
+}
 
 export function normalizeLocale(candidate) {
   if (typeof candidate === 'string') {
@@ -132,11 +130,7 @@ export function parseSidecarArgs(argv = process.argv.slice(2)) {
  * `$XDG_STATE_HOME/agy-family-control` or `~/.local/state/agy-family-control` on Linux).
  */
 export function resolveCanonicalStateDir(env = process.env, platform = process.platform) {
-  const userHome =
-    (platform !== 'win32' && env.HOME?.trim()) ||
-    (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
-    (typeof env.HOME === 'string' && env.HOME.trim()) ||
-    homedir();
+  const userHome = resolveSidecarUserHome(env, platform);
   if (platform === 'win32') {
     const localAppData =
       (typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim()) ||
@@ -227,11 +221,7 @@ export function resolvePluginDataDir({ dataDir = '', env = process.env, platform
   if (hasSafeStateFiles(canonicalDir)) {
     return canonicalDir;
   }
-  const userHome =
-    (platform === 'win32'
-      ? ((typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || (typeof env.HOME === 'string' && env.HOME.trim()))
-      : ((typeof env.HOME === 'string' && env.HOME.trim()) || (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()))) ||
-    homedir();
+  const userHome = resolveSidecarUserHome(env, platform);
   const legacyDir = join(userHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
   if (hasSafeStateFiles(legacyDir)) {
     return legacyDir;
@@ -400,9 +390,8 @@ function atomicPatchJsonField(filePath, key, value) {
 }
 
 /**
- * Atomically patches `config.json` (initializing a complete valid v2 schema when absent — `B-20`)
- * and mirrors all allowed snapshot flags to `quota-state.json` in a SINGLE atomic RMW write
- * (eliminating the 5x RMW race window under concurrent sync refreshes).
+ * Atomically patches `config.json` (initializing a complete valid v2 schema when absent — `B-20`).
+ * UI preferences are persisted solely in `config.json` to avoid racing `quota-state.json` writers.
  */
 export function persistSettingsPatch(statePath, patch) {
   if (!patch || typeof patch !== 'object') return;
@@ -430,16 +419,6 @@ export function persistSettingsPatch(statePath, patch) {
       }
     }
   }
-
-  const snapshotPatch = {};
-  for (const key of SNAPSHOT_SETTING_KEYS) {
-    if (typeof patch[key] === 'boolean') {
-      snapshotPatch[key] = patch[key];
-    }
-  }
-  if (Object.keys(snapshotPatch).length > 0) {
-    atomicPatchJsonFields(statePath, snapshotPatch);
-  }
 }
 
 function persistLocalePreference(statePath, nextLocale) {
@@ -452,7 +431,6 @@ function persistLocalePreference(statePath, nextLocale) {
   } else {
     atomicPatchJsonField(configPath, 'locale', valid);
   }
-  atomicPatchJsonField(statePath, 'locale', valid);
 }
 
 function clampPercent(pct) {
@@ -749,7 +727,7 @@ export function readQuotaStateSummary({
   try {
     if (!parsed) throw new Error('unparseable_quota_state');
     const resolvedLocale =
-      normalizeLocale(locale) || normalizeLocale(parsed?.locale) || configLocale || DEFAULT_LOCALE;
+      normalizeLocale(locale) || configLocale || normalizeLocale(parsed?.locale) || DEFAULT_LOCALE;
     const settings = readHudSettings(statePath, parsed);
 
     const personalBypass = Boolean(
@@ -949,7 +927,7 @@ export function readQuotaStateSummary({
 }
 
 function findPreloadJs(env = process.env) {
-  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
+  const userHome = resolveSidecarUserHome(env, process.platform);
   const candidates = [
     env.ANTIGRAVITY_APP_DATA_DIR &&
       join(env.ANTIGRAVITY_APP_DATA_DIR, 'lib', 'node_modules', 'sidecar_sdk', 'preload.js'),
@@ -2494,7 +2472,7 @@ function discoverLocalLsLoopback(env = process.env) {
     const baseUrl = /^https?:\/\//i.test(envAddr) ? envAddr.replace(/\/+$/, '') : `http://${envAddr.replace(/\/+$/, '')}`;
     return { baseUrl, csrfToken: envCsrf };
   }
-  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
+  const userHome = resolveSidecarUserHome(env, process.platform);
   const daemonDir = join(userHome, '.gemini', 'antigravity', 'daemon');
   if (!existsSync(daemonDir)) return null;
   try {
@@ -2577,9 +2555,7 @@ export function startLightweightIdentityWatcher({
       resolveAntigravityUserDataDir(
         env,
         platform,
-        (platform !== 'win32' && typeof env.HOME === 'string' && env.HOME.trim()) ||
-          (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
-          homedir(),
+        resolveSidecarUserHome(env, platform),
       ),
       'app_storage.json',
     );

@@ -2482,20 +2482,48 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
     (resolvedConn?.source === "env" &&
       hasExplicitCliOrAcpEnvHints(env) &&
       !hasAliveDesktopHubFileSync(params?.lsOptions));
+  const discoveredCliRoots = resolveAntigravityCliRootDirs(params?.lsOptions);
+  const explicitSessionRoots: string[] = [];
+  for (const candidate of [
+    env.AGY_FC_ORIGINAL_PLUGIN_DATA,
+    env.PLUGIN_DATA,
+    env.AGY_FC_PLUGIN_DATA,
+  ]) {
+    const sessionRoot = extractExplicitCliOrAcpRootFromPluginData(candidate);
+    if (sessionRoot && path.isAbsolute(sessionRoot) && isRealDirNoSymlinkSync(sessionRoot)) {
+      explicitSessionRoots.push(sessionRoot);
+    }
+  }
   if (includeCliRoots) {
-    for (const cliRoot of resolveAntigravityCliRootDirs(params?.lsOptions)) {
+    for (const cliRoot of discoveredCliRoots) {
       addInspectRoot(cliRoot);
     }
-    for (const candidate of [
-      env.AGY_FC_ORIGINAL_PLUGIN_DATA,
-      env.PLUGIN_DATA,
-      env.AGY_FC_PLUGIN_DATA,
-    ]) {
-      const sessionRoot = extractExplicitCliOrAcpRootFromPluginData(candidate);
-      if (sessionRoot && path.isAbsolute(sessionRoot) && isRealDirNoSymlinkSync(sessionRoot)) {
-        addInspectRoot(sessionRoot);
-      }
+    for (const sessionRoot of explicitSessionRoots) {
+      addInspectRoot(sessionRoot);
     }
+  }
+
+  // Decouple read-only `rootByConversationId` parent-graph discovery from active-surface idle locks:
+  // scan `conversation_summaries.db` (`parentByConversationId` ONLY) and `swarm/members.json` across
+  // standalone IDE and discovered CLI/T3 roots so subagent attribution always resolves cleanly while
+  // keeping `notFullyIdleConversationIds` and `activePresenceLockFiles` strictly restricted to `rootsToInspect`.
+  const parentGraphOnlyRoots: string[] = [];
+  const seenParentGraphKeys = new Set<string>(seenRootKeys);
+  const addParentGraphOnlyRoot = (dir: string) => {
+    const resolved = path.resolve(dir);
+    const key = platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (!seenParentGraphKeys.has(key) && isRealDirNoSymlinkSync(resolved)) {
+      seenParentGraphKeys.add(key);
+      parentGraphOnlyRoots.push(resolved);
+    }
+  };
+  const homeDir = params?.lsOptions?.userHomeDir ?? os.homedir();
+  addParentGraphOnlyRoot(path.join(homeDir, ".gemini", "antigravity-ide"));
+  for (const cliRoot of discoveredCliRoots) {
+    addParentGraphOnlyRoot(cliRoot);
+  }
+  for (const sessionRoot of explicitSessionRoots) {
+    addParentGraphOnlyRoot(sessionRoot);
   }
 
   const parentMap = new Map<string, string>();
@@ -2523,6 +2551,18 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
       const prev = parentMtimeById.get(pid) ?? 0;
       if (mt > prev) parentMtimeById.set(pid, mt);
     }
+  }
+
+  for (const rootDir of parentGraphOnlyRoots) {
+    const summariesSnap = readConversationSummariesIndex(
+      path.join(rootDir, "conversation_summaries.db"),
+    );
+    for (const [childId, parentId] of summariesSnap.parentByConversationId.entries()) {
+      if (!parentMap.has(childId)) {
+        parentMap.set(childId, parentId);
+      }
+    }
+    scanSwarmMembersJsonFiles(path.join(rootDir, "brain"), parentMap);
   }
 
   const activeTopIds = new Set<string>();

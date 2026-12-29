@@ -36,6 +36,8 @@ export interface Env {
     url: string,
     init?: RequestInit,
   ) => Promise<Response>;
+  /** Optional internal shared token set by self-hosted Node wrapper for trusted client IP forwarding. */
+  __AGY_NODE_INTERNAL_RL_TOKEN?: string;
 }
 
 export function getNowMs(env?: Pick<Env, "__TEST_NOW_MS">): number {

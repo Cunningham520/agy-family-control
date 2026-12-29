@@ -953,26 +953,56 @@ test("B-08, B-18 & sync-detached upgrades: CLI flag parsing, per-mode 60s mutex 
   assert.equal(lockedRes.status, "skipped_locked");
   assert.equal(calledCore, false);
 
-  // Explicit lease op uses its own per-mode lock so normal sync lock NEVER drops a lease acquire!
+  // Explicit lease op coordinates on the primary `sync-detached.lock` with bounded retry:
+  // when an in-flight sync holds it and releases mid-retry, the lease op waits and runs sequentially!
   let capturedLeaseAction: unknown = null;
+  let releaseTimerCalled = false;
+  const releaseTimer = setTimeout(() => {
+    releaseTimerCalled = true;
+    try { fs.unlinkSync(syncLockPath); } catch {}
+  }, 80);
   const leaseRun = await executeDetachedSyncWorker({
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
     leaseOp: "acquire",
     workload: "heavy_goal",
     leaseId: SAMPLE_FAMILY_ID,
+    syncLockWaitMs: 500,
     coreRuntimeLoader: async () => ({
       runDetachedSync: async (opts) => {
         capturedLeaseAction = opts.leaseAction;
       },
     }),
   });
+  clearTimeout(releaseTimer);
+  assert.equal(releaseTimerCalled, true, "lease op must wait for active sync-detached.lock to release");
   assert.equal(leaseRun.status, "core_sync_completed");
   assert.deepEqual(capturedLeaseAction, {
     op: "acquire",
     workloadKind: "heavy_goal",
     leaseId: SAMPLE_FAMILY_ID,
   });
+
+  // When sync-detached.lock remains held past the bounded retry window, lease op skips cleanly instead of racing!
+  fs.writeFileSync(
+    syncLockPath,
+    JSON.stringify({ pid: process.pid, mode: "sync", acquiredAtMs: NOW_MS - 5_000 }),
+    "utf8",
+  );
+  const timedOutLeaseRun = await executeDetachedSyncWorker({
+    pluginDataDir: dataDir,
+    nowMs: NOW_MS,
+    leaseOp: "acquire",
+    workload: "heavy_goal",
+    leaseId: SAMPLE_FAMILY_ID,
+    syncLockWaitMs: 80,
+    coreRuntimeLoader: async () => ({
+      runDetachedSync: async () => {
+        assert.fail("must not run while primary sync-detached.lock is still held");
+      },
+    }),
+  });
+  assert.equal(timedOutLeaseRun.status, "skipped_locked");
 
   // Stale lock (> 60s old) is automatically reclaimed!
   fs.writeFileSync(

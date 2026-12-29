@@ -30,6 +30,8 @@ CUSTOM_DATA_DIR=0
 SOURCE_DIR=""
 ARCHIVE_PATH=""
 CHECKSUMS_PATH=""
+SIG_PATH=""
+VERIFY_ATTESTATION=0
 JOIN_PACKAGE=""
 
 OS_NAME="$(uname -s)"
@@ -60,6 +62,8 @@ Options:
   --source <dir>           Install from a local repository or extracted bundle directory
   --archive <file>         Install from a local .tar.gz or .zip release archive
   --checksums <file>       Path to SHA256SUMS.txt (used with --archive)
+  --sig <file>             Optional Ed25519 signature file for SHA256SUMS.txt (used with AGY_FC_RELEASE_PUBKEY_SPKI_B64)
+  --verify-attestation     Verify GitHub Actions SLSA attestation via 'gh attestation verify'
   --target <dir>           Plugin install directory (default: ~/.gemini/config/plugins/agy-family-control)
   --data-dir <dir>         Canonical state directory (default: OS app state dir)
   --join <agy-join://...>  Optional join URI hint to stage (passkey stays out-of-band)
@@ -80,6 +84,8 @@ while [ "$#" -gt 0 ]; do
     --source) SOURCE_DIR="${2:-}"; shift 2 ;;
     --archive) ARCHIVE_PATH="${2:-}"; shift 2 ;;
     --checksums) CHECKSUMS_PATH="${2:-}"; shift 2 ;;
+    --sig) SIG_PATH="${2:-}"; shift 2 ;;
+    --verify-attestation) VERIFY_ATTESTATION=1; shift ;;
     --target) TARGET_DIR="${2:-}"; CUSTOM_TARGET_DIR=1; shift 2 ;;
     --data-dir) DATA_DIR="${2:-}"; CUSTOM_DATA_DIR=1; shift 2 ;;
     --join) JOIN_PACKAGE="${2:-}"; shift 2 ;;
@@ -97,6 +103,14 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+# Strip trailing slashes from TARGET_DIR and DATA_DIR (preserve root '/')
+while [ "${#TARGET_DIR}" -gt 1 ] && [ "${TARGET_DIR%/}" != "${TARGET_DIR}" ]; do
+  TARGET_DIR="${TARGET_DIR%/}"
+done
+while [ "${#DATA_DIR}" -gt 1 ] && [ "${DATA_DIR%/}" != "${DATA_DIR}" ]; do
+  DATA_DIR="${DATA_DIR%/}"
+done
+
 assert_safe_dir() {
   local candidate="$1"
   local label="$2"
@@ -107,42 +121,84 @@ assert_safe_dir() {
 }
 
 NODE_BIN=""
+NODE_VER=""
 resolve_node_bin() {
-  if command -v node >/dev/null 2>&1; then
-    NODE_BIN="$(command -v node)"
-    return 0
-  fi
-  for cand in \
-    "${NVM_BIN:+${NVM_BIN}/node}" \
-    "${HOME}/.volta/bin/node" \
-    "${HOME}/.local/bin/node" \
-    /opt/homebrew/bin/node \
-    /usr/local/bin/node \
-    /usr/bin/node
-  do
-    if [ -n "${cand}" ] && [ -x "${cand}" ]; then
-      NODE_BIN="${cand}"
-      return 0
+  local candidates=()
+  local path_rest="${PATH:-}:"
+  local path_dir
+  while [ -n "${path_rest}" ]; do
+    path_dir="${path_rest%%:*}"
+    path_rest="${path_rest#*:}"
+    [ -n "${path_dir}" ] || continue
+    candidates+=("${path_dir}/node")
+  done
+  [ -n "${NVM_BIN:-}" ] && candidates+=("${NVM_BIN}/node")
+  candidates+=(
+    "${HOME}/.volta/bin/node"
+    "${HOME}/.local/bin/node"
+    "/opt/homebrew/bin/node"
+    "/usr/local/bin/node"
+    "/usr/bin/node"
+  )
+
+  local seen="|"
+  local best_bin="" best_ver="" best_score=-1
+  local highest_ver="" highest_score=-1
+  local cand ver major minor patch score
+
+  for cand in "${candidates[@]}"; do
+    [ -n "${cand}" ] && [ -f "${cand}" ] && [ -x "${cand}" ] || continue
+    case "${seen}" in
+      *"|${cand}|"*) continue ;;
+    esac
+    seen="${seen}${cand}|"
+
+    ver="$("${cand}" -p 'process.versions.node' 2>/dev/null || true)"
+    ver="$(printf '%s' "${ver}" | tr -d '\r\n')"
+    case "${ver}" in
+      [0-9]*.[0-9]*.[0-9]*) ;;
+      *) continue ;;
+    esac
+    major="$(printf '%s' "${ver}" | cut -d. -f1)"
+    minor="$(printf '%s' "${ver}" | cut -d. -f2)"
+    patch="$(printf '%s' "${ver}" | cut -d. -f3 | cut -d- -f1)"
+    case "${major}${minor}${patch}" in
+      *[!0-9]*|'') continue ;;
+    esac
+    score=$((major * 1000000 + minor * 1000 + patch))
+    if [ "${score}" -gt "${highest_score}" ]; then
+      highest_score="${score}"
+      highest_ver="${ver}"
+    fi
+    if [ "${major}" -gt 22 ] || { [ "${major}" -eq 22 ] && [ "${minor}" -ge 5 ]; }; then
+      if [ "${score}" -gt "${best_score}" ]; then
+        best_score="${score}"
+        best_bin="${cand}"
+        best_ver="${ver}"
+      fi
     fi
   done
+
+  if [ -n "${best_bin}" ]; then
+    NODE_BIN="${best_bin}"
+    NODE_VER="${best_ver}"
+    return 0
+  fi
+  NODE_BIN=""
+  NODE_VER="${highest_ver}"
   return 1
 }
 
 check_node_version() {
   if ! resolve_node_bin; then
-    echo "[Error] Node.js >= 22.5.0 is required. Install Node 22/24 LTS first (https://nodejs.org/)." >&2
+    if [ -n "${NODE_VER}" ]; then
+      echo "[Error] Node.js >= 22.5.0 required (highest found: v${NODE_VER})." >&2
+    else
+      echo "[Error] Node.js >= 22.5.0 is required. Install Node 22/24 LTS first (https://nodejs.org/)." >&2
+    fi
     exit 1
   fi
-  local node_ver
-  node_ver="$("${NODE_BIN}" -p 'process.versions.node')"
-  local major minor
-  major="$(printf '%s' "${node_ver}" | cut -d. -f1)"
-  minor="$(printf '%s' "${node_ver}" | cut -d. -f2)"
-  if [ "${major}" -lt 22 ] || { [ "${major}" -eq 22 ] && [ "${minor}" -lt 5 ]; }; then
-    echo "[Error] Node.js >= 22.5.0 required (found v${node_ver})." >&2
-    exit 1
-  fi
-  echo "[Install] Verified Node.js v${node_ver} (${NODE_BIN})"
+  echo "[Install] Verified Node.js v${NODE_VER} (${NODE_BIN})"
 }
 
 compute_sha256() {
@@ -156,9 +212,76 @@ compute_sha256() {
   fi
 }
 
+validate_archive_entry_line() {
+  local entry="$1"
+  entry="$(printf '%s' "${entry}" | tr -d '\r')"
+  [ -z "${entry}" ] && return 0
+  case "${entry}" in
+    /*) echo "[Error] Unsafe archive entry (absolute path): ${entry}" >&2; return 1 ;;
+    *\\*) echo "[Error] Unsafe archive entry (backslash path): ${entry}" >&2; return 1 ;;
+    [A-Za-z]:*) echo "[Error] Unsafe archive entry (drive-letter path): ${entry}" >&2; return 1 ;;
+    ..|../*|*/..|*/../*) echo "[Error] Unsafe archive entry (parent traversal): ${entry}" >&2; return 1 ;;
+  esac
+  return 0
+}
+
+validate_archive_entries() {
+  local archive="$1"
+  local listing=""
+  case "${archive}" in
+    *.tar.gz|*.tgz)
+      if ! listing="$(tar -tzf "${archive}")"; then
+        echo "[Error] Failed to inspect tar archive entries: ${archive}" >&2
+        exit 1
+      fi
+      ;;
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        if ! listing="$(unzip -Z1 "${archive}")"; then
+          echo "[Error] Failed to inspect zip archive entries: ${archive}" >&2
+          exit 1
+        fi
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -c '
+import re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    for info in zf.infolist():
+        name = info.filename
+        if name.startswith("/") or "\\" in name or re.match(r"^[A-Za-z]:", name):
+            raise SystemExit("Unsafe zip entry (invalid path): " + name)
+        if ".." in name.split("/"):
+            raise SystemExit("Unsafe zip entry (parent traversal): " + name)
+' "${archive}" || {
+          echo "[Error] Zip-Slip precheck rejected archive: ${archive}" >&2
+          exit 1
+        }
+        return 0
+      elif command -v bsdtar >/dev/null 2>&1; then
+        if ! listing="$(bsdtar -tf "${archive}")"; then
+          echo "[Error] Failed to inspect zip archive entries: ${archive}" >&2
+          exit 1
+        fi
+      else
+        echo "[Error] 'unzip' (or python3/bsdtar) command not found to inspect ${archive}." >&2
+        exit 1
+      fi
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+  local line
+  while IFS= read -r line; do
+    if ! validate_archive_entry_line "${line}"; then
+      exit 1
+    fi
+  done <<< "${listing}"
+}
+
 extract_archive() {
   local archive="$1"
   local dest="$2"
+  validate_archive_entries "${archive}"
   mkdir -p "${dest}"
   case "${archive}" in
     *.tar.gz|*.tgz)
@@ -171,13 +294,16 @@ extract_archive() {
         bsdtar -xf "${archive}" -C "${dest}"
       elif command -v python3 >/dev/null 2>&1; then
         python3 -c '
-import os, sys, zipfile
+import os, re, sys, zipfile
 archive_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
 with zipfile.ZipFile(archive_path) as zf:
     for info in zf.infolist():
-        target = os.path.realpath(os.path.join(dest_dir, info.filename))
+        name = info.filename
+        if name.startswith("/") or "\\" in name or re.match(r"^[A-Za-z]:", name) or ".." in name.split("/"):
+            raise SystemExit("Unsafe zip entry (path traversal): " + name)
+        target = os.path.realpath(os.path.join(dest_dir, name))
         if target != dest_dir and not target.startswith(dest_dir + os.sep):
-            raise SystemExit("Unsafe zip entry (path traversal): " + info.filename)
+            raise SystemExit("Unsafe zip entry (path traversal): " + name)
     zf.extractall(dest_dir)
 ' "${archive}" "${dest}"
       else
@@ -190,6 +316,32 @@ with zipfile.ZipFile(archive_path) as zf:
       exit 1
       ;;
   esac
+}
+
+verify_checksums_signature_if_configured() {
+  local sha_file="$1"
+  local sig_file="$2"
+  local pubkey_b64="${AGY_FC_RELEASE_PUBKEY_SPKI_B64:-}"
+  if [ -z "${pubkey_b64}" ]; then
+    return 0
+  fi
+  if [ ! -f "${sig_file}" ]; then
+    echo "[Error] AGY_FC_RELEASE_PUBKEY_SPKI_B64 is set but signature file not found: ${sig_file}" >&2
+    exit 1
+  fi
+  "${NODE_BIN:-node}" -e '
+    const fs = require("node:fs");
+    const crypto = require("node:crypto");
+    const [shaFile, sigFile, pubB64] = process.argv.slice(1);
+    const data = fs.readFileSync(shaFile);
+    const sig = Buffer.from(fs.readFileSync(sigFile, "utf8").trim(), "base64");
+    const pubKey = crypto.createPublicKey({ key: Buffer.from(pubB64.trim(), "base64"), format: "der", type: "spki" });
+    if (!crypto.verify(null, data, pubKey, sig)) process.exit(1);
+  ' "${sha_file}" "${sig_file}" "${pubkey_b64}" || {
+    echo "[Error] Ed25519 signature verification FAILED for ${sha_file}!" >&2
+    exit 1
+  }
+  echo "[Release] Ed25519 signature verified OK (${sig_file})"
 }
 
 validate_join_package() {
@@ -507,6 +659,7 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
   TMP_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/agy-fc-release.XXXXXX")"
   LOCAL_ARCHIVE=""
   LOCAL_SHA=""
+  LOCAL_SIG=""
   ASSET_NAME=""
 
   if [ -n "${ARCHIVE_PATH}" ]; then
@@ -517,6 +670,7 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
     LOCAL_ARCHIVE="${ARCHIVE_PATH}"
     ASSET_NAME="$(basename "${ARCHIVE_PATH}")"
     LOCAL_SHA="${CHECKSUMS_PATH:-$(dirname "${ARCHIVE_PATH}")/SHA256SUMS.txt}"
+    LOCAL_SIG="${SIG_PATH:-${LOCAL_SHA}.sig}"
     if [ ! -f "${LOCAL_SHA}" ]; then
       echo "[Error] SHA256SUMS.txt not found at: ${LOCAL_SHA}" >&2
       exit 1
@@ -534,8 +688,14 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
       BASE_URL="https://github.com/${REPO}/releases/download/${NORM_TAG}"
     fi
     LOCAL_SHA="${TMP_STAGE}/SHA256SUMS.txt"
+    LOCAL_SIG="${TMP_STAGE}/SHA256SUMS.txt.sig"
     echo "[Release] Downloading SHA256SUMS.txt from ${BASE_URL}..."
     curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${LOCAL_SHA}"
+
+    if [ -n "${AGY_FC_RELEASE_PUBKEY_SPKI_B64:-}" ]; then
+      echo "[Release] Downloading SHA256SUMS.txt.sig from ${BASE_URL}..."
+      curl -fsSL "${BASE_URL}/SHA256SUMS.txt.sig" -o "${LOCAL_SIG}"
+    fi
 
     # Prefer portable .tar.gz if listed in SHA256SUMS.txt, otherwise fall back to universal release zip
     if grep -q 'agy-family-control-portable\.tar\.gz' "${LOCAL_SHA}"; then
@@ -546,6 +706,18 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
     LOCAL_ARCHIVE="${TMP_STAGE}/${ASSET_NAME}"
     echo "[Release] Downloading ${ASSET_NAME}..."
     curl -fsSL "${BASE_URL}/${ASSET_NAME}" -o "${LOCAL_ARCHIVE}"
+  fi
+
+  verify_checksums_signature_if_configured "${LOCAL_SHA}" "${LOCAL_SIG}"
+
+  if [ "${VERIFY_ATTESTATION}" -eq 1 ]; then
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "[Error] 'gh' CLI is required when --verify-attestation is enabled." >&2
+      exit 1
+    fi
+    echo "[Release] Verifying SLSA build attestation via gh attestation verify..."
+    gh attestation verify "${LOCAL_ARCHIVE}" --repo "${REPO}"
+    echo "[Release] SLSA attestation verified OK"
   fi
 
   # Older mawk lacks interval expressions. Strip only the terminal CR from CRLF manifests.
@@ -746,10 +918,19 @@ for d in assets dist rules sidecars skills; do
   fi
 done
 
+if [ -f "${SOURCE_DIR}/install.sh" ]; then
+  cp "${SOURCE_DIR}/install.sh" "${STAGE_DIR}/install.sh"
+elif [ -f "${SOURCE_DIR}/scripts/install.sh" ]; then
+  cp "${SOURCE_DIR}/scripts/install.sh" "${STAGE_DIR}/install.sh"
+elif [ -f "${BASH_SOURCE[0]}" ]; then
+  cp "${BASH_SOURCE[0]}" "${STAGE_DIR}/install.sh"
+fi
+
 # Exclude README preview screenshots, source maps, and OS junk; normalize POSIX read permissions
 find "${STAGE_DIR}/assets" -maxdepth 1 -type f -name 'preview-*.png' -delete 2>/dev/null || true
 find "${STAGE_DIR}" -type f \( -name '*.map' -o -name '.DS_Store' -o -name 'Thumbs.db' \) -delete 2>/dev/null || true
 chmod -R u+rwX,go-w "${STAGE_DIR}" 2>/dev/null || true
+[ -f "${STAGE_DIR}/install.sh" ] && chmod 755 "${STAGE_DIR}/install.sh" 2>/dev/null || true
 
 if command -v agy >/dev/null 2>&1; then
   echo "[Install] Validating staged bundle with 'agy plugin validate --strict'..."
@@ -829,5 +1010,5 @@ echo "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-con
 echo "[Next]    2. Offline local-only mode works immediately! To connect a Family Hub, open MCP App"
 echo "             'Family Quota Control' ('家庭配额控制') -> 'Sync & Safety' ('绑定与安全') tab,"
 echo "             or run: agy-fc enroll (or node \"${TARGET_DIR}/dist/cli/agy-family-control.mjs\" enroll)"
-echo "[Next]    3. To uninstall later, run: ./scripts/install.sh --uninstall"
+echo "[Next]    3. To uninstall later, run: \"${TARGET_DIR}/install.sh\" --uninstall"
 exit 0
