@@ -29,6 +29,7 @@ import {
   removeIsolatedHostPluginLinks,
   resolveAutostartTargetGeminiHomeSync,
   resolveCliAndAcpSurfaceDirsFast,
+  safeRemoveRecursiveSync,
   seedT3SlotCliOauthTokensSync,
   syncIsolatedHostPluginLinks,
   tryAutostartCliDaemon,
@@ -288,9 +289,11 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     };
     const lsSrv = createMockLsServer(lsState);
     const lsPort = await lsSrv.listen();
+    let runtime: FamilyControlRuntime | null = null;
     t.after(async () => {
+      runtime?.close();
       await lsSrv.close();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      safeRemoveRecursiveSync(tmpRoot);
     });
 
     const homeDir = path.join(tmpRoot, "home");
@@ -356,13 +359,13 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     assert.equal(fs.existsSync(capturePath), false);
 
     // Guard 2: Turn 1 through FamilyControlRuntime.refreshNow() auto-starts agy server and connects!
-    const runtime = new FamilyControlRuntime({
+    runtime = new FamilyControlRuntime({
       pluginDataDir,
       userHomeDir: homeDir,
       env: baseEnv,
       vaultProvider: new InMemoryVaultProvider(),
+      enableRealtimeWs: false,
     });
-    t.after(() => runtime.close());
 
     const snap = await runtime.refreshNow();
     assert.equal(snap.mode, "local_only");
@@ -437,9 +440,11 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     };
     const lsSrv = createMockLsServer(lsState);
     const lsPort = await lsSrv.listen();
+    let runtime: FamilyControlRuntime | null = null;
     t.after(async () => {
+      runtime?.close();
       await lsSrv.close();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      safeRemoveRecursiveSync(tmpRoot);
     });
 
     const homeDir = path.join(tmpRoot, "home");
@@ -483,13 +488,13 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
       selectionReason: "single_t3_slot",
     });
 
-    const runtime = new FamilyControlRuntime({
+    runtime = new FamilyControlRuntime({
       pluginDataDir,
       userHomeDir: homeDir,
       env,
       vaultProvider: new InMemoryVaultProvider(),
+      enableRealtimeWs: false,
     });
-    t.after(() => runtime.close());
 
     const snap = await runtime.refreshNow();
     assert.equal(snap.mode, "local_only");
@@ -540,7 +545,7 @@ describe("Deliverable 3A & Bug #2: Headless agy server Lazy Auto-Start (Shared C
     const lsPort = await lsSrv.listen();
     t.after(async () => {
       await lsSrv.close();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      safeRemoveRecursiveSync(tmpRoot);
     });
 
     const homeDir = path.join(tmpRoot, "home");
@@ -712,6 +717,7 @@ describe("Deliverable 3B: pendingSwitch Scan Cursor Hold & account_timeline Prot
       return new Response("not found", { status: 404 });
     };
 
+    let stateDb: LocalStateDatabase | null = null;
     const runtime = new FamilyControlRuntime({
       pluginDataDir,
       userHomeDir: homeDir,
@@ -719,11 +725,13 @@ describe("Deliverable 3B: pendingSwitch Scan Cursor Hold & account_timeline Prot
       env: { HOME: homeDir, USERPROFILE: homeDir },
       vaultProvider: vault,
       fetchImpl: hubFetch,
+      enableRealtimeWs: false,
     });
     t.after(async () => {
+      stateDb?.close();
       runtime.close();
       await lsSrv.close();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      safeRemoveRecursiveSync(tmpRoot);
     });
 
     fs.writeFileSync(
@@ -774,8 +782,7 @@ describe("Deliverable 3B: pendingSwitch Scan Cursor Hold & account_timeline Prot
     assert.equal(p2.identityError, "ls_unavailable");
 
     // Verify account_timeline was NOT poisoned with PERSONAL_BYPASS_ACCOUNT and scan cursor was HELD!
-    const stateDb = new LocalStateDatabase(pluginDataDir);
-    t.after(() => stateDb.close());
+    stateDb = new LocalStateDatabase(pluginDataDir);
     assert.equal(
       stateDb.resolveAccountAtTimestamp(stepTs + 100, familyBlindId),
       familyBlindId,
@@ -926,11 +933,12 @@ describe("Bug #1 (Client): Pending Peer Sync Must Not Block Solo Calibration Sam
       env: { HOME: homeDir, USERPROFILE: homeDir },
       vaultProvider: vault,
       fetchImpl: hubFetch,
+      enableRealtimeWs: false,
     });
     t.after(async () => {
       runtime.close();
       await lsSrv.close();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      safeRemoveRecursiveSync(tmpRoot);
     });
 
     fs.writeFileSync(
@@ -993,7 +1001,7 @@ describe("Bug #1 (Client): Pending Peer Sync Must Not Block Solo Calibration Sam
 describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touches", () => {
   it("syncIsolatedHostPluginLinks and removeIsolatedHostPluginLinks handle real dirs, unrelated targets, T3CODE_HOME, and idempotency", (t) => {
     const tmpRoot = makeTempDir("fc-t3-links-");
-    t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    t.after(() => safeRemoveRecursiveSync(tmpRoot));
 
     const homeDir = path.join(tmpRoot, "home");
     const pluginRootDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-family-control");
@@ -1066,7 +1074,13 @@ describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touche
 
   it("PR #10 micro-touches: Orca <32-hex> & antigravity-(agy-)?chat GEMINI_HOME + env_headless mid-refresh Desktop hub guard", async (t) => {
     const tmpRoot = makeTempDir("fc-pr10-micro-");
-    t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    let lsSrv: ReturnType<typeof createMockLsServer> | null = null;
+    let runtime: FamilyControlRuntime | null = null;
+    t.after(async () => {
+      runtime?.close();
+      await lsSrv?.close();
+      safeRemoveRecursiveSync(tmpRoot);
+    });
 
     // Micro-touch (b): EXPLICIT_CLI_ACP_GEMINI_HOME_RE, resolveCliAndAcpSurfaceDirsFast & discoverAntigravityUsageRoots
     const orcaHex = "abcdef0123456789".repeat(2);
@@ -1133,7 +1147,7 @@ describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touche
 
     let statusCallCount = 0;
     const deskDaemonDir = path.join(homeDir, ".gemini", "antigravity", "daemon");
-    const lsSrv = createMockLsServer({
+    lsSrv = createMockLsServer({
       csrfToken: "env-csrf",
       email: "env.family@example.test",
       remainingFraction: 0.9,
@@ -1151,9 +1165,6 @@ describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touche
       },
     });
     const lsPort = await lsSrv.listen();
-    t.after(async () => {
-      await lsSrv.close();
-    });
 
     const derived = await deriveFamilyKeys(FAMILY_PASSKEY, FAMILY_ID);
     const kp = await generateDeviceEd25519KeyPair();
@@ -1191,7 +1202,7 @@ describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touche
       return new Response("not found", { status: 404 });
     };
 
-    const runtime = new FamilyControlRuntime({
+    runtime = new FamilyControlRuntime({
       pluginDataDir,
       userHomeDir: homeDir,
       env: {
@@ -1204,8 +1215,8 @@ describe("Deliverable 4: T3 Code Isolated Slot Auto-Linker + PR #10 Micro-Touche
       },
       vaultProvider: vault,
       fetchImpl: hubFetch,
+      enableRealtimeWs: false,
     });
-    t.after(() => runtime.close());
     fs.writeFileSync(
       path.join(pluginDataDir, "config.json"),
       JSON.stringify(

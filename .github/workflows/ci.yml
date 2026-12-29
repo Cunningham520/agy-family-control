@@ -19,7 +19,7 @@ jobs:
   windows-verify:
     name: Windows 11 Build, Test & Zero-PII Gate
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,6 +48,7 @@ jobs:
         run: pnpm version:check
 
       - name: Run workspace, canary & operations test suites
+        timeout-minutes: 15
         run: pnpm -r --workspace-concurrency=1 test && node --test --test-timeout=120000 ./scripts/test-ops.test.mjs
 
       - name: Dry-run Cloudflare Worker deployment bundle
@@ -90,7 +91,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -119,6 +120,7 @@ jobs:
         run: pnpm version:check
 
       - name: Run cross-OS workspace & operations tests
+        timeout-minutes: 12
         run: pnpm -r --workspace-concurrency=1 test && node --test --test-timeout=120000 ./scripts/test-ops.test.mjs
 
       - name: Run OSS Zero-PII & domain neutrality gate
@@ -145,7 +147,7 @@ jobs:
     needs: [windows-verify, cross-os-verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: write
       id-token: write

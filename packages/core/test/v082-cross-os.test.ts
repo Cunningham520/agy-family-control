@@ -551,6 +551,7 @@ describe("v0.8.2 W8 — Cross-OS Installer Syntax, LF Hygiene & LAN-HTTP CLI", (
         path.join("dist", "hooks", "sync-detached.mjs"),
         path.join("dist", "mcp-app", "server.mjs"),
         path.join("dist", "mcp-app", "app.html"),
+        path.join("dist", "cli", "agy-family-control.mjs"),
       ]) {
         writeRel(f, "// stub\n");
       }
