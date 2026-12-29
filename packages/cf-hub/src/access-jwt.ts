@@ -662,9 +662,8 @@ export async function authenticateDashboardAccessRequest(
         score = 100 + cand.priority;
       } else if (!cand.scoped && !hintedFamilyId) {
         score = 200 + cand.priority;
-      } else if (!cand.scoped) {
-        score = 300 + cand.priority;
       } else {
+        // Explicit X-Agy-Family-Id fails closed instead of falling back to another family's legacy row.
         continue;
       }
       if (score < bestScore) {

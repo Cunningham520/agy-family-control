@@ -993,7 +993,7 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
   }
 
   if (hasV3Cols) {
-    await db
+    const upsertRes = await db
       .prepare(
         `INSERT INTO devices (
            device_id, family_id, public_key_spki_b64, e2ee_device_label,
@@ -1005,7 +1005,8 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
            e2ee_device_label = excluded.e2ee_device_label,
            status = 'active',
            last_flushed_at_ms = excluded.last_flushed_at_ms,
-           bound_account_blind_id = excluded.bound_account_blind_id`,
+           bound_account_blind_id = excluded.bound_account_blind_id
+         WHERE devices.family_id = excluded.family_id`,
       )
       .bind(
         normalizedDeviceId,
@@ -1017,6 +1018,19 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
         boundAccountBlindId,
       )
       .run();
+
+    if ((upsertRes.meta?.changes ?? 0) !== 1) {
+      await db
+        .prepare(
+          `UPDATE enrollment_codes
+           SET consumed_at_ms = NULL, consumed_by_device_id = NULL
+           WHERE code_sha256 = ? AND consumed_by_device_id = ?`,
+        )
+        .bind(codeSha256, normalizedDeviceId)
+        .run()
+        .catch(() => {});
+      return { ok: false, status: 409, errorCode: "device_id_conflict" };
+    }
 
     if (boundAccountBlindId) {
       await db
@@ -1044,7 +1058,7 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
         .catch(() => {});
     }
   } else {
-    await db
+    const upsertRes = await db
       .prepare(
         `INSERT INTO devices (
            device_id, family_id, public_key_spki_b64, e2ee_device_label,
@@ -1055,7 +1069,8 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
            public_key_spki_b64 = excluded.public_key_spki_b64,
            e2ee_device_label = excluded.e2ee_device_label,
            status = 'active',
-           last_flushed_at_ms = excluded.last_flushed_at_ms`,
+           last_flushed_at_ms = excluded.last_flushed_at_ms
+         WHERE devices.family_id = excluded.family_id`,
       )
       .bind(
         normalizedDeviceId,
@@ -1066,6 +1081,19 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
         nowMs,
       )
       .run();
+
+    if ((upsertRes.meta?.changes ?? 0) !== 1) {
+      await db
+        .prepare(
+          `UPDATE enrollment_codes
+           SET consumed_at_ms = NULL, consumed_by_device_id = NULL
+           WHERE code_sha256 = ? AND consumed_by_device_id = ?`,
+        )
+        .bind(codeSha256, normalizedDeviceId)
+        .run()
+        .catch(() => {});
+      return { ok: false, status: 409, errorCode: "device_id_conflict" };
+    }
   }
 
   return { ok: true, familyId: codeRow.family_id, boundAccountBlindId };

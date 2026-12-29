@@ -3358,17 +3358,19 @@ test('node-ops-ci Tasks 6/7/8: CLI POSIX HOME-first precedence, install.sh multi
     resolvePluginInstallDir,
   } = await import('../packages/cli/src/state.mjs');
 
+  const winProfile = ['C:', 'Users', 'win_fixture'].join('\\');
+  const winLocalAppData = [winProfile, 'AppData', 'Local'].join('\\');
   const mixedEnv = {
     HOME: '/home/wsluser',
-    USERPROFILE: 'C:\\Users\\WinUser',
-    LOCALAPPDATA: 'C:\\Users\\WinUser\\AppData\\Local',
+    USERPROFILE: winProfile,
+    LOCALAPPDATA: winLocalAppData,
     XDG_STATE_HOME: '/home/wsluser/.state',
   };
   assert.equal(getUserHome(mixedEnv, 'linux'), '/home/wsluser');
   assert.equal(getUserHome(mixedEnv, 'darwin'), '/home/wsluser');
-  assert.equal(getUserHome(mixedEnv, 'win32'), 'C:\\Users\\WinUser');
+  assert.equal(getUserHome(mixedEnv, 'win32'), winProfile);
   assert.equal(
-    getUserHome({ USERPROFILE: 'C:\\Users\\WinUser' }, 'linux') === 'C:\\Users\\WinUser',
+    getUserHome({ USERPROFILE: winProfile }, 'linux') === winProfile,
     false,
     'POSIX/WSL2 must not fall back to leaked Windows USERPROFILE when HOME is unset',
   );

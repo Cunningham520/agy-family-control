@@ -7594,6 +7594,21 @@ export class FamilyHubDO implements DurableObject {
           );
           statements.push(...hourlyStmts);
         }
+        const freshRows = chunk.filter((r) => r.is_amendment === 0);
+        if (freshRows.length > 0) {
+          // Persist is_amendment=1 before D1 batch so any lost ACK or crash after
+          // commit forces debit-before-insert on retry (preventing double-counting).
+          this.ctx.storage.transactionSync(() => {
+            for (const row of freshRows) {
+              sql.exec(
+                `UPDATE pending_d1_flush SET is_amendment = 1 WHERE device_id = ? AND event_id = ? AND payload_hash = ?`,
+                row.device_id,
+                row.event_id,
+                row.payload_hash,
+              );
+            }
+          });
+        }
         await this.env.DB.batch(statements);
         this.ctx.storage.transactionSync(() => {
           for (const row of chunk) {

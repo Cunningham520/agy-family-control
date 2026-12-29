@@ -376,6 +376,47 @@ describe("hub-sec-scale regression suite (all 11 items)", () => {
       .get(bCode!.codeHash) as { consumed_at_ms: number | null };
     assert.equal(bCodeRow.consumed_at_ms, null, "Family B code must remain unconsumed");
 
+    // Atomic TOCTOU guard: even if two enrollments race past the SELECT, DO UPDATE WHERE devices.family_id = excluded.family_id blocks overwrite and reverts the code claim.
+    const origPrepare = h.db.prepare.bind(h.db);
+    let racedOnce = false;
+    (h.db as unknown as { prepare: typeof h.db.prepare }).prepare = (query: string) => {
+      const stmt = origPrepare(query);
+      if (!racedOnce && query.includes("SELECT family_id, status FROM devices WHERE device_id = ?")) {
+        racedOnce = true;
+        return {
+          ...stmt,
+          bind: (...vals: unknown[]) => ({
+            ...stmt.bind(...vals),
+            first: async () => null,
+          }),
+        } as unknown as D1PreparedStatement;
+      }
+      return stmt;
+    };
+    const raceRes = await consumeEnrollmentCodeAndRegisterDevice(
+      h.db,
+      {
+        enrollmentCode: bCode!.enrollmentCode,
+        deviceId: devId,
+        publicKeySpkiB64: devA.spkiB64,
+      },
+      nowMs,
+    );
+    (h.db as unknown as { prepare: typeof h.db.prepare }).prepare = origPrepare;
+    assert.equal(raceRes.ok, false);
+    if (!raceRes.ok) {
+      assert.equal(raceRes.status, 409);
+      assert.equal(raceRes.errorCode, "device_id_conflict");
+    }
+    const devOwnerAfterRace = h.sqlite
+      .prepare(`SELECT family_id FROM devices WHERE device_id = ?`)
+      .get(devId) as { family_id: string };
+    assert.equal(devOwnerAfterRace.family_id, FAM_A);
+    const bCodeRowAfterRace = h.sqlite
+      .prepare(`SELECT consumed_at_ms FROM enrollment_codes WHERE code_sha256 = ?`)
+      .get(bCode!.codeHash) as { consumed_at_ms: number | null };
+    assert.equal(bCodeRowAfterRace.consumed_at_ms, null, "Code claim must be reverted on conflict");
+
     // Same-family re-enrollment to MEM_A2 replaces old binding (no seat inheritance)
     const [reCode1] = await issueOneTimeEnrollmentCodes(h.db, FAM_A, nowMs, {
       count: 1,
@@ -931,6 +972,28 @@ describe("hub-sec-scale regression suite (all 11 items)", () => {
       assert.equal(authFamB.principal.familyId, FAM_B);
     }
 
+    // Explicit X-Agy-Family-Id must fail closed instead of falling back to another family's legacy unscoped row
+    const legacyEmail = "legacy-only@example.com";
+    const legacyUnscopedHash = await computeAccessLoginHashHex(PEPPER_LEGACY, legacyEmail);
+    h.sqlite
+      .prepare(`UPDATE family_accounts SET access_login_hash = ? WHERE family_id = ? AND account_blind_id = ?`)
+      .run(legacyUnscopedHash, FAM_A, ADMIN_A);
+    const legacyJwt = await makeJwt(legacyEmail);
+    const wrongFamilyAuth = await authenticateDashboardAccessRequest(
+      new Request("https://agy.example.com/api/v1/dashboard/summary", {
+        headers: { "Cf-Access-Jwt-Assertion": legacyJwt, "X-Agy-Family-Id": FAM_B },
+      }),
+      h.env,
+    );
+    assert.equal(wrongFamilyAuth.ok, false);
+    const rightFamilyLegacyAuth = await authenticateDashboardAccessRequest(
+      new Request("https://agy.example.com/api/v1/dashboard/summary", {
+        headers: { "Cf-Access-Jwt-Assertion": legacyJwt, "X-Agy-Family-Id": FAM_A },
+      }),
+      h.env,
+    );
+    assert.equal(rightFamilyLegacyAuth.ok, true);
+
     // PIN hash stored under LEGACY pepper verifies and auto-upgrades to primary pepper
     const legacyPinHash = await hashMemberPinPbkdf2(PEPPER_LEGACY, FAM_A, ADMIN_A, "654321");
     h.sqlite
@@ -1120,6 +1183,42 @@ describe("hub-sec-scale regression suite (all 11 items)", () => {
     const debitUpdates = recorded.filter((q) => q.includes("FROM usage_events AS e"));
     // Exactly 1 row had is_amendment=1 -> 2 debit UPDATE statements (daily + hourly)
     assert.equal(debitUpdates.length, 2);
+
+    // Lost-ACK replay regression test on a fresh is_amendment=0 row:
+    // After D1 commits and throws before pending_d1_flush is cleared, retry MUST net zero.
+    const replayInst = createDoInstance(h.env, FAM_B);
+    await replayInst.hub.fetch(
+      new Request("https://do.internal/internal/notify-policy-updated", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ familyId: FAM_B, policyRevision: 1, reason: "member_updated" }),
+      }),
+    );
+    replayInst.sqlite
+      .prepare(
+        `INSERT INTO pending_d1_flush (
+           device_id, event_id, account_blind_id, bucket_id, day_key,
+           occurred_minute_ms, window_reset_at_ms, latest_total_tokens,
+           latest_cost_micro_usd, latest_pricing_status, e2ee_detail_blob,
+           payload_hash, delta_steps_count, delta_total_tokens,
+           delta_cost_micro_usd, delta_provisional, is_amendment
+         ) VALUES ('dev-replay', 'ev-replay', ?, '3p-5h', '2026-12-29', ?, ?, 250, 2500, 'priced', NULL, 'hp-replay', 1, 250, 2500, 0, 0)`,
+      )
+      .run(ADMIN_B, nowMs, nowMs + 3_600_000);
+    const origBatch = h.db.batch.bind(h.db);
+    (h.db as unknown as { batch: typeof h.db.batch }).batch = async (stmts) => {
+      await origBatch(stmts);
+      throw new Error("simulated_lost_ack");
+    };
+    await assert.rejects(replayInst.hub.alarm(), /simulated_lost_ack/);
+    (h.db as unknown as { batch: typeof h.db.batch }).batch = origBatch;
+    await replayInst.hub.alarm();
+    const replayTotals = [
+      (h.sqlite.prepare(`SELECT COALESCE(SUM(total_tokens), 0) AS n FROM usage_events WHERE family_id = ?`).get(FAM_B) as { n: number }).n,
+      (h.sqlite.prepare(`SELECT COALESCE(SUM(total_tokens), 0) AS n FROM usage_rollups_daily WHERE family_id = ?`).get(FAM_B) as { n: number }).n,
+      (h.sqlite.prepare(`SELECT COALESCE(SUM(total_tokens), 0) AS n FROM usage_rollups_hourly WHERE family_id = ?`).get(FAM_B) as { n: number }).n,
+    ];
+    assert.deepEqual(replayTotals, [250, 250, 250]);
   });
 
   it("Task 11: canonicalizes dotted/hyphen pricing separators & stamps changed live rates with effectiveFromMs >= nowMs", async () => {

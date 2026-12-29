@@ -44,9 +44,10 @@ function normalizeClientIp(raw) {
   return isIP(val) !== 0 ? val : "";
 }
 
-function extractFirstValidIp(raw) {
-  for (const part of String(raw || "").split(",")) {
-    const ip = normalizeClientIp(part);
+export function extractLastValidIp(raw) {
+  const parts = String(raw || "").split(",");
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const ip = normalizeClientIp(parts[i]);
     if (ip) return ip;
   }
   return "";
@@ -276,7 +277,7 @@ export async function startNodeServer({
         ? normalizeClientIp(req.headers["cf-connecting-ip"]) || socketIp
         : isStandardProxy
           ? normalizeClientIp(req.headers["x-real-ip"]) ||
-            extractFirstValidIp(req.headers["x-forwarded-for"]) ||
+            extractLastValidIp(req.headers["x-forwarded-for"]) ||
             socketIp
           : socketIp;
       if (clientIp) {

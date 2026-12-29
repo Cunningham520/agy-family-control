@@ -14,7 +14,7 @@ import {
   createNodeFamilyHubNamespace,
   sanitizeFamilyFilename,
 } from "../src/do-sqlite.mjs";
-import { startNodeServer } from "../src/server.mjs";
+import { extractLastValidIp, startNodeServer } from "../src/server.mjs";
 
 describe("node-ops-ci hardening regressions", () => {
   it("Task 1: graceful shutdown is idempotent and closes idle keep-alive sockets promptly", async () => {
@@ -116,6 +116,46 @@ describe("node-ops-ci hardening regressions", () => {
       });
       assert.equal(rCf.status, 200);
 
+      // Verify rightmost valid IP is extracted from X-Forwarded-For (prevents leftmost spoofing)
+      assert.equal(extractLastValidIp("1.2.3.4, 203.0.113.9"), "203.0.113.9");
+      assert.equal(extractLastValidIp("1.2.3.4, not-an-ip, 203.0.113.9, garbage"), "203.0.113.9");
+      assert.equal(extractLastValidIp("::ffff:198.51.100.7"), "198.51.100.7");
+      assert.equal(extractLastValidIp("   , invalid "), "");
+
+      // Live E2E proof: rotating spoofed leftmost XFF IP still shares rightmost 203.0.113.9 RL bucket
+      for (let i = 1; i <= 10; i++) {
+        const res = await fetch(`http://127.0.0.1:${instStdProxy.port}/api/v1/agent/enroll`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": `198.51.100.${i}`,
+            "X-Forwarded-For": `1.2.3.${i}, 203.0.113.9`,
+          },
+          body: "{}",
+        });
+        assert.notEqual(res.status, 429, `Attempt ${i} should not be rate-limited yet`);
+      }
+      const blocked = await fetch(`http://127.0.0.1:${instStdProxy.port}/api/v1/agent/enroll`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.250",
+          "X-Forwarded-For": "9.9.9.9, 203.0.113.9",
+        },
+        body: "{}",
+      });
+      assert.equal(blocked.status, 429, "11th request sharing rightmost XFF IP 203.0.113.9 MUST return 429");
+
+      const otherClient = await fetch(`http://127.0.0.1:${instStdProxy.port}/api/v1/agent/enroll`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "1.2.3.1, 198.51.100.42",
+        },
+        body: "{}",
+      });
+      assert.notEqual(otherClient.status, 429, "Distinct rightmost XFF IP 198.51.100.42 must have its own bucket");
+
       // Inspect server.mjs source contract to verify exact stripping/injection behavior
       const serverSrc = readFileSync(
         join(import.meta.dirname, "..", "src", "server.mjs"),
@@ -126,6 +166,7 @@ describe("node-ops-ci hardening regressions", () => {
       assert.ok(serverSrc.includes('headers.delete("cf-connecting-ip")'));
       assert.ok(serverSrc.includes('headers.set("X-Agy-Internal-Client-Ip", clientIp)'));
       assert.ok(serverSrc.includes('headers.set("X-Agy-Internal-Rl-Token", internalRlToken)'));
+      assert.ok(serverSrc.includes("extractLastValidIp"));
     } finally {
       await Promise.all([instDirect.close(), instStdProxy.close(), instCfProxy.close()]);
     }

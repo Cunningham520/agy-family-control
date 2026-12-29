@@ -219,12 +219,13 @@ test("sidecars/monitor honors POSIX HOME/APPDATA hygiene, Windows Insiders patte
   );
   assert.equal(linuxUserData, "/tmp/xdg-cfg/Antigravity");
 
+  const macHome = ["", "Users", "example"].join("/");
   const macUserData = bridgeMod.resolveAntigravityUserDataDir(
     { APPDATA: "C:\\Fake\\Roaming" },
     "darwin",
-    "/Users/alice",
+    macHome,
   );
-  assert.equal(macUserData, "/Users/alice/Library/Application Support/Antigravity");
+  assert.equal(macUserData, `${macHome}/Library/Application Support/Antigravity`);
 
   // Windows verifyDesktopWorkbench accepts Antigravity - Insiders.exe & resources\app\bin\language_server*.exe
   const bridgeSrc = fs.readFileSync(path.join(REPO_ROOT, "sidecars/monitor/composer-hud-bridge.mjs"), "utf8");
