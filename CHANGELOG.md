@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.9.3] - 2026-12-30
+
+Thanks to [@youngestdriver](https://github.com/youngestdriver) for [#13](https://github.com/Cunningham520/agy-family-control/pull/13). This release integrates selected changes with additional fixes and regression coverage.
+
+- Scope enrollment and device bindings to one family. Restrict global price writes on shared sites to site admins and propagate changes to all affected families.
+- Evaluate dormant devices per quota window. Bound ledger export batches and retry unacknowledged usage. Correct the event minute, hour and reset window together for clock skew.
+- Keep explicit CLI profiles isolated and hold usage cursors during transient identity checks. Preserve quota guards for oversized hook input and recheck identity after tools run.
+- Recover stale update locks, handle empty idle sessions and defer on unknown conversation states. Improve graceful shutdown and database health checks.
+- Node automatically applies migration 0011 (eight new indexes). D1 administrators should apply pending migrations. No bundled CLI or automatic OAuth credential copy is required.
+
+---
+
 ## [0.9.2] - 2026-12-30
 
 ### Changed

@@ -122,6 +122,8 @@ const REFILL_PEER_SKEW_MS = 5 * 60_000;
 const HEAVY_COOLDOWN_MS = 2 * 60_000;
 const CALIBRATION_SAMPLE_MAX_AGE_MS = 30 * 86_400_000;
 const NONCE_CLEANUP_INTERVAL_MS = 60_000;
+const FLUSH_EVENTS_PER_ALARM = 128;
+const FLUSH_BACKLOG_DELAY_MS = 500;
 
 function poolGroup(bucket: string): string {
   return bucket.replace(/-(?:5h|weekly|7d)$/i, "");
@@ -879,6 +881,12 @@ export class FamilyHubDO implements DurableObject {
         updated_at_ms         INTEGER NOT NULL
       )
     `);
+
+    // Keep alarm expiry checks independent of the last 24h of closed reservations.
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_slot_queue_open_expiry
+      ON slot_queue(reserved_until_ms) WHERE status IN ('waiting', 'active', 'grace_requested')`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS idx_slot_queue_closed_updated
+      ON slot_queue(updated_at_ms) WHERE status IN ('released', 'expired')`);
 
     // 12. Device Anti-Tamper Integrity & Attestation State (v0.5.0 + v0.8.1 dual-nonce grace + v0.8.8 nonce streak)
     sql.exec(`
@@ -1714,10 +1722,26 @@ export class FamilyHubDO implements DurableObject {
           participatingMembers.has(id),
         );
         if (matchedParticipants.length === 0) continue;
-        // Skip devices that have never pulsed AND have no recorded coverage (e.g. freshly paired idle spare)
         const devLastActivity = Math.max(dev.lastPulseAtMs, dev.usageThroughAtMs);
-        if (devLastActivity <= 0 || devLastActivity < activeHorizonMs) {
-          continue;
+        const inactive = devLastActivity <= 0 || devLastActivity < activeHorizonMs;
+        // A prior-window spare with explicit, complete coverage need not wake
+        // for this sample. A pulse without coverage is still unverified.
+        const dormant =
+          devLastActivity < windowStartMs &&
+          windowStartMs <= nowMs &&
+          officialSampleAtMs !== null &&
+          officialSampleAtMs >= windowStartMs &&
+          dev.usageThroughAtMs > 0 &&
+          !dev.scanIncomplete;
+        if (inactive || dormant) {
+          // Current spend overrides stale activity records. The primary-key
+          // prefix includes every account bound to this device in this pool.
+          const spent = windowStartMs > 0 && sql.exec(
+            `SELECT 1 FROM pool_device_spend_clock
+             WHERE pool_group = ? AND device_id = ? AND last_spend_at_ms >= ? LIMIT 1`,
+            poolGroup(bucketId), dev.deviceId, windowStartMs,
+          ).toArray().length > 0;
+          if (!spent) continue;
         }
         expectedDeviceCount += 1;
 
@@ -4057,10 +4081,11 @@ export class FamilyHubDO implements DurableObject {
    * active leases, or active/waiting slot queue entries exist.
    * When idle, registers NO alarm so DO enters 100% 0-cost deep hibernation!
    */
-  private async scheduleNextAlarmIfNeeded(nowMs: number): Promise<void> {
+  private async scheduleNextAlarmIfNeeded(nowMs: number, drainingEvents = false): Promise<void> {
     const sql = this.ctx.storage.sql;
+    const hasEvents = sql.exec(`SELECT 1 FROM pending_d1_flush LIMIT 1`).toArray().length > 0;
     const hasPendingWork =
-      sql.exec(`SELECT 1 FROM pending_d1_flush LIMIT 1`).toArray().length > 0 ||
+      hasEvents ||
       sql.exec(`SELECT 1 FROM pending_rollup_breakdowns LIMIT 1`).toArray()
         .length > 0 ||
       sql
@@ -4100,6 +4125,9 @@ export class FamilyHubDO implements DurableObject {
       targetAlarmMs = Math.max(nowMs + 1_000, earliestSlotExpiry);
     }
 
+    if (drainingEvents && hasEvents) {
+      targetAlarmMs = Math.min(targetAlarmMs, nowMs + FLUSH_BACKLOG_DELAY_MS);
+    }
     const existingAlarm = await this.ctx.storage.getAlarm();
     if (existingAlarm === null || targetAlarmMs < existingAlarm) {
       await this.ctx.storage.setAlarm(targetAlarmMs);
@@ -7415,6 +7443,7 @@ export class FamilyHubDO implements DurableObject {
     // 3. Atomic per-chunk D1 flush (`B-26`): delete each chunk from `pending_d1_flush`
     //    IMMEDIATELY after its self-contained `DB.batch()` commits so partial failures
     //    NEVER replay relative rollup increments!
+    let hitEventLimit = false;
     if (familyId) {
       const pendingRows = sql
         .exec<{
@@ -7434,8 +7463,9 @@ export class FamilyHubDO implements DurableObject {
           delta_total_tokens: number;
           delta_cost_micro_usd: number;
           delta_provisional: number;
-        }>(`SELECT * FROM pending_d1_flush`)
+        }>(`SELECT * FROM pending_d1_flush ORDER BY rowid LIMIT ${FLUSH_EVENTS_PER_ALARM}`)
         .toArray();
+      hitEventLimit = pendingRows.length === FLUSH_EVENTS_PER_ALARM;
 
       const pendingBreakdowns = sql
         .exec<{
@@ -7793,7 +7823,7 @@ export class FamilyHubDO implements DurableObject {
     }
 
     // 5. Re-register alarm ONLY when pending rows or active leases/slots remain
-    await this.scheduleNextAlarmIfNeeded(nowMs);
+    await this.scheduleNextAlarmIfNeeded(nowMs, hitEventLimit);
   }
 
 

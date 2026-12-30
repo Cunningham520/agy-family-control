@@ -274,6 +274,17 @@ export async function startNodeServer({
       const lanScript = lanDashboard && proto === "http" && method === "GET" && url.pathname === "/app.js";
       if (lanScript) webReq.headers.delete("if-none-match");
       let webRes = await worker.fetch(webReq, env, ctx);
+      // Keep host checks and the Hub's response headers on successful probes.
+      // Reading the migration table also verifies the main database is usable.
+      if (webRes.ok && method === "GET" && (url.pathname === "/health" || url.pathname === "/healthz")) {
+        try {
+          if (!d1.sqlite.prepare("SELECT 1 FROM _agy_migrations LIMIT 1").get()) throw new Error();
+        } catch {
+          res.writeHead(503, ERROR_HEADERS);
+          res.end(JSON.stringify({ ok: false, status: "db_error" }));
+          return;
+        }
+      }
       if (lanScript && webRes.status === 200) {
         webRes = new Response(lanDashboard(await webRes.text()), { headers: webRes.headers });
         webRes.headers.delete("etag");
@@ -303,14 +314,24 @@ export async function startNodeServer({
   let alarmTimer = null;
   let pricingTimer = null;
   if (!disableBackgroundJobs) {
-    // Periodic DO alarm loop (flushes buffered usage to SQLite every 30s if due)
-    alarmTimer = setInterval(async () => {
+    // After a bounded flush, honor the actor's early follow-up instead of
+    // waiting a full 30s per chunk. Never start overlapping poll loops.
+    const pollAlarms = async () => {
       try {
         await doNs.runDueAlarms(Date.now(), false);
       } catch {
         // Ignore transient alarm errors
       }
-    }, 30_000);
+      if (!alarmTimer) return;
+      const now = Date.now();
+      let delay = 30_000;
+      for (const entry of doNs.entries.values()) {
+        if (entry.scheduledAlarmMs != null) delay = Math.min(delay, entry.scheduledAlarmMs - now);
+      }
+      alarmTimer = setTimeout(pollAlarms, Math.max(500, delay));
+      alarmTimer.unref?.();
+    };
+    alarmTimer = setTimeout(pollAlarms, 30_000);
     alarmTimer.unref?.();
 
     // 6-hour live ETag pricing catalog refresh
@@ -328,6 +349,7 @@ export async function startNodeServer({
     pricingTimer.unref?.();
   }
 
+  let closingPromise;
   return await new Promise((resolveStart, rejectStart) => {
     server.once("error", rejectStart);
     server.listen(port, host, () => {
@@ -343,35 +365,35 @@ export async function startNodeServer({
         dashboardAdminToken: effectiveAdminToken,
         generatedAdminToken,
         runAlarmsNow: (force = true) => doNs.runDueAlarms(Date.now(), force),
-        close: () =>
-          new Promise((done) => {
-            if (alarmTimer) {
-              clearInterval(alarmTimer);
-              alarmTimer = null;
+        close: () => closingPromise ??= new Promise((done) => {
+          if (alarmTimer) {
+            clearTimeout(alarmTimer);
+            alarmTimer = null;
+          }
+          if (pricingTimer) {
+            clearInterval(pricingTimer);
+            pricingTimer = null;
+          }
+          server.close(async () => {
+            try {
+              await doNs.runDueAlarms(Date.now(), true);
+            } catch {
+              // Best-effort final flush on shutdown
             }
-            if (pricingTimer) {
-              clearInterval(pricingTimer);
-              pricingTimer = null;
+            try {
+              doNs.close();
+            } catch {
+              // Ignore close error
             }
-            server.close(async () => {
-              try {
-                await doNs.runDueAlarms(Date.now(), true);
-              } catch {
-                // Best-effort final flush on shutdown
-              }
-              try {
-                doNs.close();
-              } catch {
-                // Ignore close error
-              }
-              try {
-                d1.close();
-              } catch {
-                // Ignore close error
-              }
-              done();
-            });
-          }),
+            try {
+              d1.close();
+            } catch {
+              // Ignore close error
+            }
+            done();
+          });
+          server.closeIdleConnections?.();
+        }),
       });
     });
   });
