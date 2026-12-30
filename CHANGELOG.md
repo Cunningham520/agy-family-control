@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Personal quota display.** Personal mode no longer shows a fixed 100% badge or falls back to family reconciliation and roster reset times in the four-window overview.
+
 - **Weekly usage (Q51).** Guard the active weekly ledger against events with implausibly distant reset times, including corrections to previously reported costs.
 - **Account switching (A06).** Restore the avatar row after sidebar changes and keep confirmation controls stable across unrelated refreshes. Label saved accounts as cached and start the Windows switch worker in the background.
 

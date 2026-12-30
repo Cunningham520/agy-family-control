@@ -4887,8 +4887,8 @@ class FamilyControlUiController {
   private renderOverallQuotaMatrix(): string {
     const nowMs = Date.now(), en = this.locale === "en";
     const isFamily = this.view.snapshot.mode === "authorized_family" || this.view.snapshot.mode === "restricted_family";
-    const bindingId = this.view.snapshot.bindingBucketId ?? null;
-    const reconById = new Map((this.view.reconciliation || []).map((r) => [r.bucketId, r]));
+    const bindingId = isFamily ? this.view.snapshot.bindingBucketId : null;
+    const reconById = new Map((isFamily ? this.view.reconciliation ?? [] : []).map((r) => [r.bucketId, r]));
     const barById = new Map((this.view.memberBars || []).map((b) => [b.bucketId, b]));
     const rosterReset = new Map<string, number>();
     for (const m of this.loadedRoster?.members ?? []) {
@@ -4898,7 +4898,7 @@ class FamilyControlUiController {
     }
     const rowsHtml = (["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"] as const).map((id) => {
       const b = this.findBucket(id), rec = reconById.get(id), bar = barById.get(id), isB = bindingId === id;
-      const resetMs = b?.resetAtMs ?? (rosterReset.get(id) || null);
+      const resetMs = b?.resetAtMs ?? (isFamily ? rosterReset.get(id) ?? null : null);
       const expired = Boolean(resetMs && resetMs > 0 && resetMs <= nowMs);
       const rem = b && !b.likelyReset && !expired ? Math.min(100, Math.max(0, b.remainingPpm / 10_000))
         : rec && !expired ? Math.min(100, Math.max(0, 100 - Number(rec.officialUsedPct || 0))) : null;
@@ -4917,7 +4917,7 @@ class FamilyControlUiController {
         barHtml = this.renderPoolBarHtml(repW, Math.max(0, Math.min(100 - repW, gap)), tier?.color ?? "var(--accent)");
       }
       let selfHtml = "";
-      if (!isFamily) selfHtml = `<span class="fc-badge fc-badge-info" style="align-self:flex-start;">${en ? "Personal 100%" : "个人直通 100%"}</span>`;
+      if (!isFamily) selfHtml = `<span class="fc-badge fc-badge-info" style="align-self:flex-start;">${en ? "Personal" : "个人直通"}</span>`;
       else if (!bar) selfHtml = `<span class="fc-meta-note">${en ? "Pending policy" : "待策略同步"}</span>`;
       else if (bar.effectiveCeilingPct <= 0) selfHtml = `<span class="fc-badge fc-badge-neutral" style="align-self:flex-start;">${en ? "Excluded 0%" : "不占份额 0%"}</span>`;
       else {

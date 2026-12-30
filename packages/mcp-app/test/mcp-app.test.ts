@@ -154,6 +154,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     assert.equal(fs.existsSync(distServerMjsPath), true);
 
     const html = fs.readFileSync(distAppHtmlPath, "utf8");
+    assert.doesNotMatch(html, /Personal 100%|个人直通 100%/, "Personal mode must not imply a full meter");
     const htmlBytes = Buffer.byteLength(html, "utf8");
     assert.ok(htmlBytes > 10_000);
     assert.ok(
