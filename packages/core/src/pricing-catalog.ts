@@ -898,12 +898,22 @@ export function resolvePriceCatalogEntry(
   if (normalizedModel !== "unknown") {
     const dottedToHyphen = normalizedModel.replace(/\./g, "-");
     const canonicalDottedToHyphen = canonicalModel.replace(/\./g, "-");
+    const hyphenToDotted = normalizedModel.replace(
+      /-(\d+)-(\d+)(?=-|$)/g,
+      "-$1.$2",
+    );
+    const canonicalHyphenToDotted = canonicalModel.replace(
+      /-(\d+)-(\d+)(?=-|$)/g,
+      "-$1.$2",
+    );
     const exactCandidates = new Set([
       rawLower,
       normalizedModel,
       canonicalModel,
       dottedToHyphen,
       canonicalDottedToHyphen,
+      hyphenToDotted,
+      canonicalHyphenToDotted,
     ]);
 
     // 1. Exact match (with Hub/override priority at equal `effectiveFromMs`)
@@ -948,6 +958,8 @@ export function resolvePriceCatalogEntry(
             matchesPrefixWithBoundary(canonicalModel, c.modelPattern) ||
             matchesPrefixWithBoundary(dottedToHyphen, c.modelPattern) ||
             matchesPrefixWithBoundary(canonicalDottedToHyphen, c.modelPattern) ||
+            matchesPrefixWithBoundary(hyphenToDotted, c.modelPattern) ||
+            matchesPrefixWithBoundary(canonicalHyphenToDotted, c.modelPattern) ||
             matchesPrefixWithBoundary(rawLower, c.modelPattern)),
       )
       .sort((a, b) => {

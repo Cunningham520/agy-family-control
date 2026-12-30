@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +24,7 @@ import {
   computeStateSealMac,
   deriveLocalSealKey,
   extractActiveIdentitySecurityFields,
+  extractHookTriggerSecurityFields,
   extractQuotaStateSecurityFields,
   HOOK_HEARTBEAT_FILENAME,
   readLocalTamperStateSync,
@@ -205,7 +207,7 @@ test("v0.7.0 (b): dist/hooks/hook-runner.mjs has ZERO node:sqlite, ZERO node:net
       `hook-runner.mjs MUST ONLY import node:* built-ins, found '${spec}'`,
     );
   }
-  assert.equal(HOOK_CLIENT_VERSION, "0.9.2");
+  assert.equal(HOOK_CLIENT_VERSION, "0.9.3");
 });
 
 test("v0.7.0 (a): ZERO hook output ever emits non-empty systemMessage.metadata across SessionStart & PreInvocation", async (t) => {
@@ -392,6 +394,11 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
     onSpawnDetached: () => {},
   });
   assert.deepEqual(preLegit, {}, "Verified sealed active-identity.json MUST lift restricted_family block");
+  const overLimit = await executeHookEvent({
+    eventName: "PreToolUse", pluginDataDir: dataDir, input: {}, stdinOverflowed: true,
+    nowMs: NOW_MS, env: testEnv, onSpawnDetached: () => {},
+  });
+  assert.deepEqual(overLimit, { decision: "allow" }, "a confirmed personal account must not inherit the restriction");
 });
 
 test("v0.7.0 (d): 0-Token /fc and /fc [status|leases|doctor|open|help] terminate cleanly without spending tokens", async (t) => {
@@ -621,7 +628,7 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
     onSpawnDetached: () => {},
   });
   const hb1 = JSON.parse(fs.readFileSync(hbPath, "utf8")) as { hookSeq: number; version: string };
-  assert.equal(hb1.version, "0.9.2");
+  assert.equal(hb1.version, "0.9.3");
   assert.equal(hb1.hookSeq, 1);
 
   // Rapid non-blocking PreToolUse calls within 5s are throttled (hookSeq stays 1, always emits decision:"allow")
@@ -1042,18 +1049,112 @@ test("v0.7.0 (h): HEAVY_TASK_LOW_QUOTA_PREFLIGHT & advisories fire AT MOST ONCE 
 });
 
 
+test("PreToolUse keeps family and credit locks on oversized stdin without applying stale or personal limits", async t => {
+  const data = makeTempDir("agy-hook-limit-");
+  t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 }));
+  const env = {
+    ...process.env, HOME: data, USERPROFILE: data, APPDATA: data, XDG_CONFIG_HOME: data,
+    AGY_FC_DATA_DIR_OVERRIDE: data, AGY_FC_DISABLE_DETACHED_SPAWN: "1",
+    AGY_FC_APP_STORAGE_PATH: path.join(data, "app_storage.json"),
+  };
+  const key = deriveLocalSealKey(new Uint8Array(32).fill(7), DEVICE_ID);
+  writeLocalSealKeySync(data, key);
+  const save = (overrides: Partial<QuotaStateSnapshot>) => fs.writeFileSync(
+    path.join(data, "quota-state.json"), JSON.stringify(signSnapshot(key, makeSnapshot(overrides))),
+  );
+  const spawns: DetachedSpawnRequest[] = [];
+  const check = () => executeHookEvent({
+    eventName: "PreToolUse", pluginDataDir: data, nowMs: NOW_MS, env,
+    input: {}, stdinOverflowed: true, onSpawnDetached: req => spawns.push(req),
+  });
+  save({ mode: "restricted_family" });
+  assert.equal((await check()).decision, "deny");
+  const violation = spawns.find(req => req.reason === "restricted_violation");
+  assert.equal(violation?.detailCode, "pre_tool_use_stdin_overflow");
+  assert.equal(violation?.bucketId, undefined);
+  save({ zeroCreditBurnEnabled: true, promptCreditsUnexpectedDrop: true });
+  assert.equal((await check()).decision, "deny");
+  save({ zeroCreditBurnEnabled: false, promptCreditsUnexpectedDrop: true });
+  assert.deepEqual(await check(), { decision: "allow" });
+  save({ mode: "personal_bypass", activeAccountBlindId: null, zeroCreditBurnLocked: true });
+  assert.deepEqual(await check(), { decision: "allow" });
+  save({});
+  assert.deepEqual(await check(), { decision: "allow" });
+
+  // At the exact limit we can still recognize a harmless swarm status request.
+  // One more byte loses the tool metadata, so the protection flag must survive.
+  save({ zeroCreditBurnLocked: true });
+  const run = (bytes: number) => {
+    const base = JSON.stringify({ toolCall: { name: "swarm", args: { action: "status" } }, pad: "例" });
+    const input = base.padEnd(base.length + bytes - Buffer.byteLength(base), " ");
+    assert.equal(Buffer.byteLength(input), bytes);
+    const child = spawnSync(process.execPath, [BUNDLED_HOOK_RUNNER, "PreToolUse"], {
+      env, input, encoding: "utf8", timeout: 5000, windowsHide: true,
+    });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout).decision;
+  };
+  assert.equal(run(256 * 1024), "allow");
+  assert.equal(run(256 * 1024 + 1), "deny");
+  save({ mode: "restricted_family" });
+  assert.equal(run(270 * 1024), "deny");
+});
+
+test("PostToolUse authenticates lease requests and ignores an account superseded during tool execution", async t => {
+  const data = makeTempDir("agy-post-tool-");
+  t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 }));
+  const key = deriveLocalSealKey(new Uint8Array(32).fill(7), DEVICE_ID);
+  writeLocalSealKeySync(data, key);
+  const state = signSnapshot(key, makeSnapshot());
+  fs.writeFileSync(path.join(data, "quota-state.json"), JSON.stringify(state));
+  const spawned: DetachedSpawnRequest[] = [];
+  const invoke = () => executeHookEvent({
+    eventName: "PostToolUse", pluginDataDir: data, nowMs: NOW_MS,
+    env: { HOME: data, USERPROFILE: data, APPDATA: data, XDG_CONFIG_HOME: data },
+    input: { conversationId: "conv-proof", toolCall: { name: "invoke_subagent", args: { model: "gemini-3-pro" } } },
+    onSpawnDetached: req => spawned.push(req),
+  });
+  assert.deepEqual(await invoke(), {});
+  const lease = spawned.find(req => req.reason === "post_tool_use_lease");
+  assert.equal(lease?.triggeredAtMs, NOW_MS);
+  assert.equal(lease?.triggeredAtMac, computeStateSealMac(key, "hook-trigger", extractHookTriggerSecurityFields({
+    accountBlindId: FAMILY_BLIND_ID, localFingerprint: state.confirmedAccountFingerprint ?? null,
+    triggeredAtMs: NOW_MS, desktopFpVerified: false,
+  })));
+  const changed: Omit<ActiveIdentitySnapshot, "sealMac"> = {
+    mode: "personal_bypass", localFingerprint: localEmailFp("personal@example.org"),
+    accountBlindId: null, detectedAtMs: NOW_MS - 100, appStorageMtimeMs: NOW_MS - 200,
+  };
+  fs.writeFileSync(path.join(data, ACTIVE_IDENTITY_FILENAME), JSON.stringify({
+    ...changed,
+    sealMac: computeStateSealMac(key, "active-identity", extractActiveIdentitySecurityFields(changed)),
+  }));
+  spawned.length = 0;
+  assert.deepEqual(await invoke(), {});
+  assert.equal(spawned.some(req => req.leaseOp === "acquire"), false);
+});
+
 test("PreInvocation refreshes a stalled locked desktop before termination and coalesces parallel retries", async t => {
   const data = makeTempDir("agy-refresh-locked-");
-  t.after(() => fs.rmSync(data, {recursive:true, force:true}));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 }));
   const file = path.join(data, "quota-state.json");
   const snap = makeSnapshot({quotaUpdatedAtMs: NOW_MS - 3_722_000, updatedAtMs: NOW_MS,
     lockedBuckets:["gemini-5h"], realtimeAvailable:false});
   fs.writeFileSync(file, JSON.stringify(snap));
   const requests: DetachedSpawnRequest[] = [];
   const run = (nowMs: number) => executeHookEvent({eventName:"PreInvocation", pluginDataDir:data,
+    env: { HOME: data, USERPROFILE: data, APPDATA: data, XDG_CONFIG_HOME: data },
     nowMs, input:{invocationNum:0, conversationId:"test-refresh", modelName:"gemini-3-pro"},
     onSpawnDetached: req => requests.push(req)});
+  const lock = path.join(data, ".quota-refresh.lock");
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: NOW_MS }));
+  await run(NOW_MS);
+  assert.equal(requests.length, 0, "another hook owns a fresh marker lock");
+  const exited = spawnSync(process.execPath, ["-e", "process.exit(0)"], { windowsHide: true, timeout: 5000 });
+  assert.equal(exited.status, 0);
+  fs.writeFileSync(lock, JSON.stringify({ pid: exited.pid, at: NOW_MS }));
   const first = await run(NOW_MS);
+  assert.equal(fs.existsSync(lock), false, "dead hook marker must be reclaimed immediately");
   assert.equal(first.terminationBehavior, "terminate");
   await Promise.all([run(NOW_MS + 1), run(NOW_MS + 2)]);
   assert.deepEqual(requests.map(r => r.reason), ["pre_invocation_refresh"]);

@@ -83,7 +83,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Use the Intel pool for PR and release checks. Main also exercises
+        # the Apple Silicon runner with the same workspace and installer tests.
+        os: [ubuntu-latest, "${{ github.ref == 'refs/heads/main' && 'macos-latest' || 'macos-15-intel' }}"]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository

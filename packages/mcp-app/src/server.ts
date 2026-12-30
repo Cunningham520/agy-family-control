@@ -743,7 +743,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.9.2，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.9.3，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -3356,9 +3356,13 @@ export async function startStdioMcpServer(
     runtime.close?.();
   };
 
+  const exitOnSignal = (): void => {
+    // The exit handler owns cleanup, including the database handle.
+    process.exit(0);
+  };
   process.once("exit", cleanupAll);
-  process.once("SIGINT", cleanupAll);
-  process.once("SIGTERM", cleanupAll);
+  process.once("SIGINT", exitOnSignal);
+  process.once("SIGTERM", exitOnSignal);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

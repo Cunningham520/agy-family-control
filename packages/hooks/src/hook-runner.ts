@@ -77,7 +77,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.9.2";
+export const HOOK_CLIENT_VERSION = "0.9.3";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -233,6 +233,8 @@ export interface ExecuteHookOptions {
   readonly pluginRootDir?: string;
   readonly nowMs?: number;
   readonly timeoutMs?: number;
+  /** Set by the stdin reader only. An oversized payload has no trustworthy tool or model fields. */
+  readonly stdinOverflowed?: boolean;
   readonly readStateFileAsync?: (stateFilePath: string) => Promise<string | null>;
   readonly onSpawnDetached?: (req: DetachedSpawnRequest) => void;
   readonly env?: NodeJS.ProcessEnv;
@@ -503,14 +505,14 @@ function recordLocalTamperEventFastSync(
 }
 
 /**
- * Fast non-fsync tmp+rename write for high-frequency hook metadata (`hook-heartbeat.json`).
+ * Fast non-fsync tmp+rename write for hook metadata and transient scheduling hints.
  * Deliberately avoids `fs.fsyncSync` and `Atomics.wait` sleep backoff so concurrent `/swarm`
  * hook invocations NEVER hit the 280ms internal fail-open deadline (`P1-L2`).
  */
 function writeHeartbeatFastNoFsync(filePath: string, content: string): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
     try {
       fs.renameSync(tmpPath, filePath);
     } catch {
@@ -824,7 +826,7 @@ function writeLocalActiveLease(pluginDataDir: string, lease: LocalActiveLeaseSta
     if (!fs.existsSync(pluginDataDir)) {
       return;
     }
-    atomicWriteFileSync(resolveActiveLeaseFilePath(pluginDataDir), JSON.stringify(lease));
+    writeHeartbeatFastNoFsync(resolveActiveLeaseFilePath(pluginDataDir), JSON.stringify(lease));
   } catch {
     // Non-fatal
   }
@@ -1344,7 +1346,8 @@ function readNotifiedStore(notifiedPath: string): NotifiedStoreMap {
 function writeNotifiedStore(notifiedPath: string, store: NotifiedStoreMap, nowMs: number = Date.now()): void {
   try {
     pruneNotifiedStore(store, nowMs);
-    atomicWriteFileSync(notifiedPath, JSON.stringify(store));
+    fs.mkdirSync(path.dirname(notifiedPath), { recursive: true });
+    writeHeartbeatFastNoFsync(notifiedPath, JSON.stringify(store));
   } catch {
     // Non-fatal: never block a hook if scratch/state dir is read-only
   }
@@ -2693,8 +2696,24 @@ function claimDebouncedSyncMarker(
   const marker = path.join(dir, markerFileName);
   const lock = marker + ".lock";
   try {
-    if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs > 60_000) fs.unlinkSync(lock);
-    fs.writeFileSync(lock, "", {flag: "wx", mode: 0o600});
+    const stat = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isFile() || stat.size > 1024) return false;
+      const raw = fs.readFileSync(lock, "utf8");
+      let owner: { pid?: number; at?: number } | null = null;
+      try { owner = JSON.parse(raw); } catch { /* Legacy or incomplete lock. */ }
+      const at = typeof owner?.at === "number" && Number.isFinite(owner.at) ? owner.at : stat.mtimeMs;
+      let stale = nowMs - at > 10_000;
+      const pid = owner?.pid;
+      if (!stale && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid) {
+        try { process.kill(pid, 0); }
+        catch (err) { stale = (err as NodeJS.ErrnoException).code === "ESRCH"; }
+      }
+      // A fresh empty lock may still be between exclusive creation and write.
+      if (!stale || fs.readFileSync(lock, "utf8") !== raw) return false;
+      fs.unlinkSync(lock);
+    }
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: nowMs }), {flag: "wx", mode: 0o600});
     try {
       const previous = fs.existsSync(marker) ? Number(fs.readFileSync(marker, "utf8")) : 0;
       if (previous > 0 && previous <= nowMs && nowMs - previous < cooldownMs) return false;
@@ -3013,6 +3032,7 @@ function handlePreToolUse(params: {
   nowMs: number;
   env: NodeJS.ProcessEnv;
   sealKey: Buffer | null;
+  stdinOverflowed?: boolean;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
@@ -3035,6 +3055,30 @@ function handlePreToolUse(params: {
     !isStrictlyBoundFamilyAccount(state, pluginDataDir)
   ) {
     return { decision: "allow" };
+  }
+
+  // hooks.json already matched a guarded tool. Do not guess its model from a
+  // truncated payload, but retain the restricted-account and paid-credit guards.
+  if (params.stdinOverflowed) {
+    const restricted = state.mode === "restricted_family";
+    const creditLock = state.zeroCreditBurnLocked ||
+      (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop);
+    if (!restricted && !creditLock) return { decision: "allow" };
+    if (restricted) {
+      spawnDetachedSyncWorker({
+        transcriptPath: "", conversationId: "", pluginDataDir, pluginRootDir,
+        reason: "restricted_violation", mode: "report-violation",
+        violationKind: "restricted_usage_attempt", detailCode: "pre_tool_use_stdin_overflow",
+        leaseOp: "none",
+      }, env, onSpawnDetached);
+    }
+    const en = state.locale === "en";
+    return {
+      decision: "deny",
+      reason: restricted
+        ? en ? "Tool blocked. This family account has restricted access." : "当前家庭账号受限，已拦截工具调用。"
+        : en ? "Tool blocked. Paid AI Credits protection is active." : "付费 AI Credits 防扣保护已生效，已拦截工具调用。",
+    };
   }
 
   const toolName = input.toolCall?.name;
@@ -3273,16 +3317,10 @@ function handlePostToolUse(params: {
   pluginRootDir: string;
   nowMs: number;
   env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
-  if (
-    !state ||
-    state.mode !== "authorized_family" ||
-    !isStrictlyBoundFamilyAccount(state, pluginDataDir)
-  ) {
-    return {};
-  }
+  const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
 
   // Tool failed -> do NOT acquire a lease!
   if (typeof input.error === "string" && input.error.trim().length > 0) {
@@ -3297,6 +3335,13 @@ function handlePostToolUse(params: {
   ) {
     return {};
   }
+
+  // The user may have switched accounts while this tool was running.
+  if (params.state?.mode !== "authorized_family") return {};
+  const { effectiveState: state, switchedAwayFromStaleFamily, desktopFpVerified } =
+    resolveLiveHookStateWithAccountSwitchCheck({ ...params, eventName: "PostToolUse" });
+  if (switchedAwayFromStaleFamily || state?.mode !== "authorized_family" ||
+      !isStrictlyBoundFamilyAccount(state, pluginDataDir)) return {};
 
   const args =
     input.toolCall?.args &&
@@ -3366,6 +3411,7 @@ function handlePostToolUse(params: {
       workload: "heavy_swarm",
       leaseId,
       bucketId,
+      ...buildHookTriggerProof({ state, nowMs, sealKey, desktopFpVerified }),
     },
     env,
     onSpawnDetached,
@@ -3756,6 +3802,7 @@ export async function executeHookEvent(
           nowMs,
           env,
           sealKey,
+          stdinOverflowed: options.stdinOverflowed,
           onSpawnDetached: options.onSpawnDetached,
         });
         break;
@@ -3767,6 +3814,7 @@ export async function executeHookEvent(
           pluginRootDir,
           nowMs,
           env,
+          sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
         break;
@@ -3827,7 +3875,8 @@ export async function executeHookEvent(
   }
 }
 
-function readStdinWithLimit(maxBytes: number): Promise<string> {
+// null means the byte limit was exceeded. Empty or unreadable stdin is still "".
+function readStdinWithLimit(maxBytes: number): Promise<string | null> {
   return new Promise((resolve) => {
     if (process.stdin.isTTY) {
       resolve("");
@@ -3836,17 +3885,19 @@ function readStdinWithLimit(maxBytes: number): Promise<string> {
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
-    const done = (text: string) => {
+    const done = (text: string | null) => {
       if (settled) return;
       settled = true;
       resolve(text);
     };
 
     process.stdin.on("data", (chunk: Buffer | string) => {
+      if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
       total += buf.length;
       if (total > maxBytes) {
-        done("");
+        chunks.length = 0;
+        done(null);
         return;
       }
       chunks.push(buf);
@@ -3865,23 +3916,26 @@ async function runCliMain(): Promise<void> {
   let currentEventName = cliEventArg;
   let finalized = false;
 
-  const finishAndExitZero = (payload?: HookProtoJsonOutput): never => {
-    if (!finalized) {
-      finalized = true;
-      const effectivePayload = payload ?? defaultPassThroughOutput(currentEventName);
-      let serialized = JSON.stringify(defaultPassThroughOutput(currentEventName));
-      try {
-        serialized = JSON.stringify(effectivePayload);
-      } catch {
-        // Keep safe event-aware pass-through fallback
-      }
-      try {
-        process.stdout.write(`${serialized}\n`);
-      } catch {
-        // Ignore broken pipe
-      }
+  const finishAndExitZero = (payload?: HookProtoJsonOutput): void => {
+    if (finalized) return;
+    finalized = true;
+    const fallback = defaultPassThroughOutput(currentEventName);
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(payload ?? fallback);
+    } catch {
+      serialized = JSON.stringify(fallback);
     }
-    process.exit(0);
+    // Pipes can flush asynchronously on POSIX. Exit after the complete JSON
+    // has been written, with a bounded fallback for a stalled or closed host.
+    const exit = () => process.exit(0);
+    setTimeout(exit, 100).unref();
+    process.stdout.once("error", exit);
+    try {
+      process.stdout.write(`${serialized}\n`, exit);
+    } catch {
+      exit();
+    }
   };
 
   process.on("uncaughtException", () => finishAndExitZero());
@@ -3896,7 +3950,7 @@ async function runCliMain(): Promise<void> {
   try {
     const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
     let parsedInput: HookStdinPayload = {};
-    if (rawStdin.trim().length > 0) {
+    if (rawStdin !== null && rawStdin.trim().length > 0) {
       try {
         const candidate = JSON.parse(rawStdin) as unknown;
         if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
@@ -3908,13 +3962,14 @@ async function runCliMain(): Promise<void> {
       } catch {
         // Corrupt stdin -> Fail-Open event-aware pass-through object
         clearTimeout(hardDeadline);
-        finishAndExitZero();
+        return finishAndExitZero();
       }
     }
 
     const result = await executeHookEvent({
       eventName: currentEventName,
       input: parsedInput,
+      stdinOverflowed: rawStdin === null,
     });
     clearTimeout(hardDeadline);
     finishAndExitZero(result);

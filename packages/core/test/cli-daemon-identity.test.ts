@@ -866,15 +866,15 @@ describe("CLI daemon & headless env LS discovery, surface detection, ephemeral p
       "cli",
     );
 
-    // 2) resolveAntigravityCliRootDirs & readCliDaemonMtimeFastSync include antigravity-acp under GEMINI_HOME and ~/.gemini
+    // A selected slot is isolated even when a shared CLI identity exists.
     const cliRoots = resolveAntigravityCliRootDirs({
       userHomeDir: tmpDir,
       env: { GEMINI_HOME: t3GeminiHome },
     });
     assert.ok(cliRoots.includes(path.join(t3GeminiHome, "antigravity-cli")));
     assert.ok(cliRoots.includes(t3AcpDir));
-    assert.ok(cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-cli")));
-    assert.ok(cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-acp")));
+    assert.ok(!cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-cli")));
+    assert.ok(!cliRoots.includes(path.join(tmpDir, ".gemini", "antigravity-acp")));
 
     const acpDaemonDir = path.join(t3AcpDir, "daemon");
     fs.mkdirSync(acpDaemonDir, { recursive: true });

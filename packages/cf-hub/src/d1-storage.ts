@@ -790,9 +790,10 @@ export async function getDeviceBoundAccounts(
   try {
     const res = await db
       .prepare(
-        `SELECT account_blind_id
-         FROM device_bound_accounts
-         WHERE device_id = ?`,
+        `SELECT b.account_blind_id
+         FROM device_bound_accounts b
+         JOIN devices d ON d.device_id = b.device_id AND d.family_id = b.family_id
+         WHERE b.device_id = ?`,
       )
       .bind(deviceId)
       .all<{ account_blind_id: string }>();
@@ -887,9 +888,8 @@ export async function unbindDeviceFromAccount(
 }
 
 /**
- * Atomically consumes a one-time enrollment code via conditional UPDATE
- * (`meta.changes === 1`) and registers the device's Ed25519 SPKI public key,
- * binding `devices.bound_account_blind_id` when the code specifies a seat (`B-01`).
+ * Register the device, replace seat bindings and consume the one-time code
+ * in one transaction. A device ID cannot move between families on enrollment.
  */
 export async function consumeEnrollmentCodeAndRegisterDevice(
   db: D1Database,
@@ -921,7 +921,8 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
       )
       .bind(codeSha256)
       .first();
-  } catch {
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
     hasV3Cols = false;
     codeRow = await db
       .prepare(
@@ -955,90 +956,77 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
     ? codeRow.bound_account_blind_id.toLowerCase()
     : null;
 
-  const claimRes = await db
-    .prepare(
-      hasV3Cols
-        ? `UPDATE enrollment_codes
-           SET consumed_at_ms = ?, consumed_by_device_id = ?
-           WHERE code_sha256 = ?
-             AND consumed_at_ms IS NULL
-             AND revoked_at_ms IS NULL
-             AND expires_at_ms > ?`
-        : `UPDATE enrollment_codes
-           SET consumed_at_ms = ?, consumed_by_device_id = ?
-           WHERE code_sha256 = ?
-             AND consumed_at_ms IS NULL
-             AND expires_at_ms > ?`,
-    )
-    .bind(nowMs, normalizedDeviceId, codeSha256, nowMs)
-    .run();
+  // One D1 batch is a transaction, including on the Node SQLite adapter. Recheck
+  // code eligibility inside it, and consume the code last so a device owned by
+  // another family cannot be moved or burn the unused invitation.
+  const eligible = `code_sha256 = ? AND family_id = ? AND consumed_at_ms IS NULL
+    AND expires_at_ms > ? ${hasV3Cols ? "AND revoked_at_ms IS NULL" : ""}`;
+  const codeParams = [codeSha256, codeRow.family_id, nowMs];
+  const owned = "EXISTS (SELECT 1 FROM devices WHERE device_id = ? AND family_id = ?)";
+  const ownerParams = [normalizedDeviceId, codeRow.family_id];
+  const seatColumn = hasV3Cols ? ", bound_account_blind_id" : "";
+  const seatValue = hasV3Cols ? ", LOWER(bound_account_blind_id)" : "";
+  const seatUpdate = hasV3Cols ? ", bound_account_blind_id = excluded.bound_account_blind_id" : "";
+  const statements = [
+    db.prepare(
+      `INSERT INTO devices (
+         device_id, family_id, public_key_spki_b64, e2ee_device_label,
+         status, created_at_ms, last_flushed_at_ms${seatColumn}
+       )
+       SELECT ?, family_id, ?, ?, 'active', ?, ?${seatValue}
+       FROM enrollment_codes WHERE ${eligible}
+       ON CONFLICT(device_id) DO UPDATE SET
+         public_key_spki_b64 = excluded.public_key_spki_b64,
+         e2ee_device_label = excluded.e2ee_device_label,
+         status = 'active',
+         last_flushed_at_ms = excluded.last_flushed_at_ms${seatUpdate}
+       WHERE devices.family_id = excluded.family_id`,
+    ).bind(
+      normalizedDeviceId,
+      req.publicKeySpkiB64.trim(),
+      req.e2eeDeviceLabel ?? null,
+      nowMs,
+      nowMs,
+      ...codeParams,
+    ),
+  ];
 
-  const changes = claimRes.meta?.changes ?? 0;
-  if (changes !== 1) {
+  if (hasV3Cols) {
+    // Re-enrollment replaces the device key. Only the seat named by the new
+    // invitation may follow it, even if the previous key had multiple seats.
+    statements.push(
+      db.prepare(
+        `DELETE FROM device_bound_accounts
+         WHERE device_id = ? AND family_id = ? AND ${owned}
+           AND EXISTS (SELECT 1 FROM enrollment_codes WHERE ${eligible})`,
+      ).bind(...ownerParams, ...ownerParams, ...codeParams),
+    );
+    if (boundAccountBlindId) {
+      statements.push(
+        db.prepare(
+          `INSERT INTO device_bound_accounts (device_id, family_id, account_blind_id, bound_at_ms)
+           SELECT ?, family_id, LOWER(bound_account_blind_id), ?
+           FROM enrollment_codes WHERE ${eligible} AND ${owned}`,
+        ).bind(normalizedDeviceId, nowMs, ...codeParams, ...ownerParams),
+      );
+    }
+  }
+  statements.push(
+    db.prepare(
+      `UPDATE enrollment_codes SET consumed_at_ms = ?, consumed_by_device_id = ?
+       WHERE ${eligible} AND ${owned}`,
+    ).bind(nowMs, normalizedDeviceId, ...codeParams, ...ownerParams),
+  );
+  const result = await db.batch(statements);
+  if (result.at(-1)?.meta?.changes !== 1) {
+    const current = await lookupEnrolledDevice(db, normalizedDeviceId);
     return {
       ok: false,
       status: 409,
-      errorCode: "enrollment_code_already_consumed",
+      errorCode: current && current.family_id !== codeRow.family_id
+        ? "device_id_conflict"
+        : "enrollment_code_already_consumed",
     };
-  }
-
-  if (hasV3Cols) {
-    await db
-      .prepare(
-        `INSERT INTO devices (
-           device_id, family_id, public_key_spki_b64, e2ee_device_label,
-           status, created_at_ms, last_flushed_at_ms, bound_account_blind_id
-         ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET
-           family_id = excluded.family_id,
-           public_key_spki_b64 = excluded.public_key_spki_b64,
-           e2ee_device_label = excluded.e2ee_device_label,
-           status = 'active',
-           last_flushed_at_ms = excluded.last_flushed_at_ms,
-           bound_account_blind_id = COALESCE(excluded.bound_account_blind_id, devices.bound_account_blind_id)`,
-      )
-      .bind(
-        normalizedDeviceId,
-        codeRow.family_id,
-        req.publicKeySpkiB64.trim(),
-        req.e2eeDeviceLabel ?? null,
-        nowMs,
-        nowMs,
-        boundAccountBlindId,
-      )
-      .run();
-
-    if (boundAccountBlindId) {
-      await bindDeviceToAccount(db, {
-        familyId: codeRow.family_id,
-        deviceId: normalizedDeviceId,
-        accountBlindId: boundAccountBlindId,
-        nowMs,
-      });
-    }
-  } else {
-    await db
-      .prepare(
-        `INSERT INTO devices (
-           device_id, family_id, public_key_spki_b64, e2ee_device_label,
-           status, created_at_ms, last_flushed_at_ms
-         ) VALUES (?, ?, ?, ?, 'active', ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET
-           family_id = excluded.family_id,
-           public_key_spki_b64 = excluded.public_key_spki_b64,
-           e2ee_device_label = excluded.e2ee_device_label,
-           status = 'active',
-           last_flushed_at_ms = excluded.last_flushed_at_ms`,
-      )
-      .bind(
-        normalizedDeviceId,
-        codeRow.family_id,
-        req.publicKeySpkiB64.trim(),
-        req.e2eeDeviceLabel ?? null,
-        nowMs,
-        nowMs,
-      )
-      .run();
   }
 
   return { ok: true, familyId: codeRow.family_id, boundAccountBlindId };
@@ -6297,23 +6285,15 @@ export async function upsertPriceCatalogEntries(
     entries.map((e) => e.modelPattern),
   );
 
+  // price_catalog has no family_id. Every family needs its own new revision.
   try {
-    await db
-      .prepare(
-        `UPDATE families
-         SET price_catalog_version = price_catalog_version + 1,
-             policy_revision = policy_revision + 1
-         WHERE family_id = ?`,
-      )
-      .bind(familyId)
-      .run();
-  } catch {
-    await db
-      .prepare(
-        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-      )
-      .bind(familyId)
-      .run();
+    await db.prepare(
+      `UPDATE families SET price_catalog_version = price_catalog_version + 1,
+                           policy_revision = policy_revision + 1`,
+    ).run();
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    await db.prepare(`UPDATE families SET policy_revision = policy_revision + 1`).run();
   }
 
   let priceCatalogVersion = 1;

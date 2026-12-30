@@ -2363,16 +2363,24 @@ export class FamilyControlRuntime {
       identityGeneration, identityError, realtimeAvailable, mode, activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint, pendingSwitch, storageUnverified,
     };
+    const skipTransientBypassTimeline =
+      isEnrolled &&
+      pendingSwitch &&
+      !userStatus &&
+      !changed &&
+      (storedFp ?? null) === (previousFp ?? null);
     const staged = stateDb.withCurrentIdentity(identityGeneration, () => {
-      stateDb.recordAccountTimelineTransition(
-        familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
-          isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
-        familyConfirmed ? opts?.enrollmentAtMs ?? identityBoundaryAtMs : changed ? boundaryMs : effectiveConfirmNowMs,
-        effectiveIdentityMtimeMs ?? null,
-        familyConfirmed && !opts?.enrollmentAtMs
-          ? Math.max(identityBoundaryAtMs, effectiveConfirmNowMs)
-          : undefined,
-      );
+      if (!skipTransientBypassTimeline) {
+        stateDb.recordAccountTimelineTransition(
+          familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
+            isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
+          familyConfirmed ? opts?.enrollmentAtMs ?? identityBoundaryAtMs : changed ? boundaryMs : effectiveConfirmNowMs,
+          effectiveIdentityMtimeMs ?? null,
+          familyConfirmed && !opts?.enrollmentAtMs
+            ? Math.max(identityBoundaryAtMs, effectiveConfirmNowMs)
+            : undefined,
+        );
+      }
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
         mode, detectedAtMs: nowMs,
@@ -2505,9 +2513,13 @@ export class FamilyControlRuntime {
       );
     }
 
-    if (opts?.localOnlyQuotaRefresh) {
-      // Strictly local-only LS quota refresh (used by personal_bypass staleness refresh):
-      // skip transcript scanning completely for zero overhead and strict personal privacy.
+    const holdScanCursorsForPendingIdentity =
+      isEnrolled && pendingSwitch && mode !== "personal_bypass";
+
+    if (opts?.localOnlyQuotaRefresh || holdScanCursorsForPendingIdentity) {
+      // Strictly local-only LS quota refresh (personal_bypass staleness refresh) OR transient
+      // pendingSwitch in enrolled mode (ls_unavailable / probe_unavailable / identity_pending):
+      // hold transcript scan cursors so steps are neither leaked nor dropped as PERSONAL_BYPASS_ACCOUNT.
       scanCompleted = false;
     } else if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
@@ -2545,6 +2557,7 @@ export class FamilyControlRuntime {
         activeBucketIds,
         priceCatalog: effectiveCatalog.entries,
         nowMs,
+        clockOffsetMs: config.clockOffsetMs,
       });
       // Single-transcript scan is partial and MUST NOT mark full-device coverage complete
       // unless full directory scan also runs right after (detached hook syncs).
@@ -2568,6 +2581,7 @@ export class FamilyControlRuntime {
           activeBucketIds,
           priceCatalog: effectiveCatalog.entries,
           nowMs,
+          clockOffsetMs: config.clockOffsetMs,
         });
         const dirMeta = dirRes as {
           scanCompleted?: boolean;
@@ -2607,6 +2621,7 @@ export class FamilyControlRuntime {
         activeBucketIds,
         priceCatalog: effectiveCatalog.entries,
         nowMs,
+        clockOffsetMs: config.clockOffsetMs,
       });
       const dirMeta = dirRes as {
         scanCompleted?: boolean;

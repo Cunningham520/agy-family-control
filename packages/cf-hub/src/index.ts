@@ -461,6 +461,21 @@ async function notifyDoPolicyUpdated(
   });
 }
 
+async function notifyPriceCatalogUpdated(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    "SELECT family_id, policy_revision FROM families",
+  ).all<{ family_id: string; policy_revision: number }>();
+  for (const family of results) {
+    // The catalog and revisions have already committed. One sleeping or
+    // unavailable family must not prevent delivery to the remaining families.
+    await notifyDoPolicyUpdated(env, {
+      familyId: family.family_id,
+      policyRevision: family.policy_revision,
+      reason: "price_catalog_updated",
+    }).catch(() => {});
+  }
+}
+
 async function broadcastDoEvent(
   env: Env,
   payload: InternalBroadcastRequest,
@@ -6682,10 +6697,28 @@ async function handleDashboardHost(
     });
   }
 
-  if (method === "PUT" && path === "/api/v1/dashboard/price-catalog") {
+  // Both mutations change the one site-wide catalog. Keep the original
+  // family-admin workflow when there is no other family on this site.
+  if (
+    (method === "PUT" && path === "/api/v1/dashboard/price-catalog") ||
+    (method === "POST" && path === "/api/v1/dashboard/pricing-sync")
+  ) {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
+    if (
+      accessAuth.authMode !== "admin_token" &&
+      await env.DB.prepare("SELECT 1 FROM families WHERE family_id <> ? LIMIT 1")
+        .bind(member.familyId).first()
+    ) {
+      return dashboardJson(
+        { error: "site_admin_required_on_multi_family_hub", serverTimeMs: nowMs },
+        403,
+      );
+    }
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/price-catalog") {
     const parsed = DashboardPriceCatalogUpdateSchema.safeParse(parsedMutationData);
     if (!parsed.success) {
       return dashboardJson(
@@ -6706,11 +6739,7 @@ async function handleDashboardHost(
       policyRevision: updated.policyRevision,
       occurredAtMs: nowMs,
     });
-    await notifyDoPolicyUpdated(env, {
-      familyId: member.familyId,
-      policyRevision: updated.policyRevision,
-      reason: "price_catalog_updated",
-    });
+    await notifyPriceCatalogUpdated(env);
     return dashboardJson({
       ok: true,
       priceCatalogVersion: updated.priceCatalogVersion,
@@ -6721,9 +6750,6 @@ async function handleDashboardHost(
 
   // 19b. 3-Tier ETag Live Pricing Sync (v0.6.0/v0.7.0): `POST /api/v1/dashboard/pricing-sync`
   if (method === "POST" && path === "/api/v1/dashboard/pricing-sync") {
-    if (member.role !== "admin") {
-      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
-    }
     const parsed = DashboardPricingSyncSchema.safeParse(parsedMutationData ?? {});
     if (!parsed.success) {
       return dashboardJson(
@@ -6731,11 +6757,18 @@ async function handleDashboardHost(
         400,
       );
     }
+    // Use the same global revision update as the scheduled job. Families may
+    // start with different versions, so report the selected family's version.
     const syncRes = await syncPricingCatalogWithD1(env, {
       force: parsed.data.force ?? true,
       source: parsed.data.source ?? "auto",
-      familyId: member.familyId,
       nowMs,
+    });
+    const version = await env.DB.prepare(
+      "SELECT price_catalog_version FROM families WHERE family_id = ?",
+    ).bind(member.familyId).first<{ price_catalog_version: number }>().catch((err) => {
+      if (!isMissingSchemaError(err)) throw err;
+      return null;
     });
     if (syncRes.updated) {
       const revRow = await env.DB.prepare(
@@ -6751,14 +6784,11 @@ async function handleDashboardHost(
         policyRevision: revRow?.policy_revision ?? 1,
         occurredAtMs: nowMs,
       });
-      await notifyDoPolicyUpdated(env, {
-        familyId: member.familyId,
-        policyRevision: revRow?.policy_revision ?? 1,
-        reason: "price_catalog_updated",
-      });
+      await notifyPriceCatalogUpdated(env);
     }
     return dashboardJson({
       ...syncRes,
+      priceCatalogVersion: version?.price_catalog_version ?? syncRes.priceCatalogVersion,
       serverTimeMs: nowMs,
     });
   }
@@ -7376,18 +7406,7 @@ export default {
     const task = (async () => {
       const syncRes = await syncPricingCatalogWithD1(env, { force: false });
       if (syncRes.updated) {
-        const famRows = await env.DB.prepare(
-          `SELECT family_id, policy_revision FROM families`,
-        )
-          .all<{ family_id: string; policy_revision: number }>()
-          .catch(() => ({ results: [] as Array<{ family_id: string; policy_revision: number }> }));
-        for (const fam of famRows.results ?? []) {
-          await notifyDoPolicyUpdated(env, {
-            familyId: fam.family_id,
-            policyRevision: fam.policy_revision ?? 1,
-            reason: "price_catalog_updated",
-          }).catch(() => {});
-        }
+        await notifyPriceCatalogUpdated(env);
       }
     })().catch(() => {});
     if (ctx && typeof ctx.waitUntil === "function") {

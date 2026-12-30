@@ -220,18 +220,33 @@ export async function applyRelease(dir: string, root: string, state: string) {
   });
 }
 
-export async function safeToSwitch() {
-  const conn = await discoverLocalLanguageServer();
+export interface SafeToSwitchDeps {
+  discover?: typeof discoverLocalLanguageServer;
+  inspect?: typeof inspectActiveConversationsAndSwarmTree;
+  rpc?: typeof callConnectJsonRpc;
+}
+
+export async function safeToSwitch(deps: SafeToSwitchDeps = {}) {
+  const conn = await (deps.discover ?? discoverLocalLanguageServer)();
   if (!conn || !isLoopbackHost(new URL(conn.baseUrl).hostname)) return false;
-  const activity = await inspectActiveConversationsAndSwarmTree({ conn, lsOptions: { rpcTimeoutMs: 1500 } });
+  const inspect = deps.inspect ?? inspectActiveConversationsAndSwarmTree;
+  const activity = await inspect({ conn, lsOptions: { rpcTimeoutMs: 1500 } });
   if (!activity.lsReachable || activity.activeTopConversationIds.length || activity.activeChildConversationIds.length)
     return false;
   // Discovery's health fallback alone cannot prove that the conversation list was readable.
-  const live = await callConnectJsonRpc<{conversations?: {state?: {runState?:string}}[]}>({
+  const rpc = deps.rpc ?? callConnectJsonRpc;
+  const live = await rpc<{conversations?: {state?: {runState?:string}}[]}>({
     conn, servicePath:"/product.v1.ConversationService/ListConversations",
     csrfHeaderName:"x-antigravity-csrf-token", body:{}, timeoutMs:2000,
-  });
-  return Array.isArray(live.conversations) && live.conversations.every(c => c.state?.runState === "RUN_STATE_IDLE");
+  }).catch(() => null);
+  if (!live || typeof live !== "object" || Array.isArray(live)) return false;
+  // ProtoJSON omits an empty repeated field. An error object or an unknown
+  // run state never grants permission to interrupt a conversation.
+  if (Object.keys(live).length === 0) return activity.activePresenceLockFiles.length === 0;
+  if (!Array.isArray(live.conversations)) return false;
+  if (!live.conversations.length && activity.activePresenceLockFiles.length) return false;
+  return live.conversations.every(c =>
+    ["RUN_STATE_IDLE", "RUN_STATE_ERROR", "RUN_STATE_CANCELED", "RUN_STATE_CANCELLED"].includes(c?.state?.runState ?? ""));
 }
 
 async function reloadPlugin() {
@@ -308,7 +323,16 @@ export class PluginUpdater {
     this.ops = { ...defaults, ...overrides };
     this.cacheFile = path.join(state,"release-check.json");
     this.lock = this.cacheFile + ".lock";
-    this.supported = path.relative(installRoot, root) === "" && fs.existsSync(root) && !fs.lstatSync(root).isSymbolicLink();
+    const rootExists = fs.existsSync(root);
+    const bothExist = rootExists && fs.existsSync(installRoot);
+    const resolveRealOrAbs = (p: string) => {
+      if (!bothExist) return path.resolve(p);
+      try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+    };
+    this.supported =
+      path.relative(resolveRealOrAbs(installRoot), resolveRealOrAbs(root)) === "" &&
+      rootExists &&
+      !fs.lstatSync(root).isSymbolicLink();
   }
   private proxyUrl(): string | undefined {
     const value = readJson(path.join(this.state, "config.json")).proxyUrl;
@@ -321,10 +345,21 @@ export class PluginUpdater {
   }
   private claim() {
     fs.mkdirSync(this.state, {recursive:true});
-    const pid = readJson(this.lock).pid;
-    if (Number.isSafeInteger(pid) && pid > 0) {
-      try { process.kill(pid, 0); return false; }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") fs.unlinkSync(this.lock); }
+    const stat = fs.lstatSync(this.lock, {throwIfNoEntry:false});
+    if (stat) {
+      if (!stat.isFile() || stat.isSymbolicLink()) return false;
+      const pid = readJson(this.lock).pid;
+      if (Number.isSafeInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); return false; }
+        catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") return false; }
+      } else if (Date.now() - stat.mtimeMs < 10_000) {
+        // The other process may still be writing a newly created file.
+        return false;
+      }
+      const current = fs.lstatSync(this.lock, {throwIfNoEntry:false});
+      if (!current || current.ino !== stat.ino || current.ctimeMs !== stat.ctimeMs ||
+          current.size !== stat.size || current.mtimeMs !== stat.mtimeMs) return false;
+      try { fs.unlinkSync(this.lock); } catch { return false; }
     }
     try { fs.writeFileSync(this.lock,JSON.stringify({pid:process.pid}),{flag:"wx"}); return true; }
     catch { return false; }
@@ -339,7 +374,7 @@ export class PluginUpdater {
       else this.status = {phase:"failed",reason:"busy"};
     } catch { this.status = {phase:"failed",reason:"install"}; }
     finally {
-      if (acquired) { try { fs.unlinkSync(this.lock); } catch {} }
+      if (acquired && readJson(this.lock).pid === process.pid) { try { fs.unlinkSync(this.lock); } catch {} }
       this.running = false;
     }
   }

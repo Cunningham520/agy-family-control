@@ -22,11 +22,17 @@
     <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
     <a href="#4-user-guide-step-by-step">User Guide</a> ·
     <a href="#5-faq--troubleshooting">FAQ</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.2</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.3</a>
   </p>
 </div>
 
 ---
+
+### What's New in [v0.9.3](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.3)
+
+- Multi-family sites restrict global price changes to site administrators. Re-enrolling a device replaces its account bindings within its own family.
+- Pending identity checks pause usage scanning. The 5-hour and weekly windows evaluate idle devices separately. Official readings may still arrive late.
+- Updates recover stale locks and defer if conversation status is uncertain. Node applies migration 0011 on startup. D1 operators should apply the pending migration during upgrade. [Release notes](./CHANGELOG.md)
 
 ### What's New in [v0.9.2](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.2)
 

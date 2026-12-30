@@ -22,11 +22,17 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.2</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.3</a>
   </p>
 </div>
 
 ---
+
+### [v0.9.3](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.3) 核心更新
+
+- 多家庭站点只有站长可改全站价格。同一家庭重新绑定设备会替换原绑定，跨家庭复用设备标识会被拒绝。
+- 等待确认账号时暂停扫描。5 小时和周窗口分别判断休眠设备，官方读数仍可能延迟。
+- 更新器可回收失效锁，会话状态不明时延后安装。Node 启动时自动执行迁移 0011，D1 站点升级时请应用待执行迁移。[排查说明](./docs/07-问题记录与排查.md#v093-设备绑定计量与热更新)
 
 ### [v0.9.2](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.2) 核心更新
 

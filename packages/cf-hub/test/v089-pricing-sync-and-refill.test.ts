@@ -25,6 +25,8 @@ const ALL_MIGRATIONS = [
   "0007_v8_dynamic_elastic_quota_calibration.sql",
   "0008_v082_experience_reliability.sql",
   "0009_forensics_watermark_dedup.sql",
+  "0010_multi_family.sql",
+  "0011_multi_family_isolation_and_indexes.sql",
 ] as const;
 
 function normParam(v: unknown): SQLInputValue {

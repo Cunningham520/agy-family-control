@@ -122,6 +122,13 @@ export function resolveStepWindowResetAtMs(
   return activeResetAtMs + offset * windowDurationMs;
 }
 
+// Keep reset selection, the outbound minute and hourly aggregation on one
+// clock. Account ownership and file cursors still use local timestamps.
+function billingTime(localMs: number, offset = 0): number {
+  const shift = Number.isFinite(offset) ? Math.max(-86_400_000, Math.min(86_400_000, Math.round(offset))) : 0;
+  return localMs + shift;
+}
+
 export interface StepDigestSnapshot {
   readonly hash: string;
   readonly model: string;
@@ -3400,6 +3407,8 @@ export interface ScanTranscriptParams {
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  readonly clockOffsetMs?: number;
   readonly surface?: ScannedSurface;
   readonly rootId?: string;
   readonly maxLineBytes?: number;
@@ -4352,13 +4361,13 @@ async function scanTranscriptIncrementalAttempt(
         : null) ??
       step.completedAtMs ??
       null;
-    const billingInstantMs =
+    const billingInstantMs = billingTime(
       typeof rawCompletedAtMs === "number" &&
       Number.isFinite(rawCompletedAtMs) &&
       rawCompletedAtMs >= step.createdAtMs &&
       rawCompletedAtMs - step.createdAtMs <= 30 * 60_000
         ? rawCompletedAtMs
-        : step.createdAtMs;
+        : step.createdAtMs, params.clockOffsetMs);
     const billingMinuteMs = Math.floor(billingInstantMs / 60_000) * 60_000;
     const windowResetAtMs = resolveStepWindowResetAtMs(
       billingMinuteMs,
@@ -4996,6 +5005,8 @@ export interface ScanConversationDbParams {
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  readonly clockOffsetMs?: number;
   readonly surface?: ScannedSurface;
   readonly rootId?: string;
   /** Internal pre-extracted SQLite result passed from `scanBrainDirectoryIncremental` to avoid reading a DB twice. */
@@ -5339,13 +5350,13 @@ async function scanConversationDbIncrementalAttempt(
     const weeklyBucketId = shouldEmitWeekly ? weeklyCandidateId : null;
 
     const rawDbCompletedAtMs = step.completedAtMs ?? null;
-    const dbBillingInstantMs =
+    const dbBillingInstantMs = billingTime(
       typeof rawDbCompletedAtMs === "number" &&
       Number.isFinite(rawDbCompletedAtMs) &&
       rawDbCompletedAtMs >= step.createdAtMs &&
       rawDbCompletedAtMs - step.createdAtMs <= 30 * 60_000
         ? rawDbCompletedAtMs
-        : step.createdAtMs;
+        : step.createdAtMs, params.clockOffsetMs);
     const dbBillingMinuteMs = Math.floor(dbBillingInstantMs / 60_000) * 60_000;
     const windowResetAtMs = resolveStepWindowResetAtMs(
       dbBillingMinuteMs,
@@ -5883,6 +5894,8 @@ export async function scanBrainDirectoryIncremental(params: {
   emitWeeklyBucket?: boolean;
   priceCatalog?: readonly PriceCatalogEntry[];
   nowMs?: number;
+  /** Optional clock skew offset (`serverTimeMs - localTimeMs`) for quota window reset alignment. */
+  clockOffsetMs?: number;
   maxLineBytes?: number;
   maxTailBytes?: number;
   /** Test hook simulating Linux filesystems where `stat.birthtimeMs === 0`. */
@@ -6429,6 +6442,7 @@ export async function scanBrainDirectoryIncremental(params: {
             priceCatalog: params.priceCatalog,
             fastCheckpointIndex,
             nowMs,
+            clockOffsetMs: params.clockOffsetMs,
             surface: cand.surface,
             rootId: cand.rootId,
             maxLineBytes: params.maxLineBytes,
@@ -6452,6 +6466,7 @@ export async function scanBrainDirectoryIncremental(params: {
             priceCatalog: params.priceCatalog,
             fastCheckpointIndex,
             nowMs,
+            clockOffsetMs: params.clockOffsetMs,
             surface: cand.surface,
             rootId: cand.rootId,
             preExtractedDb: cand.preExtractedDb,

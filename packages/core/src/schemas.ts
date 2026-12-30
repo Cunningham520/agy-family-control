@@ -1384,7 +1384,10 @@ const EMAIL_VALUE_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const MASKED_EMAIL_VALUE_RE = /[A-Za-z0-9]+\*{2,}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const WIN_PATH_VALUE_RE = /\b[A-Za-z]:[\\/][^\s"']+/;
 const UNC_PATH_VALUE_RE = /\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_.$ -]+/;
-const POSIX_PATH_VALUE_RE = /(?:^|[\s"'])\/(?:Users|home|var|etc|opt|mnt|private)\/[^\s"']+/;
+const POSIX_PATH_VALUE_RE =
+  /(?:^|[\s"'])\/(?:Users|home|root|var|etc|opt|mnt|private)\/[^\s"']+/i;
+const OPAQUE_SESSION_TOKEN_RE =
+  /\bagy-(?:fam|own|msess|handoff)-(?:v\d|s\d)-[A-Za-z0-9._-]{8,}/;
 const GIT_REMOTE_VALUE_RE =
   /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
 const IPV4_VALUE_RE =
@@ -1437,7 +1440,8 @@ function inspectStringValue(val: string, fieldPath: string): void {
     GITHUB_PAT_RE.test(val) ||
     GOOGLE_API_KEY_RE.test(val) ||
     JWT_RE.test(val) ||
-    PEM_KEY_RE.test(val)
+    PEM_KEY_RE.test(val) ||
+    OPAQUE_SESSION_TOKEN_RE.test(val)
   ) {
     throw new PrivacyPolicyViolationError(
       "07_OAUTH_OR_SECRET_TOKEN",
