@@ -71,6 +71,55 @@ def run():
             page.set_viewport_size({'width': width, 'height': 620})
         page.wait_for_timeout(500)
         check('rapid resizes')
+        # The account row must recover independently, without a new identity or quota payload.
+        def sidebar(html):
+            page.evaluate("""html => {
+              const aside = document.querySelector('aside');
+              aside.innerHTML = html;
+              window.feed();
+            }""", html)
+
+        sidebar('<button data-testid="settings-button" disabled>Settings</button>')
+        page.wait_for_timeout(200)
+        page.locator('aside button[data-testid="settings-button"]').evaluate('el => el.disabled=false')
+        check('settings enabled after first render')
+        sidebar('<div role="button"><svg></svg></div>')
+        page.wait_for_timeout(200)
+        page.locator('aside [role="button"]').evaluate("el => el.setAttribute('aria-label','设置')")
+        check('late accessible label without test ID')
+        sidebar('''<div style="display:flex;flex-direction:column">
+          <div class="row" id="footer"><button><span>Settings</span></button><button>Help</button></div>
+        </div>''')
+        check('relabelled footer with new class names')
+        assert page.locator(ACCOUNT+' + #footer').count() == 1
+        page.evaluate("""() => {
+          const aside = document.querySelector('aside');
+          aside.replaceWith(aside.cloneNode(true));
+        }""")
+        page.wait_for_timeout(200)
+        page.locator(ACCOUNT+' button').click()
+        assert page.locator('.agyfc-popover').is_visible(), 'cloned trigger lost its listener'
+        page.keyboard.press('Escape')
+        page.evaluate("""() => {
+          document.querySelector('aside').setAttribute('aria-hidden','true')
+          document.querySelector('main:not([hidden])').insertAdjacentHTML('beforeend',
+            '<button aria-label="Model Settings">Settings</button>')
+          document.querySelector('section').insertAdjacentHTML('afterbegin',
+            '<button data-testid="settings-button">Settings</button>')
+        }""")
+        page.wait_for_timeout(220)
+        assert page.locator(ACCOUNT).count() == 0, 'never mount in composer, dialog or hidden sidebar'
+        page.evaluate("document.querySelector('aside').removeAttribute('aria-hidden')")
+        check('reveal with unrelated settings controls')
+        assert page.locator('aside '+ACCOUNT).count() == 1
+        page.evaluate("""() => {
+          window.__agyFcHud.update({settings:{sidebarAccountSwitcherEnabled:false}})
+          window.dispatchEvent(new Event('resize'))
+        }""")
+        page.wait_for_timeout(220)
+        assert page.locator(ACCOUNT).count() == 0 and page.locator(BAR).count() == 1
+        sidebar('<button data-testid="settings-button">Settings</button>')
+        check('opt-in restores exactly one account row')
         # Keep one card open across tool-only writes and completed generations.
         page.evaluate('''() => {
           document.querySelector('section[role=dialog]').remove();
@@ -125,8 +174,36 @@ def run():
         status = page.evaluate('window.__agyFcHud.update({settings:{composerLocalStatsEnabled:false}})')
         assert status['ids'] == [] and not status['watching'] and not pop.count()
         print('open stats: steps, waiting for output, token/speed update and opt-out passed',flush=True)
+        page.evaluate("""() => {
+          window.profiles = {activeProfileKey:'a'.repeat(16), profiles:['a','b'].map(name => ({
+            profileKey:name.repeat(16), displayName:name, hasCredential:true, isFamilyAccount:false,
+            mode:'personal_bypass'
+          }))};
+          window.__agyFcHud.update({accountProfiles:profiles});
+        }""")
         page.locator(ACCOUNT+' button').first.click()
         assert page.locator('.agyfc-popover').is_visible()
+        inactive = page.locator('.agyfc-acct-card:not(.is-active)')
+        assert '缓存 · 个人独享' in inactive.inner_text()
+        assert '缓存 · 个人独享' not in page.locator('.agyfc-acct-card.is-active').inner_text()
+        inactive.click()
+        assert '登录后会重新核对' in page.locator('[data-agyfc-root=action-modal]').inner_text()
+        confirm = page.locator('[data-agyfc-root=action-modal] .agyfc-btn-primary')
+        assert confirm.inner_text() == '确认切换'
+        confirm.focus()
+        assert confirm.evaluate("""button => {
+          for (let i=0;i<12;i++) window.__agyFcHud.update({accountProfiles:{
+            ...profiles, profiles:profiles.profiles.map(p=>({...p,syncedAtMs:Date.now()+i}))
+          }});
+          return button.isConnected && document.activeElement === button;
+        }""")
+        page.evaluate("""() => {
+          profiles.profiles[1].needsRelogin = true;
+          window.__agyFcHud.update({accountProfiles:profiles});
+        }""")
+        assert confirm.inner_text() != '确认切换'
+        page.keyboard.press('Escape')
+        print('switch dialog: stable confirmation during 12 updates, invalidated after eligibility change',flush=True)
         page.evaluate('window.__agyFcHud.destroy(); window.dispatchEvent(new Event("focus"))')
         page.wait_for_timeout(520)
         check('teardown', 0)

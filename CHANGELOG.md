@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.9.2] - 2026-12-30
+
+### Changed
+
+- **Member usage estimates (Q52).** The Hub takes the visible amounts for the current pool and window as its starting point. Each member’s additional estimated cost enters a pending batch. A delayed official reading allocates newly attributable usage across that batch without redistributing previously settled usage. Reports for the same official sample can adjust that batch. The Hub preserves earlier records while verifying a possible refill near full capacity. Individual consumption remains an estimate.
+
+### Fixed
+
+- **Weekly usage (Q51).** Guard the active weekly ledger against events with implausibly distant reset times, including corrections to previously reported costs.
+- **Account switching (A06).** Restore the avatar row after sidebar changes and keep confirmation controls stable across unrelated refreshes. Label saved accounts as cached and start the Windows switch worker in the background.
+
+Update the Hub for Q51 and Q52, and the local plugin for A06. See the [troubleshooting notes](./docs/07-问题记录与排查.md#v092-个人用量核对周窗口和切号).
+
+---
+
 ## [0.9.1] - 2026-12-27
 
 ### Added (Single-Hub Multi-Family Hosting, Self-Contained Single-String Keys & Site-Admin Console)

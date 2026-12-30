@@ -113,6 +113,11 @@ export {
 // legacy 5-minute reset rounding (<=300s), and provider jitter, while still
 // rejecting multi-hour/multi-day corrupted 5h resets (Q44).
 const MAX_5H_SPAN_MS = 5 * 3_600_000 + 15 * 60_000;
+const WEEK_MS = 7 * 86_400_000;
+
+function impossibleWeeklyReset(bucket: string, reset: number, at: number): boolean {
+  return isWeeklyOr7dBucket(bucket) && reset > at + WEEK_MS + quotaWindowHysteresisMs(bucket);
+}
 const REFILL_PEER_SKEW_MS = 5 * 60_000;
 const HEAVY_COOLDOWN_MS = 2 * 60_000;
 const CALIBRATION_SAMPLE_MAX_AGE_MS = 30 * 86_400_000;
@@ -193,6 +198,118 @@ export function reconcileWindowUsage(
     used,
     sampledAt: latest?.official_sampled_at_ms ?? 0,
   };
+}
+
+// Q52. A price estimate is a ceiling, not a debt against future pool drops.
+// Only new work can open a claim. A flat meter may leave it pending for any
+// length of time. Once matched, never re-weight it against the entire window.
+type WindowPosition = {
+  account: string;
+  cost: number;
+  estimate: number;
+  booked: number;
+  pending: number;
+  batch?: { sample: number; ceiling: number; weight: number; amount: number };
+};
+
+// Largest remainders keep the total exact, including after a meter rebound.
+// Otherwise a stray ppm of room can discharge a much larger delayed claim.
+function splitUsage(positions: WindowPosition[], field: "pending" | "booked", total: number, limit: number) {
+  const claims = positions.filter(p => p[field] > 0);
+  const amounts = new Map<string, number>();
+  let residual = limit;
+  for (const p of claims) {
+    const amount = Math.floor(p[field] * limit / total);
+    amounts.set(p.account, amount);
+    residual -= amount;
+  }
+  claims.sort((a, b) => (b[field] * limit % total) -
+    (a[field] * limit % total) || (a.account < b.account ? -1 : 1));
+  for (const p of claims.slice(0, residual)) amounts.set(p.account, amounts.get(p.account)! + 1);
+  return amounts;
+}
+
+export function settleWindowUsage(
+  rows: readonly LedgerUsage[],
+  baseline: number,
+  bucketId: string,
+  previous: readonly WindowPosition[] | null,
+  manualCalibration = false,
+  fullCost = defaultFullPoolMicroUsd(bucketId),
+) {
+  const meter = reconcileWindowUsage(rows, baseline, bucketId);
+  const prior = new Map(previous?.map(p => [p.account, p]));
+  const positions: WindowPosition[] = [];
+  for (const row of rows) {
+    if (!isSameQuotaWindow(row.window_reset_at_ms, meter.reset, bucketId)) continue;
+    const account = row.account_blind_id;
+    const cost = Math.max(0, row.used_cost_micro_usd ?? row.used_estimated_ppm);
+    const estimate = Math.max(0, row.used_estimated_ppm);
+    const last = prior.get(account);
+    if (!last) {
+      // Upgrade in place: take one snapshot of already visible shares. Never
+      // turn previously discounted historical costs into outstanding claims.
+      const booked = previous === null ? meter.used.get(account) ?? 0 : 0;
+      positions.push({ account, cost, estimate, booked,
+        pending: previous === null && meter.attributableOfficial > 0 ? 0 : estimate });
+      continue;
+    }
+    // Apply the current price to both endpoints. The total estimate can
+    // already be capped at 100%, even though only a fraction was booked.
+    const delta = row.used_cost_micro_usd === undefined
+      ? estimate - last.estimate
+      : Math.round(cost * 1_000_000 / fullCost) - Math.round(last.cost * 1_000_000 / fullCost);
+    const growth = Math.max(0, delta, manualCalibration ? estimate - last.estimate : 0);
+    // An amendment or erasure can reduce only its owner's position.
+    const booked = Math.min(estimate, last.booked);
+    const pending = Math.min(estimate - booked, last.pending + growth);
+    const batch = last.batch;
+    const sameBatch = batch && batch.sample === meter.sampledAt &&
+      batch.ceiling === meter.attributableOfficial && estimate >= last.estimate && cost >= last.cost;
+    positions.push({ account, cost, estimate, booked, pending, ...(sameBatch ? { batch } : {}) });
+  }
+  // Two devices can report the same reading in either order. Only reopen the
+  // portion booked against that exact sample, never a previous interval.
+  if (positions.some(p => p.pending > 0 && !p.batch)) {
+    for (const p of positions) {
+      if (!p.batch) continue;
+      p.booked -= p.batch.amount;
+      p.pending += p.batch.weight;
+      delete p.batch;
+    }
+  }
+  const bookedTotal = positions.reduce((n, p) => n + p.booked, 0);
+  const pendingTotal = positions.reduce((n, p) => n + p.pending, 0);
+  const room = Math.max(0, meter.attributableOfficial - bookedTotal);
+  const available = Math.min(room, pendingTotal);
+  // A rounding residue cannot settle a whole group for zero.
+  const canMatch = available > 0 && (room >= positions.length || room >= pendingTotal) && positions.every(p =>
+    !p.pending || Math.floor(available * p.pending / pendingTotal) > 0);
+  const amounts = canMatch ? splitUsage(positions, "pending", pendingTotal, available) : null;
+  const rebound = bookedTotal > meter.attributableOfficial
+    ? splitUsage(positions, "booked", bookedTotal, meter.attributableOfficial) : null;
+  const used = new Map<string, number>();
+  let reported = 0;
+  for (const p of positions) {
+    if (amounts && p.pending > 0) {
+      // Settle the outstanding batch once. An undersized drop is not an IOU
+      // that another member's later activity should pay off.
+      const amount = amounts.get(p.account)!;
+      p.batch = { sample: meter.sampledAt, ceiling: meter.attributableOfficial, weight: p.pending, amount };
+      p.booked += amount;
+      p.pending = 0;
+    }
+    // A temporary meter rebound can lower the display but must not erase
+    // settled work. Confirmed refills clear the whole position separately.
+    const value = rebound?.get(p.account) ?? p.booked;
+    if (value < p.booked && meter.remaining !== null && meter.remaining < 980_000) {
+      p.booked = value;
+      delete p.batch;
+    }
+    used.set(p.account, value);
+    reported += value;
+  }
+  return { ...meter, used, reported, positions };
 }
 
 // A cost-only pulse can update the display but must not create a new block
@@ -484,6 +601,11 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       `ALTER TABLE window_ledger_live ADD COLUMN official_device_id TEXT NOT NULL DEFAULT ''`,
     );
+    // One bounded snapshot per family bucket. The live event ledger remains
+    // the source of cost, deduplication and amendments across all devices.
+    sql.exec(`CREATE TABLE IF NOT EXISTS window_member_positions (
+      bucket_id TEXT PRIMARY KEY, window_reset_at_ms INTEGER NOT NULL, positions_json TEXT NOT NULL
+    )`);
 
     // One row per member and model, shared by every device in this family.
     sql.exec(`CREATE TABLE IF NOT EXISTS member_self_boost (
@@ -1668,6 +1790,30 @@ export class FamilyHubDO implements DurableObject {
     return { summaries, byBucket, unverifiedAccountsByBucket };
   }
 
+  private memberUsage(
+    rows: readonly LedgerUsage[], baseline: number, bucketId: string,
+    policy: CachedFamilyPolicySnapshot | null, write: "read" | "seed" | "settle" = "read",
+  ) {
+    const sql = this.ctx.storage.sql;
+    const reset = rows.reduce((r, row) => Math.max(r, normalizeWindowResetAtMs(row.window_reset_at_ms)), 0);
+    const saved = sql.exec<{ window_reset_at_ms: number; positions_json: string }>(
+      "SELECT window_reset_at_ms, positions_json FROM window_member_positions WHERE bucket_id=?", bucketId,
+    ).toArray()[0];
+    const same = saved && isSameQuotaWindow(saved.window_reset_at_ms, reset, bucketId);
+    const prior: WindowPosition[] | null = same ? JSON.parse(saved.positions_json) :
+      write === "settle" ? [] : null;
+    const result = settleWindowUsage(rows, baseline, bucketId, prior,
+      policy?.manualPoolCalibrations.has(bucketId), policy?.poolFullMicroUsd.get(bucketId));
+    if (reset > 0 && (write === "settle" || (write === "seed" && !same))) {
+      const encoded = JSON.stringify(result.positions);
+      if (!same || saved.positions_json !== encoded) {
+        sql.exec(`INSERT OR REPLACE INTO window_member_positions
+          (bucket_id,window_reset_at_ms,positions_json) VALUES (?,?,?)`, bucketId, reset, encoded);
+      }
+    }
+    return result;
+  }
+
   private getStoredUnattributedBaselinePpm(
     bucketId: string,
     windowResetAtMs: number,
@@ -2307,10 +2453,12 @@ export class FamilyHubDO implements DurableObject {
         }
       }
 
-      const { reported: reportedTotalPpm } = reconcileWindowUsage(
+      const { reported: reportedTotalPpm } = this.memberUsage(
         rows,
         unattributedPpm,
         bucketId,
+        policySnap,
+        updateGhostTracker || backfillOpts?.costOnlyBackfill ? "settle" : "read",
       );
       const rawGapPpm = Math.max(0, rawOfficialUsedPpm - reportedTotalPpm);
 
@@ -4131,7 +4279,7 @@ export class FamilyHubDO implements DurableObject {
       pulse.activeAccountBlindId,
       activeMember.accessPolicy,
       policySnap,
-      undefined, {nowMs, prevLockSinceByBucket},
+      undefined, {nowMs, prevLockSinceByBucket, seedPositions: true},
     );
     const prePulseLockedBuckets = computeMemberLockedBuckets(
       activeMember.accessPolicy,
@@ -4230,6 +4378,7 @@ export class FamilyHubDO implements DurableObject {
         for (const b of pulse.quotaSample.buckets) {
           if (b.bucketId.toLowerCase().includes("flow")) continue;
           const normResetMs = normalizeWindowResetAtMs(b.resetAtMs);
+          if (impossibleWeeklyReset(b.bucketId, normResetMs, Math.min(sampledAtMs, nowMs))) continue;
           if (b.bucketId.endsWith("-5h") && normResetMs > sampledAtMs + MAX_5H_SPAN_MS) continue;
           if (
             this.observePoolSample(
@@ -4541,7 +4690,8 @@ export class FamilyHubDO implements DurableObject {
         }
 
         const dayKey = utcDayKeyFromMs(ev.occurredMinuteMs);
-        const normEventResetMs = normalizeWindowResetAtMs(ev.windowResetAtMs);
+        const rawReset = normalizeWindowResetAtMs(ev.windowResetAtMs);
+        let normEventResetMs = rawReset;
         const newIsProv = ev.pricingStatus === "provisional_priced" ? 1 : 0;
 
         const existingIngested = sql
@@ -4565,6 +4715,25 @@ export class FamilyHubDO implements DurableObject {
           )
           .toArray()[0];
 
+        // Q51: normalize once, before the live, history and amendment paths fork.
+        // With no credible anchor keep the history but do not advance the week.
+        if (impossibleWeeklyReset(ev.bucketId, rawReset, Math.min(ev.occurredMinuteMs, nowMs))) {
+          const lower = ev.occurredMinuteMs;
+          const upper = Math.min(lower, nowMs) + WEEK_MS + quotaWindowHysteresisMs(ev.bucketId);
+          if (existingIngested && existingIngested.account_blind_id === ev.accountBlindId &&
+              existingIngested.bucket_id === ev.bucketId &&
+              existingIngested.window_reset_at_ms > lower && existingIngested.window_reset_at_ms <= upper) {
+            normEventResetMs = existingIngested.window_reset_at_ms;
+          } else {
+            normEventResetMs = sql.exec<{ window_reset_at_ms: number }>(
+              `SELECT window_reset_at_ms FROM window_ledger_live
+               WHERE bucket_id=? AND window_reset_at_ms>? AND window_reset_at_ms<=?
+                 AND official_rem_ppm IS NOT NULL AND official_sampled_at_ms>0
+               ORDER BY (account_blind_id=?) DESC, official_sampled_at_ms DESC LIMIT 1`,
+              ev.bucketId, lower, upper, ev.accountBlindId,
+            ).toArray()[0]?.window_reset_at_ms ?? rawReset;
+          }
+        }
         if (!existingIngested) {
           // Case 1: First arrival -> `inserted`
           sql.exec(
@@ -4915,8 +5084,8 @@ export class FamilyHubDO implements DurableObject {
               : 5 * 3_600_000;
             const newResetTolMs = quotaWindowHysteresisMs(ev.bucketId);
             const validTargetWindow =
-              normEventResetMs > ev.occurredMinuteMs &&
-              normEventResetMs <=
+              rawReset > ev.occurredMinuteMs &&
+              rawReset <=
                 ev.occurredMinuteMs + newHorizonMs + newResetTolMs;
             const isProvisionalBucketReclass =
               existingIngested.pricing_status === "provisional_priced" &&
@@ -6587,6 +6756,7 @@ export class FamilyHubDO implements DurableObject {
 
   private clearPoolObservations(bucket: string): void {
     const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM window_member_positions WHERE bucket_id=?", bucket);
     sql.exec("DELETE FROM pool_coverage_watermarks WHERE bucket_id=?", bucket);
     sql.exec("DELETE FROM pool_reconciliation_state WHERE bucket_id=?", bucket);
   }
@@ -6620,6 +6790,7 @@ export class FamilyHubDO implements DurableObject {
   ): void {
     const sql = this.ctx.storage.sql;
     const normResetMs = normalizeWindowResetAtMs(windowResetAtMs);
+    if (impossibleWeeklyReset(bucketId, normResetMs, Math.min(occurredMinuteMs, nowMs))) return;
     const exceeds5hSpan = bucketId.endsWith("-5h") && normResetMs > nowMs + MAX_5H_SPAN_MS;
     if (exceeds5hSpan && deltaCostMicroUsd > 0) return;
     if (occurredMinuteMs < this.refillCutoff(bucketId, normResetMs)) return;
@@ -6707,6 +6878,7 @@ export class FamilyHubDO implements DurableObject {
     policySnap: CachedFamilyPolicySnapshot,
     ledger?: Array<LedgerUsage & {bucket_id: string}>,
     pulse?: {
+      seedPositions?: boolean;
       nowMs: number;
       prevLockSinceByBucket: ReadonlyMap<string, number>;
       poolVerifByBucket?: ReadonlyMap<string, PoolVerificationSummary>;
@@ -6770,7 +6942,8 @@ export class FamilyHubDO implements DurableObject {
         remaining: poolOfficialRemainingPpm,
         used,
         sampledAt,
-      } = reconcileWindowUsage(bucketRows, unattributedBaselinePpm, bucketId);
+      } = this.memberUsage(bucketRows, unattributedBaselinePpm, bucketId, policySnap,
+        pulse?.seedPositions ? "seed" : "read");
       const myUsedPpm = used.get(accountBlindId) ?? 0;
       const pv = pulse?.poolVerifByBucket?.get(bucketId);
 
@@ -7120,6 +7293,12 @@ export class FamilyHubDO implements DurableObject {
         }
         for (const bucketId of touchedErasedBuckets) {
           sql.exec(`DELETE FROM pool_coverage_watermarks WHERE bucket_id = ?`, bucketId);
+          const rows = sql.exec<{ [K in keyof LedgerUsage]: LedgerUsage[K] } & { bucket_id: string }>(
+            `SELECT * FROM window_ledger_live WHERE bucket_id=?`, bucketId,
+          ).toArray().map(r => ({ ...r, used_estimated_ppm: this.resolveLiveRowEstimatedPpm(r, policySnap) }));
+          const reset = reconcileWindowUsage(rows, 0, bucketId).reset;
+          if (reset) this.memberUsage(rows, this.getStoredUnattributedBaselinePpm(bucketId, reset),
+            bucketId, policySnap, "settle");
         }
       }
 

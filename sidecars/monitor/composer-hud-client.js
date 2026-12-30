@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.9.1';
+  var HUD_VERSION = '0.9.2';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -88,6 +88,13 @@
     'button[aria-label*="Account" i]',
     'button[aria-label*="账户"]',
   ];
+  // Display anchors only. Never pass a text/role fallback to the native login action.
+  var SIDEBAR_REGION = 'aside,nav,[role="navigation"],[data-testid*="sidebar" i]';
+  var SIDEBAR_CONTROL = ':is(' + SIDEBAR_REGION + ') :is(button,[role="button"])';
+  var SIDEBAR_EXCLUDE = '[data-agy-ext-root],[data-agy-powertools-root],[data-agyfc-root],' +
+    '[role="dialog"],dialog,[role="menu"],[role="listbox"],[data-testid="settings-page"],' +
+    '.surface-composer-card,[data-testid="composer-card"],[data-testid="chat-composer"]';
+  var SIDEBAR_LABEL = /^(?:settings|account|设置|設定|账号|帐号|账户|帳戶)$/i;
 
   // Unified `@agy-family-control/core` 6-tier SSOT (`U14`) with WCAG AA theme-aware ink tokens
   var TIERS = [
@@ -265,7 +272,8 @@
       acctModeRestricted: '受限零配额',
       acctModeLocal: '本地离线',
       acctNeedsRelogin: '需重新登录',
-      acctPersonalZeroEgress: '非家庭号，切入后 0 上传',
+      acctPersonalZeroEgress: '当前为个人直通，不上报家庭用量',
+      acctCachedMode: '缓存',
       acctNoBuckets: '暂无缓存配额快照',
       acctEditAliasTip: '编辑本地别名',
       acctAliasPlaceholder: '例如：主号 / 副号 / 工作号',
@@ -279,12 +287,12 @@
       switchModalTitle: '确认切换账号',
       switchIsolationBadge: '换号实时隔离中',
       switchZeroCredNote: '凭据仅加密保存在系统凭据库（OS Keyring），个人号自动 0 字节物理直通，绝不外传任何令牌。',
-      switchTargetFamilyNote: '家庭共享号 · 切换后自动恢复端到端加密配额同步。',
-      switchTargetRestrictedNote: '无权限家庭号 · 未开放 Antigravity 权限，调用将触发提醒与拦截。',
+      switchCachedNote: '账号类型来自本机缓存。登录后会重新核对，若属于家庭将恢复配额同步。',
+      switchTargetRestrictedNote: '缓存显示该家庭账号受限。登录后会重新核对权限，受限时调用将被拦截。',
       switchTargetPersonalNote: '个人独享号 · 切换后自动物理断连家庭云（0 字节上传）。',
       switchConfirmBtn: '确认切换',
       switchSwitchingBtn: '正在切换…',
-      switchRestartHint: '确认后将自动安全重启 Antigravity 并切换系统凭据（当前会话记录完整保留）。',
+      switchRestartHint: '切换会重启 Antigravity。请先保存工作，等正在运行的任务结束。',
       switchRunningWarn: '当前窗口仍有生成中的对话，切换账号会中断本轮生成，请确认后继续。',
       switchReloginHint: '该账号尚未保存有效系统凭据或需更新登录，点击下方按钮登录一次即可一键切换。',
       switchReloginBtn: '立即重新登录',
@@ -499,7 +507,8 @@
       acctModeRestricted: 'Restricted',
       acctModeLocal: 'Local Offline',
       acctNeedsRelogin: 'Re-login',
-      acctPersonalZeroEgress: 'Personal account · 0 egress',
+      acctPersonalZeroEgress: 'Personal mode is active. No usage is sent to the Family Hub.',
+      acctCachedMode: 'Cached',
       acctNoBuckets: 'No cached quota snapshot yet',
       acctEditAliasTip: 'Edit local alias',
       acctAliasPlaceholder: 'e.g. Primary / Backup / Work',
@@ -513,12 +522,12 @@
       switchModalTitle: 'Confirm Account Switch',
       switchIsolationBadge: 'Live Switch Isolation',
       switchZeroCredNote: 'Credentials stay strictly inside your local OS Keyring; personal accounts remain 0-byte air-gapped.',
-      switchTargetFamilyNote: 'Family shared seat · E2EE quota sync resumes automatically.',
-      switchTargetRestrictedNote: 'Restricted family seat · No Antigravity permission; usage triggers alerts.',
+      switchCachedNote: 'Account type is cached. Membership is checked after sign-in. Family accounts resume quota sync.',
+      switchTargetRestrictedNote: 'The cached family seat is restricted. Access is checked again after sign-in. Restrictions may block requests.',
       switchTargetPersonalNote: 'Personal solo account · Physically disconnected from Family Hub (0 bytes uploaded).',
       switchConfirmBtn: 'Switch Now',
       switchSwitchingBtn: 'Switching…',
-      switchRestartHint: 'Antigravity will safely restart and swap OS keyring credentials (open conversations stay preserved).',
+      switchRestartHint: 'Switching restarts Antigravity. Save your work and let running tasks finish first.',
       switchRunningWarn: 'A turn is currently running in this window; switching now will interrupt it.',
       switchReloginHint: 'This account needs a fresh Google sign-in once to enable one-click OS-keyring switching.',
       switchReloginBtn: 'Sign In Now',
@@ -625,6 +634,7 @@
   var recoveredAtByKey = Object.create(null);
   var hostTheme = 'dark';
   var observer = null;
+  var sidebarWrap = null;
   var syncTimer = null;
   var syncDue = 0;
   var resizeObserver = null;
@@ -1581,6 +1591,41 @@
       }
     }
     return null;
+  }
+
+  function findSidebarAnchor() {
+    var hits = [];
+    collectBySelector(document, SETTINGS_BUTTON_CANDIDATES.concat(SIDEBAR_CONTROL).join(','), hits, 0);
+    var best = null;
+    var bestScore = 0;
+    for (var i = 0; i < hits.length; i++) {
+      var hit = hits[i];
+      if (!hit.parentElement || hit.closest(SIDEBAR_EXCLUDE)) continue;
+      var inSidebar = hit.matches(SIDEBAR_CONTROL);
+      var id = hit.getAttribute('data-testid') || '';
+      var exact = id === 'settings-button' || id === 'sidebar-settings-button';
+      if (!exact && id !== 'account-button' &&
+          !SIDEBAR_LABEL.test((hit.getAttribute('aria-label') || '').trim()) &&
+          !(inSidebar && (SIDEBAR_LABEL.test((hit.getAttribute('title') || '').trim()) ||
+            SIDEBAR_LABEL.test((hit.textContent || '').trim())))) continue;
+      if (!trackAnchor(hit) || hit.closest('[aria-hidden="true"],[hidden]')) continue;
+      // A disabled settings button is still a safe *position* for our own button.
+      var score = (inSidebar ? 4 : 0) + (exact ? 3 : id === 'account-button' ? 2 : 1);
+      if (score > bestScore) {
+        best = hit;
+        bestScore = score;
+      }
+    }
+    if (!best) return null;
+    var row = best.parentElement;
+    if (!row.parentElement || row.matches(SIDEBAR_REGION)) return best;
+    // Host class names change. Keep the entire trigger above a horizontal footer.
+    var style = window.getComputedStyle(row);
+    if (/^(inline-)?flex$/.test(style.display) && /^row/.test(style.flexDirection)) {
+      var container = window.getComputedStyle(row.parentElement);
+      if (container.flexDirection === 'column' || row.parentElement.matches(SIDEBAR_REGION)) return row;
+    }
+    return best;
   }
 
   function removeBySelectorEverywhere(selector) {
@@ -3536,8 +3581,9 @@
         nameRow.appendChild(el('span', 'agyfc-acct-name', shownName));
         if (planLabel) nameRow.appendChild(el('span', 'agyfc-tag-sm', planLabel));
         if (profile.alias) nameRow.appendChild(el('span', 'agyfc-tag-sm', profile.alias));
-        var modeTagEl = el('span', modeBadge.cls, modeBadge.text);
-        if (modeBadge.kind === 'personal') modeTagEl.title = t.acctPersonalZeroEgress;
+        var modeTagEl = el('span', modeBadge.cls, profile.isActive ? modeBadge.text : t.acctCachedMode + ' · ' + modeBadge.text);
+        if (!profile.isActive) modeTagEl.title = t.switchCachedNote;
+        else if (modeBadge.kind === 'personal') modeTagEl.title = t.acctPersonalZeroEgress;
         nameRow.appendChild(modeTagEl);
         meta.appendChild(nameRow);
 
@@ -4155,7 +4201,7 @@
       if (pLbl) nRow.appendChild(el('span', 'agyfc-tag-sm', pLbl));
       if (profile.alias) nRow.appendChild(el('span', 'agyfc-tag-sm', profile.alias));
       var mb = modeBadgeInfo(profile);
-      nRow.appendChild(el('span', mb.cls, mb.text));
+      nRow.appendChild(el('span', mb.cls, t.acctCachedMode + ' · ' + mb.text));
       nRow.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-green', t.switchIsolationBadge));
       mCol.appendChild(nRow);
       if (profile.email) {
@@ -4171,7 +4217,7 @@
         el(
           'div',
           isRestricted ? 'agyfc-info-note is-warn' : isFamily ? 'agyfc-info-note is-teal' : 'agyfc-info-note',
-          isRestricted ? t.switchTargetRestrictedNote : isFamily ? t.switchTargetFamilyNote : t.switchTargetPersonalNote
+          isRestricted ? t.switchTargetRestrictedNote : t.switchCachedNote
         )
       );
     }
@@ -4201,7 +4247,7 @@
       confirmSwitchBtn.type = 'button';
       confirmSwitchBtn.disabled = isSwitching;
       confirmSwitchBtn.addEventListener('click', function () {
-        if (!profile || !profile.profileKey || isSwitching) return;
+        if (!profile || !profile.profileKey || acctSwitchingKey || !confirmSwitchBtn.isConnected) return;
         acctSwitchingKey = profile.profileKey;
         renderActionModal();
         sendToHost({ action: 'switch_account', profileKey: profile.profileKey });
@@ -4402,6 +4448,24 @@
     if (existing && (activeModal.kind === 'add-guide' || activeModal.kind === 'add-account') && isEditingInside(existing)) {
       return;
     }
+    if (activeModal.kind === 'switch') {
+      // Unrelated quota/telemetry pushes must not destroy a focused or pressed
+      // confirm button. Re-resolve the target in case its eligibility changed.
+      var key = activeModal.profile.profileKey;
+      var current = resolveAccountProfilesList().find(function (p) { return p.profileKey === key; });
+      if (!current || current.isActive) {
+        closeModal();
+        return;
+      }
+      var switchView = [state.locale, hostTheme, acctPrivacyMode, runningTurns.size > 0, acctSwitchingKey,
+        current.displayName, current.email, current.alias, current.planTier, current.avatarDataUrl,
+        current.hasCredential, current.needsRelogin, current.isFamilyAccount, current.mode];
+      var lastView = activeModal.renderedView;
+      if (existing && existing === activeModal.backdrop && lastView &&
+          switchView.every(function (value, i) { return value === lastView[i]; })) return;
+      activeModal.profile = current;
+      activeModal.renderedView = switchView;
+    }
     var backdrop = existing;
     var modal = null;
     var isNew = false;
@@ -4425,7 +4489,10 @@
       modal.replaceChildren();
     }
     applyThemeAttr(backdrop);
-    if (activeModal.kind === 'switch') renderQuickSwitchModal(modal, activeModal.profile);
+    if (activeModal.kind === 'switch') {
+      activeModal.backdrop = backdrop;
+      renderQuickSwitchModal(modal, activeModal.profile);
+    }
     else if (activeModal.kind === 'add-account') renderAddAccountModal(modal, activeModal.alias || '');
     else if (activeModal.kind === 'add-guide') renderAddGuideModal(modal);
 
@@ -4873,13 +4940,14 @@
   function syncSidebarAccountSwitcher() {
     if (state.settings.sidebarAccountSwitcherEnabled === false) {
       if (activePopover === 'account') closePopover();
+      sidebarWrap = null;
       removeBySelectorEverywhere('[data-agyfc-root="acct-trigger-wrap"]');
       return;
     }
 
     var ptTrigger = findFirstBySelector(document, '[data-testid="agy-account-switcher-trigger"]', 0);
-    var settingsBtn = findSettingsButton();
-    var isCompact = Boolean(ptTrigger && ptTrigger.parentElement && trackAnchor(ptTrigger));
+    var isCompact = Boolean(ptTrigger && ptTrigger.parentElement && trackAnchor(ptTrigger) &&
+      !ptTrigger.closest('[aria-hidden="true"],[hidden],[role="dialog"],dialog'));
     var refNode = null;
 
     if (isCompact) {
@@ -4891,14 +4959,13 @@
       ) {
         refNode = refNode.parentElement;
       }
-    } else if (settingsBtn && settingsBtn.parentElement) {
-      // The 2.41 button shares a horizontal row with other actions. Insert above it.
-      var row = settingsBtn.parentElement;
-      refNode = row.matches('.flex.items-center') && row.parentElement &&
-        row.parentElement.matches('.flex.flex-col') ? row : settingsBtn;
+    } else {
+      refNode = findSidebarAnchor();
     }
 
     if (!refNode || !refNode.parentElement) {
+      sidebarWrap = null;
+      if (activePopover === 'account') closePopover();
       removeBySelectorEverywhere('[data-agyfc-root="acct-trigger-wrap"]');
       return;
     }
@@ -4945,8 +5012,9 @@
     if (parent.getRootNode) ensureStyle(parent.getRootNode());
     var prev = refNode.previousElementSibling;
     if (
-      prev &&
+      prev && prev === sidebarWrap &&
       prev.getAttribute(ROOT_ATTR) === 'acct-trigger-wrap' &&
+      prev.querySelector('[data-testid="agyfc-account-switcher-trigger"]') &&
       prev.getAttribute('data-agyfc-sig') === sig
     ) {
       var allExisting = [];
@@ -5018,6 +5086,8 @@
 
     wrap.appendChild(btn);
     parent.insertBefore(wrap, refNode);
+    // cloneNode(true) copies our signature but drops the click listener.
+    sidebarWrap = wrap;
   }
 
   var mountedOnce = false;
@@ -5045,9 +5115,9 @@
     hostTheme = detectHostTheme();
     ensureStyle();
     renderVoteModalIfNeeded();
-    if (activeModal) renderActionModal();
-    syncComposerHudBars();
     syncSidebarAccountSwitcher();
+    syncComposerHudBars();
+    if (activeModal) renderActionModal();
 
     // `U06`: Diff popover signature & preserve `scrollTop` — NEVER swallow clicks on unchanged data!
     if (activePopover) {
@@ -5136,7 +5206,7 @@
   document.addEventListener('keydown', handleKeyDown, true);
   window.addEventListener('resize', handleResize);
 
-  var mountSelector = MODEL_SELECTOR_CANDIDATES.concat(SETTINGS_BUTTON_CANDIDATES,
+  var mountSelector = MODEL_SELECTOR_CANDIDATES.concat(SETTINGS_BUTTON_CANDIDATES, SIDEBAR_CONTROL,
     [stopSelector, '[role="dialog"]', '[data-testid="agy-account-switcher-trigger"]', '[data-agyfc-root="hud-bar"]', '[data-agyfc-root="acct-trigger-wrap"]']).join(',');
   function touchesMount(nodes) {
     for (var i = 0; i < nodes.length; i++) {
@@ -5176,15 +5246,26 @@
   }
 
   // Ignore streaming text and style/class churn. Hosts may reuse the composer across turns.
-  if (typeof MutationObserver === 'function' && document.body) {
+  if (typeof MutationObserver === 'function' && document.documentElement) {
     observer = new MutationObserver(function (mutations) {
       for (var i = 0; i < mutations.length; i++) {
         var rawTarget = mutations[i].target;
         var target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
-        if (target && target.closest && target.closest('[data-agyfc-root]')) continue;
+        if (target && target.closest && target.closest('[data-agyfc-root]')) {
+          if (target === sidebarWrap && !sidebarWrap.firstElementChild) scheduleSync();
+          continue;
+        }
         if (document.hidden) continue;
         if (mutations[i].type === 'attributes') {
+          if (/^(aria-label|title)$/.test(mutations[i].attributeName)) {
+            if (anchorVisibility.has(target) || target.matches(SIDEBAR_CONTROL)) scheduleSync();
+            continue;
+          }
           if (anchorVisibility.has(target) || touchesMount([target])) scheduleSync();
+          continue;
+        }
+        if (target && target.closest && target.closest(SIDEBAR_CONTROL)) {
+          scheduleSync();
           continue;
         }
         if (!touchesMount(mutations[i].addedNodes) && !touchesMount(mutations[i].removedNodes)) continue;
@@ -5193,7 +5274,7 @@
       }
     });
     observer.observe(document.documentElement, {childList: true, subtree: true, attributes: true,
-      attributeFilter: CONV_ATTRS.concat(['hidden', 'inert', 'data-testid'])});
+      attributeFilter: CONV_ATTRS.concat(['hidden', 'inert', 'data-testid', 'aria-hidden', 'aria-label', 'title', 'role'])});
   }
 
   // Each attached window receives a lease. A dead bridge cannot leave stale controls behind.
@@ -5368,6 +5449,7 @@
       if (viewport) viewport.removeEventListener('resize', handleResize);
       clearTimeout(syncTimer);
       if (resizeObserver) resizeObserver.disconnect();
+      sidebarWrap = null;
       anchorVisibility.clear();
       clearRefreshFallbackTimers();
       if (toastTimer) {

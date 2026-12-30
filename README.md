@@ -22,13 +22,23 @@
     <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
     <a href="#4-user-guide-step-by-step">User Guide</a> ·
     <a href="#5-faq--troubleshooting">FAQ</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.1</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.2</a>
   </p>
 </div>
 
 ---
 
-### What's New in [v0.9.1](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.1)
+### What's New in [v0.9.2](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.2)
+
+- **Personal usage estimates ([Q52](./docs/07-问题记录与排查.md#q52-同窗重算与个人限额)).** The Hub starts from the personal usage already shown for each pool and window. New work adds only to that member’s pending estimate. When a delayed official reading arrives, the Hub allocates the newly attributable usage among pending estimates. Another member’s activity no longer redistributes settled usage across the entire window. If the pool briefly appears nearly full, the Hub preserves settled usage while it checks for a refill.
+- **Weekly resets ([Q51](./docs/07-问题记录与排查.md#q51-周用量异常回落)).** An implausibly distant reset time on a usage event can no longer start a new week early and displace the current weekly total.
+- **Account switching ([A06](./docs/07-问题记录与排查.md#a06-头像行和切号)).** The avatar row returns when the sidebar is rebuilt. Background refreshes preserve the confirmation button and focus. Windows launches the switch worker in the background. Save your work first because switching restarts Antigravity.
+
+Upgrade the **Hub** for quota accounting and the **plugin** for account switching. The official meter reports a shared balance. Individual usage remains an estimate.
+
+---
+
+### Previous Highlights ([v0.9.1](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.1))
 
 - **Single-Hub Multi-Family Hosting (`0010_multi_family.sql`)**: Host **one or multiple isolated families** on a single domain, single container, and single SQLite/D1 database (each family keeps its own E2EE keys and dedicated `FamilyHubDO` actor database). Replaces the unconditional singleton index with a partial bootstrap guard (`WHERE singleton_key = 1`) and adds `family_v2_keys` auth-hash indexes while keeping unauthenticated `/family-info` zero-enumeration.
 - **Self-Contained Single-String Keys & Smart Auto-Detect Login**: Newly generated keys (`agy-fam-v2-<uuidB64>.<entropy>` and `agy-own-v3-<uuidB64>.<entropy>`) embed the family ID locally — users simply paste **one key string** on the unified site and the browser automatically detects the family and Member vs. Owner role with zero extra fields (and 100% compatibility with existing `v0.9.0` plugins). Existing legacy keys can also be exported as rotation-free single-string keys (`agy-fam-s1-…` / `agy-own-s1-…`) right from the Keyring.
@@ -118,7 +128,7 @@ Google One AI Pro / Ultra family groups share **one 5-hour rolling pool + one 7-
   1. **Guaranteed Base Share** (default **`25%`**) — floor share enforced whenever the shared pool runs tight (`Elastic Frozen`).
   2. **Normal Elastic Ceiling** (default **`35%`**) — unlocks automatically when official pool remaining is **`>= 60%`**.
   3. **Tail-Window Release** (default **`40%`**) — unlocks during the pre-reset tail (`<= 45m` left in `5h`, or `<= 24h` left in `weekly`) when pool remaining is **`> 50%`** to avoid wasting unused quota.
-- **Smart `Ultra 20x` Calibration & Unattributed Gap Isolation**: Auto-calibration supports up to **`$5,000`** full-pool capacity (`$800` weekly / `$200` 5h initial baselines), protects against concurrent multi-device under-calibration (`Q37`), supports full-family `full_coverage_verified` learning and manual Admin USD baseline pinning/reset. Drops from unmonitored or offline seats stay isolated in **Unattributed Gap** — never charged onto reporting plugin users and never jittered by 7-day rolling rebounds.
+- **Smart `Ultra 20x` Calibration & Unattributed Gap Isolation**: Auto-calibration supports up to **`$5,000`** full-pool capacity (`$800` weekly / `$200` 5h initial baselines), protects against concurrent multi-device under-calibration (`Q37`), supports full-family `full_coverage_verified` learning and manual Admin USD baseline pinning/reset. The **Unattributed Gap** tracks official usage that the Hub cannot match to member estimates.
 - **Paid AI Credits Guard**: Tracks Paid Prompt Credits separately and activates a hard-lock when free pools hit `<= 1%` or credits drop unexpectedly.
 
 ![Model Quotas, Paid Credit Guard and Usage Reconciliation v0.8.4](./assets/preview-en-web-reconciliation.png)
@@ -352,7 +362,7 @@ Personal share notifications trigger monotonically once per window at **80%, 95%
 
 - **Weekly Boost Votes**: Open **Votes** (or receive instant Telegram/Discord/Feishu/DingTalk/WeCom alerts) to review requester usage and click **Approve** / **Reject** (or **Owner Approve** for urgent deadlines).
 - **Usage Reconciliation & Full-Pool Calibration**: Open **Overview → Usage Reconciliation**:
-  - If an authorized seat has not installed the plugin, their consumption appears isolated in **Unattributed Gap** — gently remind them to install so everyone's metrics stay calibrated.
+  - For a persistent **Unattributed Gap**, check whether all authorized devices have installed the plugin and synced recently.
   - On high-tier plans (e.g. `Google AI Ultra 20x`), auto-calibration converges automatically after `>= 4` clean solo or `full_coverage_verified` samples (up to `$5,000`), or click **Calibrate Pool ($)** to manually pin/reset a full-pool USD reference baseline anytime.
 - **Device Lifecycle & Remote Refresh**: Expand any member row under **Seats** to check each device's version (`Verified · v0.8.4`) and last sync time. Use **Refresh** to trigger a remote quota update (works via WebSocket on Cloudflare **and** via durable 5-state `device_refresh_jobs` on Node/Docker) or **Retire** long-offline devices without losing historical ledger data.
 - **Notifications, Ledger & Security**:
@@ -514,7 +524,7 @@ When a new release arrives (the plugin checks GitHub Releases every 6 hours and 
 - **Q: Why does a window say `Unused (Full)` instead of showing a countdown?**
   - Before any member uses a model pool in a new cycle, Antigravity reports `100%` remaining with no active reset timestamp yet (`window_reset_at_ms = 0`). `v0.8.4` displays **`Unused (Full)`** so you know the full pool is ready rather than mistaking a blank `—` for missing data.
 - **Q: What is `Unattributed Gap`, and do I get penalized if another member doesn't install the plugin?**
-  - **No — you are protected.** When an authorized family seat has not installed the plugin (or is offline) and the official shared pool drops faster than reported plugin usage, the difference is isolated in **`Unattributed Gap`**. Reconciliation never inflates your personal usage above your own estimate and never dumps someone else's gap onto you.
+  - The Hub caps your usage at your own estimate. Any excess official consumption stays in the **Unattributed Gap**. Delayed readings can still settle earlier work, and the shared balance limits everyone.
 - **Q: Why did a pool show `Sync pending, est.` (`provisional`)?**
   - When another active device in the same pool hasn't finished syncing recent steps yet, `v0.8.2+` temporarily defers provisional personal locks to prevent false lockouts (while keeping confirmed exhaustion, restricted-seat locks, whole-pool zero locks, and Paid Credits protection active). Once devices sync (fixed permanently in `v0.8.4` `Q41`), status returns to `Verified`.
 - **Q: How does full-pool USD calibration work on `Google AI Ultra 20x`?**
@@ -550,6 +560,12 @@ When a new release arrives (the plugin checks GitHub Releases every 6 hours and 
 </details>
 
 > **Quota Refill & Calibration Behavior (`v0.8.7`):** The hub isolates usage after a confirmed same-reset refill (`Q43`), recovers misaligned five-hour windows (`Q44`), tolerates `±60m` weekly cross-device reset drift (`Q45`), and defers automatic downward pool recalibrations until the next window (`Q37`). See the [v0.8.7 verification notes](./docs/07-问题记录与排查.md#v087-同窗回满隔离远期重置恢复与校准防漂移加固).
+>
+> Missing the avatar row? Expand the sidebar and check the account switcher setting. Switching restarts Antigravity, so save work first. Inactive account details can change after sign-in. See [A06, sidebar and switching](./docs/07-问题记录与排查.md#a06-头像行和切号).
+>
+> The personal mode badge describes access. Check the meter for the actual quota. Your pending family usage may settle after you stop working if an official reading arrives late. See [Q52, changing shares](./docs/07-问题记录与排查.md#q52-同窗重算与个人限额).
+>
+> If weekly usage drops after repricing while the official pool has not reset, compare the device clock and the event’s weekly reset time. See [Q51, unexpected weekly usage drops](./docs/07-问题记录与排查.md#q51-周用量异常回落).
 >
 > Need deeper diagnostics? See the full **[Troubleshooting & Incident History](./docs/07-问题记录与排查.md)**, **[Operations Manual](./docs/04-操作手册-功能介绍与已知限制.md)**, and **[Illustrated Member Guide PDF](./docs/guides/member-en.pdf)**.
 

@@ -413,6 +413,8 @@ async function quotaFixture(cfg?: { members?: number; extraDeviceForFirst?: bool
     cost = 0,
     opt: {
       event?: number;
+      hash?: number;
+      pricingStatus?: "priced" | "provisional_priced";
       at?: number;
       sample?: number;
       heavy?: string;
@@ -454,15 +456,16 @@ async function quotaFixture(cfg?: { members?: number; extraDeviceForFirst?: bool
           accountBlindId: target.account, bucketId,
           occurredMinuteMs: opt.at ?? now,
           windowResetAtMs: opt.eventReset ?? reset ?? now + 5 * 3_600_000,
-          costMicroUsd: cost, totalTokens: opt.tokens ?? 1000, pricingStatus: "priced",
-          eventId: (opt.event ?? n).toString(16).padStart(64,"0"), payloadHash: n.toString(16).padStart(64,"0"),
+          costMicroUsd: cost, totalTokens: opt.tokens ?? 1000, pricingStatus: opt.pricingStatus ?? "priced",
+          eventId: (opt.event ?? n).toString(16).padStart(64,"0"), payloadHash: (opt.hash ?? n).toString(16).padStart(64,"0"),
         }] : [],
       },
     });
     assert.equal(res.status, 200);
     return await res.json() as {
       ack: { inserted: number; updated: number; unchanged: number };
-      myBucketBudgets: Array<{ bucketId: string; myUsedPpm: number; poolOfficialRemainingPpm: number | null; windowResetAtMs: number; limitStatus?: string }>;
+      lockedBuckets?: string[];
+      myBucketBudgets: Array<{ bucketId: string; myUsedPpm: number; poolOfficialRemainingPpm: number | null; windowResetAtMs: number; limitStatus?: string; effectiveCeilingPpm: number; hardBlockEnabled: boolean }>;
     };
   };
   const pulse = async (
@@ -481,6 +484,245 @@ async function quotaFixture(cfg?: { members?: number; extraDeviceForFirst?: bool
 
 describe("Quota accounting across refills, stale resets and calibration", () => {
   const week = "gemini-weekly", short = "gemini-5h";
+
+  it("Q51 keeps a far-future weekly event and its repricing on the verified reset", async () => {
+    const { h, db, pulse, pulseFull } = await quotaFixture({ members: 1 });
+    const end = h.getNowMs() + 5 * 86_400_000;
+    await pulse(0, week, end, 900_000, 1_000_000);
+    h.advanceMs(60_000);
+    const at = h.getNowMs();
+    const invalid = at + 7 * 86_400_000 + 3 * 3_600_000;
+    const provisional = () => pulseFull(0, week, invalid, 650_000, 500_000, {
+      at, event: 5101, hash: 5101, pricingStatus: "provisional_priced",
+    });
+    const corrected = () => pulseFull(0, week, null, null, 400_000, {
+      at, event: 5101, hash: 5102, eventReset: invalid,
+    });
+    const checkWindow = (cost: number) => {
+      const row = db().prepare(
+        "SELECT window_reset_at_ms, used_cost_micro_usd, official_rem_ppm FROM window_ledger_live WHERE bucket_id=?",
+      ).get(week);
+      assert.equal(row?.window_reset_at_ms, end);
+      assert.equal(row?.used_cost_micro_usd, cost);
+      assert.equal(row?.official_rem_ppm, 900_000);
+      const history = db().prepare(
+        "SELECT COUNT(*) n, SUM(cost_micro_usd) cost FROM ingested_events WHERE bucket_id=? AND window_reset_at_ms=?",
+      ).get(week, end);
+      assert.equal(history?.n, 2);
+      assert.equal(history?.cost, cost);
+    };
+    assert.equal((await provisional()).ack.inserted, 1);
+    checkWindow(1_500_000);
+    h.advanceMs(60_000);
+    assert.equal((await corrected()).ack.updated, 1);
+    checkWindow(1_400_000);
+    assert.equal((await corrected()).ack.unchanged, 1);
+    assert.equal((await provisional()).ack.unchanged, 1);
+    checkWindow(1_400_000);
+  });
+
+  it("Q51 keeps unanchored costs in history and attaches a later revision to a valid peer sample only once", async () => {
+    const { h, db, pulse, pulseFull, accounts } = await quotaFixture();
+    const at = h.getNowMs();
+    const invalid = at + 7 * 86_400_000 + 3 * 3_600_000;
+    const end = at + 5 * 86_400_000;
+    const provisional = () => pulseFull(1, week, invalid, 600_000, 500_000, {
+      at, event: 5111, hash: 5111, pricingStatus: "provisional_priced",
+    });
+    assert.equal((await provisional()).ack.inserted, 1);
+    assert.equal((await provisional()).ack.unchanged, 1);
+    assert.equal(db().prepare("SELECT COUNT(*) n FROM window_ledger_live WHERE bucket_id=?").get(week)?.n, 0);
+    assert.equal(db().prepare("SELECT SUM(cost_micro_usd) cost FROM ingested_events WHERE bucket_id=?").get(week)?.cost, 500_000);
+    h.advanceMs(60_000);
+    await pulse(0, week, end, 900_000);
+    const corrected = () => pulseFull(1, week, null, null, 400_000, {
+      at, event: 5111, hash: 5112, eventReset: invalid,
+    });
+    assert.equal((await corrected()).ack.updated, 1);
+    assert.equal((await corrected()).ack.unchanged, 1);
+    const live = db().prepare(
+      "SELECT window_reset_at_ms, used_cost_micro_usd FROM window_ledger_live WHERE bucket_id=? AND account_blind_id=?",
+    ).get(week, accounts[1]);
+    assert.equal(live?.window_reset_at_ms, end);
+    assert.equal(live?.used_cost_micro_usd, 400_000);
+    const history = db().prepare("SELECT window_reset_at_ms, cost_micro_usd FROM ingested_events WHERE bucket_id=?").all(week);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].window_reset_at_ms, end);
+    assert.equal(history[0].cost_micro_usd, 400_000);
+  });
+
+  it("Q52 attributes new work after the cumulative raw estimate reaches one full pool", async () => {
+    const { h, db, pulse } = await quotaFixture({ members: 1 });
+    const end = h.getNowMs() + 4 * 3_600_000;
+    await pulse(0, short, end, 1_000_000);
+    h.advanceMs(60_000);
+    const before = await pulse(0, short, end, 850_000, 200_000_000);
+    assert.equal(before, 150_000);
+    assert.equal(db().prepare("SELECT used_estimated_ppm ppm FROM window_ledger_live WHERE bucket_id=?").get(short)?.ppm, 1_000_000);
+    h.advanceMs(60_000);
+    const after = await pulse(0, short, end, 800_000, 10_000_000);
+    assert.equal(after, 200_000);
+    assert.equal(await pulse(0, short, end, 800_000), after);
+  });
+
+  it("Q52 counts a second device's new work immediately after erasing the first device for the same member", async () => {
+    const { h, db, familyId, pulse } = await quotaFixture({ members: 1, extraDeviceForFirst: true });
+    const end = h.getNowMs() + 4 * 3_600_000;
+    await pulse(0, short, end, 1_000_000);
+    await pulse(1, short, end, 1_000_000);
+    h.advanceMs(60_000);
+    assert.equal(await pulse(0, short, end, 980_000, 80_000_000), 20_000);
+    const stub = h.env.FAMILY_HUB.get(h.env.FAMILY_HUB.idFromName(familyId));
+    const erase = await stub.fetch("https://do.internal/internal/erase-device", {
+      method: "POST",
+      body: JSON.stringify({ familyId, deviceId: "11111111-1111-4111-8111-000000008610" }),
+    });
+    assert.equal(erase.status, 200);
+    assert.equal(db().prepare("SELECT COUNT(*) n FROM ingested_events").get()?.n, 0);
+    h.advanceMs(60_000);
+    // No intervening heartbeat to repair the old device's cost or position.
+    assert.equal(await pulse(1, short, end, 930_000, 10_000_000), 50_000);
+    assert.equal(await pulse(1, short, end, 930_000), 50_000);
+    assert.equal(db().prepare("SELECT used_cost_micro_usd cost FROM window_ledger_live WHERE bucket_id=?").get(short)?.cost, 10_000_000);
+  });
+
+  async function fixedPair() {
+    const fixture = await quotaFixture({ members: 2 });
+    const { h, accounts, db } = fixture;
+    const response = await h.dashFetch("POST", "/api/v1/dashboard/policies", {
+      headers: h.adminHdr,
+      body: {
+        effectiveMode: "immediate",
+        policies: accounts.map((accountBlindId, i) => ({
+          accountBlindId, bucketId: short, allocationMode: "fixed",
+          allocatedPpm: i ? 200_000 : 800_000, burstMaxPpm: i ? 200_000 : 800_000,
+          hardBlockEnabled: true,
+        })),
+      },
+    });
+    assert.equal(response.status, 200);
+    const hasLockB = () => Boolean(db().prepare(
+      "SELECT 1 FROM member_locked_buckets WHERE account_blind_id=? AND bucket_id=?",
+    ).get(accounts[1]!, short));
+    return { ...fixture, hasLockB };
+  }
+
+  it("Q52 converges to the same personal shares when the same meter sample arrives in reverse order", async () => {
+    const settle = async (order: number[]) => {
+      const { h, pulse, pulseFull, hasLockB } = await fixedPair();
+      const end = h.getNowMs() + 4 * 3_600_000;
+      await pulse(0, short, end, 1_000_000);
+      await pulse(1, short, end, 1_000_000);
+      h.advanceMs(60_000);
+      for (const i of order) await pulse(i, short, end, 710_000, i ? 80_000_000 : 42_000_000);
+      const a = await pulse(0, short, end, 710_000);
+      const b = await pulseFull(1, short, end, 710_000);
+      const usedB = b.myBucketBudgets.find(row => row.bucketId === short)!.myUsedPpm;
+      assert.ok(a && a > 0 && usedB > 0 && usedB < 200_000);
+      assert.ok(!b.lockedBuckets?.includes(short));
+      assert.equal(hasLockB(), false);
+      return [a, usedB];
+    };
+    assert.deepEqual(await settle([0, 1]), await settle([1, 0]));
+  });
+
+  for (const timing of ["immediate", "delayed", "flat"] as const) {
+    it(`Q52 keeps B's settled share unchanged when only A spends (official meter: ${timing})`, async () => {
+      const { h, db, accounts, pulseFull, hasLockB } = await fixedPair();
+      const end = h.getNowMs() + 4 * 3_600_000;
+      const minute = () => Math.floor(h.getNowMs() / 60_000) * 60_000;
+      const sample = (i: number, rem: number, cost = 0, event?: number) =>
+        pulseFull(i, short, end, rem, cost, { sample: minute(), at: minute(), event, hash: event });
+      const readPair = async (rem: number) => {
+        const a = (await sample(0, rem)).myBucketBudgets.find(b => b.bucketId === short)!;
+        const response = await sample(1, rem);
+        const b = response.myBucketBudgets.find(b => b.bucketId === short)!;
+        assert.equal(b.poolOfficialRemainingPpm, rem);
+        assert.equal(b.effectiveCeilingPpm, 200_000);
+        assert.ok(b.hardBlockEnabled);
+        assert.ok(b.myUsedPpm > 0 && b.myUsedPpm < b.effectiveCeilingPpm);
+        assert.ok(!response.lockedBuckets?.includes(short));
+        assert.equal(hasLockB(), false);
+        assert.ok(a.myUsedPpm + b.myUsedPpm <= 1_000_000 - rem);
+        return { a: a.myUsedPpm, b: b.myUsedPpm };
+      };
+      await sample(0, 1_000_000);
+      await sample(1, 1_000_000);
+      h.advanceMs(60_000);
+      await sample(0, 710_000, 42_000_000);
+      await sample(1, 710_000, 80_000_000);
+      const before = await readPair(710_000);
+      assert.ok(before.a > 0);
+
+      h.advanceMs(60_000);
+      const first = timing === "immediate" ? 670_000 : 710_000;
+      await sample(0, first, 8_000_000, 5201);
+      assert.equal((await sample(0, first, 8_000_000, 5201)).ack.unchanged, 1);
+      const after = await readPair(first);
+      assert.equal(after.b, before.b);
+      if (timing === "immediate") assert.ok(after.a > before.a);
+      else assert.equal(after.a, before.a);
+
+      h.advanceMs(4 * 60_000);
+      const last = timing === "flat" ? 710_000 : 670_000;
+      const settled = await readPair(last);
+      assert.equal(settled.b, before.b);
+      if (timing === "delayed") assert.ok(settled.a > after.a);
+      else assert.equal(settled.a, after.a);
+      assert.deepEqual(await readPair(last), settled);
+      const rawB = db().prepare(
+        "SELECT COUNT(*) n, SUM(cost_micro_usd) cost FROM ingested_events WHERE account_blind_id=? AND bucket_id=?",
+      ).get(accounts[1]!, short);
+      assert.equal(rawB?.n, 1);
+      assert.equal(rawB?.cost, 80_000_000);
+      const summary = await h.dashFetch("GET", "/api/v1/dashboard/summary", { headers: h.adminHdr });
+      assert.equal(summary.status, 200);
+      const { liveState } = await summary.json() as {
+        liveState: { liveLedger: Array<{ accountBlindId: string; bucketId: string; usedEstimatedPpm: number }> };
+      };
+      for (const [i, used] of [settled.a, settled.b].entries()) {
+        const row = liveState.liveLedger.find(r => r.bucketId === short && r.accountBlindId === accounts[i]);
+        assert.equal(row?.usedEstimatedPpm, used);
+      }
+    });
+  }
+
+  it("Q52 keeps a genuine personal lock through peer activity and clears only the rolled window", async () => {
+    const { h, pulse, pulseFull, hasLockB } = await fixedPair();
+    const end = h.getNowMs() + 4 * 3_600_000;
+    const weekEnd = h.getNowMs() + 6 * 86_400_000;
+    for (const i of [0, 1]) {
+      await pulse(i, short, end, 1_000_000);
+      await pulse(i, week, weekEnd, 1_000_000);
+    }
+    h.advanceMs(60_000);
+    await pulse(0, week, weekEnd, 950_000);
+    const weeklyB = await pulse(1, week, weekEnd, 950_000, 40_000_000);
+    assert.ok(weeklyB && weeklyB > 0);
+    await pulse(0, short, end, 750_000);
+    await pulse(1, short, end, 750_000, 50_000_000);
+    const locked = await pulseFull(1, short, end, 750_000);
+    const usedB = locked.myBucketBudgets.find(b => b.bucketId === short)!.myUsedPpm;
+    assert.ok(usedB >= 200_000 && locked.lockedBuckets?.includes(short));
+    assert.ok(hasLockB());
+
+    h.advanceMs(60_000);
+    await pulse(0, short, end, 750_000, 40_000_000);
+    const peer = await pulseFull(1, short, end, 750_000);
+    assert.equal(peer.myBucketBudgets.find(b => b.bucketId === short)?.myUsedPpm, usedB);
+    assert.ok(peer.lockedBuckets?.includes(short));
+    assert.ok(hasLockB());
+
+    h.advanceMs(end - h.getNowMs() + 60_000);
+    const next = end + 5 * 3_600_000;
+    await pulse(0, short, next, 1_000_000);
+    const fresh = await pulseFull(1, short, next, 1_000_000);
+    assert.equal(fresh.myBucketBudgets.find(b => b.bucketId === short)?.myUsedPpm, 0);
+    assert.ok(!fresh.lockedBuckets?.includes(short));
+    assert.equal(hasLockB(), false);
+    assert.equal(await pulse(1, week, weekEnd, 950_000), weeklyB);
+  });
+
   it("Q37 rejects lagging and late costs, retracts tainted closed samples, and resumes cleanly", async () => {
     const {h,db,pulse} = await quotaFixture();
     const t0 = h.getNowMs();

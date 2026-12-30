@@ -2856,39 +2856,43 @@ function listWindowsProcessesByPattern(
   pattern: RegExp,
   excludePids: ReadonlySet<number>,
   env: NodeJS.ProcessEnv,
+  run: typeof spawnSync = spawnSync,
+  exactImage?: string,
 ): number[] {
-  const sysRoot = env.SystemRoot || "C:\\Windows";
-  const tasklist = fs.existsSync(path.join(sysRoot, "System32", "tasklist.exe"))
-    ? path.join(sysRoot, "System32", "tasklist.exe")
-    : "tasklist.exe";
-  const rawUser = typeof env.USERNAME === "string" ? env.USERNAME.trim() : "";
-  const safeUser = SAFE_WINDOWS_USERNAME_RE.test(rawUser) ? rawUser : "";
-  const args = safeUser
-    ? ["/FI", `USERNAME eq ${safeUser}`, "/FO", "CSV", "/NH"]
-    : ["/FO", "CSV", "/NH"];
-  const res = spawnSync(tasklist, args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-    windowsHide: true,
-    timeout: 8000,
-    env,
-  });
-  if (res.error || res.status !== 0 || typeof res.stdout !== "string") {
-    const fallback = safeUser
-      ? spawnSync(tasklist, ["/FO", "CSV", "/NH"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-          timeout: 8000,
-          env,
-        })
-      : null;
-    if (!fallback || fallback.error || fallback.status !== 0 || typeof fallback.stdout !== "string") {
+  const tasklist = path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "tasklist.exe");
+  const user = env.USERNAME?.trim() || "";
+  if (!SAFE_WINDOWS_USERNAME_RE.test(user)) throw new Error("process-list-unavailable");
+  const query = (filters: string[]) => {
+    const res = run(tasklist, [...filters, "/FO", "CSV", "/NH"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+      timeout: 8000,
+      env,
+    });
+    // Never broaden a failed owner query to other users' processes.
+    if (res.error || res.status !== 0 || typeof res.stdout !== "string") {
       throw new Error("process-list-unavailable");
     }
-    return parseWindowsTasklistPids(fallback.stdout, pattern, excludePids);
+    return res.stdout;
+  };
+  // A USERNAME-only query (even with a wildcard image) performs a slow owner
+  // lookup for every process. Discover names only, then ask for owner-scoped
+  // PIDs by exact executable name. Never act on IDs from the unfiltered list.
+  const images = new Set<string>();
+  if (exactImage) images.add(exactImage);
+  else {
+    for (const line of query([]).split(/\r?\n/)) {
+      const image = /^"([^"]+)",/.exec(line)?.[1];
+      if (image && pattern.test(image)) images.add(image.toLowerCase());
+    }
   }
-  return parseWindowsTasklistPids(res.stdout, pattern, excludePids);
+  const pids = new Set<number>();
+  for (const image of images) {
+    const csv = query(["/FI", `IMAGENAME eq ${image}`, "/FI", `USERNAME eq ${user}`]);
+    for (const pid of parseWindowsTasklistPids(csv, pattern, excludePids)) pids.add(pid);
+  }
+  return [...pids];
 }
 
 function scrubRelaunchEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -3063,7 +3067,8 @@ export async function runRelaunchWorkerJob(
       deps.listTargetPids ??
       (() =>
         effectivePlatform === "win32"
-          ? listWindowsProcessesByPattern(/^antigravity\.exe$/i, excludePids, baseEnv)
+          ? listWindowsProcessesByPattern(/^antigravity\.exe$/i, excludePids, baseEnv,
+              deps.runCommand, "Antigravity.exe")
           : listPosixProcessesByMatcher({
               matcher: posixMatchers!.isTargetApp,
               excludePids,
@@ -3078,7 +3083,8 @@ export async function runRelaunchWorkerJob(
         ? () => []
         : () =>
             effectivePlatform === "win32"
-              ? listWindowsProcessesByPattern(LANGUAGE_SERVER_IMAGE_RE, excludePids, baseEnv)
+              ? listWindowsProcessesByPattern(LANGUAGE_SERVER_IMAGE_RE, excludePids, baseEnv,
+                  deps.runCommand)
               : listPosixProcessesByMatcher({
                   matcher: posixMatchers!.isLanguageServer,
                   excludePids,
@@ -3093,7 +3099,8 @@ export async function runRelaunchWorkerJob(
         ? null
         : () =>
             effectivePlatform === "win32"
-              ? listWindowsProcessesByPattern(CREDENTIAL_WRITER_IMAGE_RE, excludePids, baseEnv)
+              ? listWindowsProcessesByPattern(CREDENTIAL_WRITER_IMAGE_RE, excludePids, baseEnv,
+                  deps.runCommand)
               : listPosixProcessesByMatcher({
                   matcher: posixMatchers!.isCredentialWriter,
                   excludePids,
@@ -3556,100 +3563,58 @@ export async function scheduleAntigravityRelaunchJob(
 
   const spawnFn = opts.spawnProcess ?? spawn;
   const workerScript = path.join(opts.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
-  const cmdScript = path.join(opts.pluginRootDir, "sidecars", "monitor", "relaunch-antigravity.cmd");
   const cleanEnv = scrubRelaunchEnvironment(env);
   const nodeBin = resolveStandaloneNodeForRelaunch(env, platform);
 
   if (platform === "win32") {
-    const standardCanonical = path.join(
-      env.LOCALAPPDATA || path.join(userHomeDir, "AppData", "Local"),
-      "agy-family-control",
-      "state",
-    );
-    const standardLegacy = path.join(
-      userHomeDir,
-      ".gemini",
-      "antigravity",
-      "plugin_data",
-      "agy-family-control",
-    );
-    const isStandardDataDir =
-      samePath(opts.pluginDataDir, standardCanonical) ||
-      samePath(opts.pluginDataDir, standardLegacy);
-
-    const transports: Array<[string, string, string[], NodeJS.ProcessEnv]> = [];
-    if (
-      isStandardDataDir &&
-      !/[%"\x00-\x1f\x7f]/.test(cmdScript) &&
-      fs.existsSync(cmdScript)
-    ) {
-      const explorerExe = env.SystemRoot
-        ? path.join(env.SystemRoot, "explorer.exe")
-        : "explorer.exe";
-      transports.push(["explorer-cmd", explorerExe, [cmdScript], cleanEnv]);
-    }
+    // Explorer opens .cmd in a visible console even when the caller is hidden.
+    // Launch the existing detached Node worker once. An ACK timeout must not
+    // start another worker racing the first one for the same switch job.
+    let reason = "worker-not-found";
     if (fs.existsSync(workerScript)) {
-      transports.push([
-        "node-worker",
-        nodeBin,
-        [workerScript, "--action", "relaunch-worker", jobPath],
-        cleanEnv,
-      ]);
-    }
-
-    let usedMethod = "";
-    for (const [method, bin, args, childEnv] of transports) {
       try {
-        const child = spawnFn(bin, args, {
+        const child = spawnFn(nodeBin, [workerScript, "--action", "relaunch-worker", jobPath], {
           detached: true,
-          stdio: "ignore",
           windowsHide: true,
-          env: childEnv,
+          shell: false,
+          stdio: "ignore",
+          env: cleanEnv,
         });
-        child.on?.("error", () => {});
-        child.unref?.();
-        usedMethod = method;
-        const ack = await waitForRelaunchReadyAck(
-          ackPath,
-          nonce,
-          opts.ackTimeoutMs ?? 3500,
-        );
-        if (ack) {
-          if (ack.state === "failed" || ack.ok === false) {
-            return {
-              scheduled: false,
-              confirmed: false,
-              manualRestartRequired: true,
-              launchMethod: method,
-              reason: typeof ack.reason === "string" ? ack.reason : "relaunch-failed",
-              jobPath,
-            };
-          }
+        const failed = new Promise<null>((resolve) => {
+          child.once("error", () => { reason = "relaunch-spawn-failed"; resolve(null); });
+        });
+        child.unref();
+        reason = "relaunch-ack-timeout";
+        const ack = await Promise.race([
+          waitForRelaunchReadyAck(ackPath, nonce, opts.ackTimeoutMs ?? 3500),
+          failed,
+        ]);
+        if (ack && ack.state !== "failed" && ack.ok !== false) {
           return {
             scheduled: true,
             confirmed: true,
             manualRestartRequired: false,
-            launchMethod: method,
+            launchMethod: "node-worker",
             jobPath,
           };
         }
+        if (ack) reason = typeof ack.reason === "string" ? ack.reason : "relaunch-failed";
       } catch {
-        // Fall through to next transport
+        reason = "relaunch-spawn-failed";
       }
     }
-
     try {
       const current = readJsonObjectSafe(jobPath, 64 * 1024);
       if (current?.nonce === nonce) fs.unlinkSync(jobPath);
     } catch {
-      // Ignore
+      // Preserve a superseding job.
     }
     return {
       scheduled: false,
       confirmed: false,
       manualRestartRequired: true,
-      launchMethod: usedMethod || undefined,
-      reason: "relaunch-ack-timeout",
+      launchMethod: "node-worker",
+      reason,
     };
   }
 

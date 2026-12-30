@@ -34,6 +34,7 @@ import {
   resolveSubscriptionTierLabel,
   runRelaunchWorkerJob,
   sanitizeAvatarDataUrl,
+  scheduleAntigravityRelaunchJob,
   switchLocalAccount,
   syncLocalAccountVaultAndPowertoolsInterop,
   upsertLocalAccountProfile,
@@ -59,6 +60,110 @@ function makeCredBlob(email: string, refreshToken: string): string {
 }
 
 describe("v0.8.0 OS-keyring account switching, avatars, Ultra 20x/5x tiers & multi-account quotas", () => {
+  it("Windows standard install starts one hidden worker without Explorer or a batch console", async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy switch "));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
+    const data = path.join(root, "agy-family-control", "state");
+    const worker = path.join(root, "dist", "hooks", "sync-detached.mjs");
+    const batch = path.join(root, "sidecars", "monitor", "relaunch-antigravity.cmd");
+    for (const file of [worker, batch]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "");
+    }
+    for (const ready of [true, false]) {
+      const calls: string[] = [];
+      const result = await scheduleAntigravityRelaunchJob({
+        platform: "win32", env: { LOCALAPPDATA: root }, userHomeDir: root,
+        pluginDataDir: data, pluginRootDir: root, targetOverride: path.join(root, "Antigravity.exe"),
+        credentialSwitch: null, ackTimeoutMs: 100,
+        spawnProcess: ((bin: string, args: string[], options: import("node:child_process").SpawnOptions) => {
+          calls.push(bin);
+          assert.deepEqual(args, [worker, "--action", "relaunch-worker", path.join(fs.realpathSync.native(data), "relaunch-job.json")]);
+          assert.equal(options.windowsHide, true);
+          assert.equal(options.shell, false);
+          assert.equal(options.detached, true);
+          assert.equal(options.stdio, "ignore");
+          const { nonce } = JSON.parse(fs.readFileSync(args[3]!, "utf8"));
+          if (ready) fs.writeFileSync(path.join(data, "relaunch-ack.json"), JSON.stringify({ nonce, state: "ready" }));
+          return Object.assign(new EventEmitter(), { unref() {} });
+        }) as unknown as typeof import("node:child_process").spawn,
+      });
+      assert.equal(calls.length, 1);
+      assert.match(path.basename(calls[0]!), /^(agy-)?node(\.exe)?$/i);
+      assert.equal(result.confirmed, ready);
+      assert.equal(result.manualRestartRequired, !ready);
+      assert.equal(result.launchMethod, "node-worker");
+      if (!ready) {
+        assert.equal(result.reason, "relaunch-ack-timeout");
+        assert.equal(fs.existsSync(path.join(data, "relaunch-job.json")), false);
+      }
+    }
+  });
+
+  it("Windows only closes owner-verified exact images, including renamed language servers", async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy-owners-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
+    const target = path.join(root, "Antigravity.exe");
+    const job = path.join(root, "relaunch-job.json");
+    fs.writeFileSync(target, "");
+    fs.writeFileSync(job, JSON.stringify({
+      format: 1, nonce: "12345678-1234-4123-8123-123456789abc", requestedAt: Date.now(),
+      target, args: ["--remote-debugging-port=0"], credentialSwitch: null,
+      profileDir: root, appStoragePath: "", clearScopePath: "", clearDictationToken: false,
+      pluginDataDir: root, userHomeDir: root, ackPath: path.join(root, "relaunch-ack.json"),
+      logPath: path.join(root, "relaunch-worker.log"),
+    }));
+    const closed: number[] = [];
+    const queries: string[][] = [];
+    const res = await runRelaunchWorkerJob(job, {
+      platform: "win32", env: { USERNAME: "tester" }, settleMs: 0, postExitSettleMs: 0, pollMs: 1,
+      gracefulClosePids(pids) { closed.push(...pids); },
+      forceKillPid(pid) { closed.push(pid); },
+      runCommand: ((_exe: string, args: string[]) => {
+        queries.push(args);
+        // PID 99 belongs to another user. Only the second, scoped query is actionable.
+        const stdout = !args.includes("/FI") ? '"language_server_x64.exe","99","Console"\n"editor.exe","71","Console"'
+          : args[1] === "IMAGENAME eq language_server_x64.exe" && !closed.length
+            ? '"language_server_x64.exe","5012345","Console"' : "";
+        return { status: 0, stdout };
+      }) as unknown as typeof import("node:child_process").spawnSync,
+      spawnProcess: (() => Object.assign(new EventEmitter(), { pid: 123, unref() {} })) as unknown as typeof import("node:child_process").spawn,
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(closed, [5012345]);
+    for (const args of queries.filter(q => q.includes("/FI"))) {
+      assert.match(args[1]!, /^IMAGENAME eq (Antigravity|language_server_x64)\.exe$/);
+      assert.equal(args[3], "USERNAME eq tester");
+    }
+  });
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`${platform} schedules a detached account worker without opening a terminal`, async (t) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy switch "));
+      t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
+      const worker = path.join(root, "dist", "hooks", "sync-detached.mjs");
+      fs.mkdirSync(path.dirname(worker), { recursive: true });
+      fs.writeFileSync(worker, "");
+      const res = await scheduleAntigravityRelaunchJob({
+        platform, userHomeDir: root, pluginRootDir: root, pluginDataDir: root,
+        env: { HOME: root, DISPLAY: ":0" }, credentialSwitch: null,
+        targetOverride: path.join(root, platform === "darwin" ? "Antigravity.app" : "antigravity-app"),
+        spawnProcess: ((bin: string, args: string[], options: import("node:child_process").SpawnOptions) => {
+          assert.equal(bin, "/bin/sh");
+          assert.equal(options.stdio, "ignore");
+          assert.equal(options.detached, true);
+          assert.equal(options.env?.AGY_FC_WORKER, worker);
+          assert.match(args[1]!, /relaunch-worker.*<\/dev\/null >\/dev\/null 2>&1/);
+          const { nonce } = JSON.parse(fs.readFileSync(options.env!.AGY_FC_JOB!, "utf8"));
+          fs.writeFileSync(path.join(root, "relaunch-ack.json"), JSON.stringify({ nonce, state: "ready" }));
+          return Object.assign(new EventEmitter(), { unref() {} });
+        }) as unknown as typeof import("node:child_process").spawn,
+      });
+      assert.equal(res.confirmed, true);
+      assert.equal(res.launchMethod, "posix-double-fork");
+    });
+  }
+
   it("distinguishes Ultra 20x vs Ultra 5x subscription tiers and sanitizes data-URI avatars", () => {
     assert.equal(
       resolveSubscriptionTierLabel({
