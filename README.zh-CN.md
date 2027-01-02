@@ -22,11 +22,15 @@
     <a href="#3-管理员操作步骤从零部署到日常维护">管理员步骤</a> ·
     <a href="#4-普通成员用户操作步骤">用户步骤</a> ·
     <a href="#5-常见问题答疑与排查">问题答疑</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.3</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载 v0.9.4</a>
   </p>
 </div>
 
 ---
+
+### [v0.9.4](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.4) 核心更新
+
+Windows 切号时优先由桌面启动隐藏的工作进程，让它在 Antigravity 退出后继续切号和重开窗口。桌面接口不可用时保留原有的隐藏 Node 启动方式。每次操作都核对任务编号，迟到的进程不能接手新任务。切换前请保存工作，重开后核对当前登录。[排查说明](./docs/07-问题记录与排查.md#windows-切号后窗口关闭但没有自动重开)
 
 ### [v0.9.3](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.3) 核心更新
 
@@ -462,6 +466,7 @@ bash ./install.sh --from-release --force
    - 打开插件 **「账号」** 页或左下角浮动切号卡。
    - 点 **「+ 添加账号」** 备份当前凭据并添加新号（仅存于本机系统凭据库，磁盘零明文邮箱与令牌）。
    - 点击任意保存账号卡片的 **「立即切换」**，插件会自动等宿主进程退出后安全换号并重启。切到**个人账号**后立即进入 **`personal_bypass`（0 字节外发）**；切回家庭号自动恢复同步。
+   - Windows 上若窗口关闭两分钟后仍未重开，请先保留[本次切号回执](./docs/07-问题记录与排查.md#windows-切号后窗口关闭但没有自动重开)，手动打开 Antigravity 核对账号。必要时用宿主账号菜单登录，再点「重新检测」。
 3. **额度不够用怎么办？**
    - **5 小时份额见底**：点「配额」页或浮层上的 **「本轮破限至 50%」**（每池每 5 小时窗一次，多设备共用），按 4 态回执操作（`可以继续` / `周额度也耗尽` / `已接受，待回读` / `样本过旧，不扣次数`）。
    - **周额度见底**：在 **「群聊投票」→「申请临时提额」** 选池与幅度，附一句加密用途说明发起家庭投票。

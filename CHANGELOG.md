@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.9.4] - 2027-01-02
+
+- Fix a Windows account switch failure where Antigravity closed and the restart worker exited with the host. The desktop shell can start the hidden worker independently. A failed preflight retains the original hidden Node path.
+- Bind each Windows worker to its own request. Block a second switch while the first is active and report worker timeouts and failed launches. A new switch never replays an interrupted request.
+- The fix runs locally. No new Hub migration is required.
+
 ## [0.9.3] - 2026-12-30
 
 Thanks to [@youngestdriver](https://github.com/youngestdriver) for [#13](https://github.com/Cunningham520/agy-family-control/pull/13). This release integrates selected changes with additional fixes and regression coverage.

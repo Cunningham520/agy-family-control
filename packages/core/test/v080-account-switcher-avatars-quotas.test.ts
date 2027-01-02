@@ -60,7 +60,7 @@ function makeCredBlob(email: string, refreshToken: string): string {
 }
 
 describe("v0.8.0 OS-keyring account switching, avatars, Ultra 20x/5x tiers & multi-account quotas", () => {
-  it("Windows standard install starts one hidden worker without Explorer or a batch console", async (t) => {
+  it("Windows starts exactly one hidden dispatcher bound to the current job, without a batch console", async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy switch "));
     t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
     const data = path.join(root, "agy-family-control", "state");
@@ -78,12 +78,12 @@ describe("v0.8.0 OS-keyring account switching, avatars, Ultra 20x/5x tiers & mul
         credentialSwitch: null, ackTimeoutMs: 100,
         spawnProcess: ((bin: string, args: string[], options: import("node:child_process").SpawnOptions) => {
           calls.push(bin);
-          assert.deepEqual(args, [worker, "--action", "relaunch-worker", path.join(fs.realpathSync.native(data), "relaunch-job.json")]);
+          const { nonce } = JSON.parse(fs.readFileSync(args[3]!, "utf8"));
+          assert.deepEqual(args, [worker, "--action", "relaunch-worker", path.join(fs.realpathSync.native(data), "relaunch-job.json"), nonce, "dispatch"]);
           assert.equal(options.windowsHide, true);
           assert.equal(options.shell, false);
           assert.equal(options.detached, true);
           assert.equal(options.stdio, "ignore");
-          const { nonce } = JSON.parse(fs.readFileSync(args[3]!, "utf8"));
           if (ready) fs.writeFileSync(path.join(data, "relaunch-ack.json"), JSON.stringify({ nonce, state: "ready" }));
           return Object.assign(new EventEmitter(), { unref() {} });
         }) as unknown as typeof import("node:child_process").spawn,

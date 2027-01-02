@@ -34,7 +34,7 @@ import {
   withWindowsFsRetrySync,
 } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.9.3";
+export const CORE_CLIENT_VERSION = "0.9.4";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",

@@ -1075,8 +1075,19 @@ export async function executeRefreshJobAction(
 export async function executeDetachedAction(
   actionArgs: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
+  timeoutSignal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const action = (actionArgs[0] ?? "").trim();
+  if (action === "relaunch-worker") {
+    const jobPath = (actionArgs[1] ?? "").trim();
+    const route = actionArgs[3];
+    const res = await runRelaunchWorkerJob(jobPath, {
+      env, timeoutSignal, expectedNonce: actionArgs[2],
+      desktopWorkerScript: route === "dispatch" ? fileURLToPath(import.meta.url) : undefined,
+      viaDesktop: route === "desktop",
+    });
+    return { ...res };
+  }
   const pluginDataDir = resolveHookPluginDataDir(env);
   const userHomeDir = resolveWorkerUserHomeDir(env);
   const appDataDir =
@@ -1390,12 +1401,6 @@ export async function executeDetachedAction(
     };
   }
 
-  if (action === "relaunch-worker") {
-    const jobPath = (actionArgs[1] ?? "").trim();
-    const res = await runRelaunchWorkerJob(jobPath, { env });
-    return { ...res };
-  }
-
   if (action === "verify-integrity") {
     const rootDir = resolveHookPluginRootDir(env);
     const res = await verifyPluginIntegrity(rootDir);
@@ -1426,8 +1431,10 @@ if (isDirectCliExecution) {
   const parsed = parseDetachedCliArgs(process.argv.slice(2));
   const isRelaunchWorker =
     parsed.kind === "action" && parsed.actionArgs?.[0] === "relaunch-worker";
+  const timeout = isRelaunchWorker ? new AbortController() : undefined;
   const safetyTimer = setTimeout(
     () => {
+      timeout?.abort();
       process.exit(0);
     },
     isRelaunchWorker ? 65_000 : WORKER_MAX_LIFETIME_MS,
@@ -1436,7 +1443,7 @@ if (isDirectCliExecution) {
 
   try {
     if (parsed.kind === "action") {
-      const result = await executeDetachedAction(parsed.actionArgs ?? [], process.env);
+      const result = await executeDetachedAction(parsed.actionArgs ?? [], process.env, timeout?.signal);
       process.stdout.write(JSON.stringify(result) + "\n");
     } else {
       await executeDetachedSyncWorker({

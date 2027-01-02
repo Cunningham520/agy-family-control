@@ -22,11 +22,15 @@
     <a href="#3-administrator-guide-step-by-step">Admin Guide</a> ·
     <a href="#4-user-guide-step-by-step">User Guide</a> ·
     <a href="#5-faq--troubleshooting">FAQ</a> ·
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.3</a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download v0.9.4</a>
   </p>
 </div>
 
 ---
+
+### What's New in [v0.9.4](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.4)
+
+On Windows, the plugin asks the desktop shell to start the hidden account switch worker so it can finish after Antigravity exits. It keeps the existing hidden Node path when the desktop interface is unavailable. Each worker checks its request ID before acting. Save your work before switching and verify the account when the app reopens. [Troubleshooting](./docs/07-问题记录与排查.md#windows-切号后窗口关闭但没有自动重开)
 
 ### What's New in [v0.9.3](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.9.3)
 
@@ -468,6 +472,7 @@ bash ./install.sh --from-release --force
    - Click **`+ Add Account`** to back up your current session and sign into another Google account (stored strictly inside your OS keyring — zero plaintext emails or tokens on disk).
    - Click **`Switch Now`** on any saved account card: the plugin drains `Antigravity` / `language_server`, swaps your local keyring slot cleanly, and relaunches.
    - Switching to a **personal account** immediately enters **`personal_bypass`** (live local quotas, **0 bytes sent to the Family Hub**). Switching back restores your family seat automatically.
+   - If Antigravity closes on Windows and stays closed for two minutes, keep the [latest switch receipt](./docs/07-问题记录与排查.md#windows-切号后窗口关闭但没有自动重开) before retrying. Open Antigravity manually and check the active account. Sign in through the app's account menu if needed, then refresh the plugin.
 3. **When Your Personal Quota Runs Low**:
    - **5-Hour Limit Reached**: Click **Raise to 50% (1× per 5h window)** in the `Quota` tab or Composer popover. Read the clear 4-state receipt (`Usable now`, `Weekly quota also exhausted`, `Accepted, pending readback`, or `Sample stale — refresh first, boost not spent`).
    - **Weekly Limit Reached**: Open **`Chat & Votes` → Request Quota Boost**, pick the target pool & amount, add an optional encrypted reason, and submit for family majority vote.

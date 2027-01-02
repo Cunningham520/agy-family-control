@@ -2906,7 +2906,62 @@ function scrubRelaunchEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   return clean;
 }
 
+// The console-free Node dispatcher can still belong to the host's Windows job.
+// Ask the existing desktop shell (SWC_DESKTOP, SWFO_NEEDDISPATCH) to start Node
+// with SW_HIDE. No .cmd, no shell interpolation, no detached PowerShell.
+// Only exit 42 guarantees that ShellExecute has NOT been called.
+const DESKTOP_RELAUNCH_PS = `
+$ErrorActionPreference = 'Stop'
+try {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 42 }
+  $shell = New-Object -ComObject Shell.Application
+  $desktop = $shell.Windows().FindWindowSW(0, $null, 8, [ref]0, 1).Document.Application
+  if (!$desktop -or $desktop.Namespace(40).Self.Path -ne $env:USERPROFILE) { exit 42 }
+} catch { exit 42 }
+try {
+  $desktop.ShellExecute($env:AGY_FC_NODE, $env:AGY_FC_ARGS, $env:AGY_FC_CWD, 'open', 0)
+} catch { exit 43 }
+exit 0
+`;
+
+function handOffToWindowsDesktop(
+  worker: string,
+  jobPath: string,
+  nonce: string,
+  env: NodeJS.ProcessEnv,
+  run: typeof spawnSync,
+): "desktop" | "direct" | "uncertain" {
+  const node = process.execPath;
+  if (
+    !/^(agy-)?node\.exe$/i.test(path.win32.basename(node)) ||
+    [node, worker, jobPath].some(p => !path.win32.isAbsolute(p) || /[%"\x00-\x1f]/.test(p))
+  ) return "direct";
+  const res = run(resolveWindowsPowerShellExe(env), [
+    "-NoProfile", "-NonInteractive", "-STA", "-Command", DESKTOP_RELAUNCH_PS,
+  ], {
+    env: {
+      ...scrubRelaunchEnvironment(env),
+      AGY_FC_NODE: node,
+      AGY_FC_ARGS: `"${worker}" --action relaunch-worker "${jobPath}" ${nonce} desktop`,
+      AGY_FC_CWD: path.dirname(node),
+    },
+    windowsHide: true, shell: false, stdio: "ignore", timeout: 4500,
+  });
+  const errorCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+  if (res.status === 42 || ["ENOENT", "EACCES", "EPERM"].includes(errorCode ?? "")) {
+    return "direct";
+  }
+  // A timeout or ambiguous COM failure must never start a competing worker.
+  return didSyncSpawnSucceed(res) ? "desktop" : "uncertain";
+}
+
 export interface RelaunchWorkerDependencies {
+  readonly expectedNonce?: string;
+  readonly desktopWorkerScript?: string;
+  readonly viaDesktop?: boolean;
+  readonly timeoutSignal?: AbortSignal;
   readonly vault?: AccountCredentialVault;
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
@@ -2977,6 +3032,27 @@ export async function runRelaunchWorkerJob(
     return { ok: false, reason: validation.reason };
   }
   const job = validation.job;
+  if (deps.expectedNonce !== undefined && deps.expectedNonce !== job.nonce) {
+    return { ok: false, reason: "job-superseded" };
+  }
+
+  const appendLog = (line: string): void => {
+    if (!job.logPath) return;
+    try {
+      fs.appendFileSync(job.logPath, `${new Date(nowFn()).toISOString()} ${line}\n`, "utf8");
+    } catch {
+      // No sensitive data in diagnostic events. Logging is best effort.
+    }
+  };
+  const effectivePlatform = deps.platform ?? process.platform;
+  if (effectivePlatform === "win32" && deps.desktopWorkerScript && deps.expectedNonce) {
+    const route = handOffToWindowsDesktop(
+      deps.desktopWorkerScript, jobPath, job.nonce, deps.env ?? process.env, deps.runCommand ?? spawnSync,
+    );
+    if (route === "uncertain") appendLog("desktop handoff unconfirmed");
+    // Only the actual worker may claim the job and acknowledge readiness.
+    if (route !== "direct") return { ok: route === "desktop" };
+  }
 
   const claimDir = path.join(
     path.dirname(jobPath),
@@ -3002,23 +3078,21 @@ export async function runRelaunchWorkerJob(
     }
   };
 
-  const writeAck = (payload: Record<string, unknown>): void => {
+  const writeAck = (payload: Record<string, unknown>): boolean => {
     try {
       atomicWriteFileSync(job.ackPath, JSON.stringify({ nonce: job.nonce, ...payload }, null, 2));
+      return true;
     } catch {
-      // Non-fatal ACK write
+      return false;
     }
   };
 
-  const appendLog = (line: string): void => {
-    if (!job.logPath) return;
-    try {
-      fs.mkdirSync(path.dirname(job.logPath), { recursive: true });
-      fs.appendFileSync(job.logPath, `${new Date(nowFn()).toISOString()} ${line}\n`, "utf8");
-    } catch {
-      // Non-fatal log write (never logs emails or tokens!)
-    }
+  const recordTimeout = () => {
+    if (!stillCurrentJob()) return;
+    appendLog("worker timeout");
+    writeAck({ pid: process.pid, state: "failed", ok: false, reason: "worker-timeout", at: nowFn() });
   };
+  deps.timeoutSignal?.addEventListener("abort", recordTimeout, { once: true });
 
   try {
     if (!stillCurrentJob()) {
@@ -3026,13 +3100,18 @@ export async function runRelaunchWorkerJob(
     }
 
     // 1. Write immediate `ready` ACK so caller confirms launch succeeded
-    writeAck({
+    const ready = writeAck({
       pid: process.pid,
       state: "ready",
       ...(job.credentialSwitch ? { switchId: job.credentialSwitch.switchId } : {}),
       at: nowFn(),
     });
-    appendLog(`worker ready pid=${process.pid}`);
+    if (!ready) {
+      appendLog("failed ready-ack-write");
+      return { ok: false, reason: "ready-ack-write" };
+    }
+    const route = effectivePlatform === "win32" ? (deps.viaDesktop ? "desktop" : "direct") : "posix";
+    appendLog(`worker ready pid=${process.pid} route=${route}`);
 
     const settleMs = deps.settleMs ?? 350;
     const gracefulTimeoutMs = deps.gracefulTimeoutMs ?? 3000;
@@ -3046,7 +3125,6 @@ export async function runRelaunchWorkerJob(
       return { ok: false, reason: "job-cancelled" };
     }
 
-    const effectivePlatform = deps.platform ?? process.platform;
     const baseEnv = deps.env ?? process.env;
     const ownPid = deps.ownPid ?? process.pid;
     const ownUid =
@@ -3117,7 +3195,7 @@ export async function runRelaunchWorkerJob(
         if (effectivePlatform === "win32") {
           try {
             (deps.runCommand ?? spawnSync)(
-              "taskkill.exe",
+              path.win32.join(baseEnv.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
               pids.flatMap((pid) => ["/PID", String(pid)]),
               { stdio: "ignore", windowsHide: true, timeout: 5000 },
             );
@@ -3178,10 +3256,12 @@ export async function runRelaunchWorkerJob(
     try {
       const stuckApp = await drainProcessGroup(listTargetPids, gracefulTimeoutMs, "Antigravity");
       if (stuckApp.length > 0) {
+        appendLog("failed elevated-process-running");
         writeAck({ pid: process.pid, state: "failed", ok: false, reason: "elevated-process-running", at: nowFn() });
         try { if (stillCurrentJob()) fs.unlinkSync(jobPath); } catch { /* ignore */ }
         return { ok: false, reason: "elevated-process-running" };
       }
+      appendLog("Antigravity exited");
       const stuckLs = await drainProcessGroup(
         listLsPids,
         Math.min(gracefulTimeoutMs, 1500),
@@ -3229,6 +3309,7 @@ export async function runRelaunchWorkerJob(
       }
     }
 
+    if (!stillCurrentJob()) return { ok: false, reason: "job-cancelled" };
     // 3. Swap OS Keyring `agy-family-control:account:<profileKey>` -> `gemini:antigravity`
     const sw = job.credentialSwitch;
     let restoredEmail = "";
@@ -3386,9 +3467,11 @@ export async function runRelaunchWorkerJob(
             });
       child.on?.("error", () => {});
       child.unref?.();
-      childPid = typeof child.pid === "number" ? child.pid : null;
-      appendLog(`launched target childPid=${childPid ?? 0}`);
+      if (!child.pid) throw new Error("launch-failed");
+      childPid = child.pid;
+      appendLog(`launched target childPid=${childPid}`);
     } catch {
+      appendLog("failed launch-failed");
       writeAck({
         pid: process.pid,
         childPid: null,
@@ -3402,6 +3485,7 @@ export async function runRelaunchWorkerJob(
     }
 
     const ok = !restoreFailedReason;
+    if (!ok) appendLog(`restore failed ${restoreFailedReason}`);
     writeAck({
       pid: process.pid,
       childPid,
@@ -3420,6 +3504,7 @@ export async function runRelaunchWorkerJob(
       ? { ok: true, childPid, ...(sw ? { switchedProfileKey: sw.profileKey } : {}) }
       : { ok: false, childPid, reason: restoreFailedReason };
   } finally {
+    deps.timeoutSignal?.removeEventListener("abort", recordTimeout);
     try {
       fs.rmdirSync(claimDir);
     } catch {
@@ -3487,6 +3572,30 @@ export interface ScheduleAccountSwitchRelaunchOptions {
   readonly nowMs?: number;
 }
 
+// Called only on a new explicit request. Never replay a previous switch intent.
+function windowsSwitchInProgress(jobPath: string, ackPath: string, now: number): boolean {
+  const previous = readJsonObjectSafe(jobPath, 64 * 1024);
+  if (!previous || typeof previous.nonce !== "string" || !NONCE_RE.test(previous.nonce)) return false;
+  const ack = readJsonObjectSafe(ackPath, 64 * 1024);
+  const age = now - Number(previous.requestedAt);
+  if (ack?.nonce !== previous.nonce) return age >= 0 && age < 8000;
+  if (ack.state !== "ready" || typeof ack.pid !== "number" || !Number.isSafeInteger(ack.pid) || ack.pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(ack.pid, 0);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ESRCH") {
+      // Only remove this dead worker's empty claim. Never recurse or use a path from the job.
+      const claim = path.join(path.dirname(jobPath), `.relaunch-job.json.${previous.nonce}.claim`);
+      try { fs.rmdirSync(claim); } catch { /* already gone or not empty */ }
+      return false;
+    }
+  }
+  // A reused PID must not block the user indefinitely after the 65 s worker limit.
+  return age >= 0 && age < 75_000;
+}
+
 export async function scheduleAntigravityRelaunchJob(
   opts: ScheduleAccountSwitchRelaunchOptions,
 ): Promise<{
@@ -3536,6 +3645,12 @@ export async function scheduleAntigravityRelaunchJob(
   const jobPath = path.join(canonicalDataDir, "relaunch-job.json");
   const ackPath = path.join(canonicalDataDir, "relaunch-ack.json");
   const logPath = path.join(canonicalDataDir, "relaunch-worker.log");
+  if (platform === "win32" && windowsSwitchInProgress(jobPath, ackPath, nowMs)) {
+    return {
+      scheduled: false, confirmed: false, manualRestartRequired: false,
+      reason: "relaunch-in-progress",
+    };
+  }
   const nonce = randomUUID();
 
   const job: RelaunchWorkerJob = {
@@ -3567,13 +3682,12 @@ export async function scheduleAntigravityRelaunchJob(
   const nodeBin = resolveStandaloneNodeForRelaunch(env, platform);
 
   if (platform === "win32") {
-    // Explorer opens .cmd in a visible console even when the caller is hidden.
-    // Launch the existing detached Node worker once. An ACK timeout must not
-    // start another worker racing the first one for the same switch job.
+    // The hidden Node dispatcher either hands off to the desktop or continues
+    // itself. Never retry a timed-out handoff. Bind late arrivals to this job.
     let reason = "worker-not-found";
     if (fs.existsSync(workerScript)) {
       try {
-        const child = spawnFn(nodeBin, [workerScript, "--action", "relaunch-worker", jobPath], {
+        const child = spawnFn(nodeBin, [workerScript, "--action", "relaunch-worker", jobPath, nonce, "dispatch"], {
           detached: true,
           windowsHide: true,
           shell: false,
@@ -3586,7 +3700,7 @@ export async function scheduleAntigravityRelaunchJob(
         child.unref();
         reason = "relaunch-ack-timeout";
         const ack = await Promise.race([
-          waitForRelaunchReadyAck(ackPath, nonce, opts.ackTimeoutMs ?? 3500),
+          waitForRelaunchReadyAck(ackPath, nonce, opts.ackTimeoutMs ?? 7000),
           failed,
         ]);
         if (ack && ack.state !== "failed" && ack.ok !== false) {
@@ -3717,6 +3831,14 @@ export async function switchLocalAccount(
   const en = locale === "en";
   const targetKey = opts.profileKey.trim().toLowerCase();
   const profilesPath = path.join(opts.pluginDataDir, "account-profiles.json");
+  const busy = (store: LocalAccountProfilesStore): SwitchLocalAccountResult => ({
+    ok: false, profileKey: targetKey, relaunching: false, manualRestartRequired: false,
+    errorCode: "relaunch-in-progress", store,
+    message: en ? "An account switch is in progress. Wait for it to finish." : "正在切号，请等待本次切换完成。",
+  });
+  if ((opts.platform ?? process.platform) === "win32" && windowsSwitchInProgress(
+    path.join(opts.pluginDataDir, "relaunch-job.json"), path.join(opts.pluginDataDir, "relaunch-ack.json"), nowMs,
+  )) return busy(readLocalAccountProfiles(profilesPath));
   const vault =
     opts.vault ??
     createAccountCredentialVault({
@@ -3887,6 +4009,7 @@ export async function switchLocalAccount(
   });
 
   if (!relaunchRes.scheduled || !relaunchRes.confirmed) {
+    if (relaunchRes.reason === "relaunch-in-progress") return busy(store);
     const isHeadlessNoGui = relaunchRes.reason === "headless-remote-no-gui";
     const isExeMissing = relaunchRes.reason === "executable-not-found";
     return {
